@@ -527,8 +527,14 @@ def bake(job, name: str | None = None, heading_norm: bool | None = None, timeout
         heading_norm = bool(job.options.get("export", {}).get("heading_norm", True))
     name = name or export_name(job)
     stage = "m5.bake"
-    if not job.stage_begin(stage, _bake_inputs(job, name, heading_norm)):
-        return {"skipped": True, "name": name, "files": _bake_files(job, name)}
+    inputs = _bake_inputs(job, name, heading_norm)
+    if not job.stage_begin(stage, inputs):
+        # A resumed run must not sign an edited FBX with an old verification report.
+        files = _bake_files(job, name)
+        if _bake_intact(files, job.stage(stage).get("sha256")):
+            return {"skipped": True, "name": name, "files": files}
+        job.stage_fail(stage, "damaged")
+        job.stage_begin(stage, inputs)
     t0 = time.perf_counter()
     secs = {}
     try:
@@ -563,14 +569,20 @@ def bake(job, name: str | None = None, heading_norm: bool | None = None, timeout
             f"{Path(i['fbx']).name} 오차 {i['max_head_err_m'] * 1000:.4f} mm" for i in vinfo["result"]["items"]))
         secs["total"] = time.perf_counter() - t0
         files = _bake_files(job, name)
-        job.stage_end(stage, outputs=files.values(), bake={"frames": refined.n, "heading_norm": bool(heading_norm), "seconds": secs,
-                                                           "bytes": {k: files[k].stat().st_size for k in ("root", "inplace")}})
+        job.stage_end(stage, outputs=files.values(), sha256={k: sha256_file(p) for k, p in files.items()},
+                      bake={"frames": refined.n, "heading_norm": bool(heading_norm), "seconds": secs,
+                            "bytes": {k: files[k].stat().st_size for k in ("root", "inplace")}})
     except BaseException as e:
         code = getattr(e, "code", type(e).__name__)
         job.stage_fail(stage, str(code), str(e))
         job.log(stage, f"실패: {e}", level="ERROR")
         raise
     return {"skipped": False, "name": name, "files": files, "seconds": secs, "verify": vinfo["result"]}
+
+
+def _bake_intact(files, hashes):
+    return (isinstance(hashes, dict) and hashes.keys() == files.keys() and
+            all(p.is_file() and not p.is_symlink() and hashes[k] == sha256_file(p) for k, p in files.items()))
 
 
 def _bake_files(job, name: str) -> dict:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
-"""Durable, single-consumer queue. A real conversion backend is not configured in this release."""
+"""Durable, single-consumer queue with an optional local conversion backend."""
 from __future__ import annotations
 
 from contextlib import contextmanager

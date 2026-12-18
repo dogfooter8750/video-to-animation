@@ -31,7 +31,7 @@
       "cuda_body": "자세 GPU 연산"
     },
     "help": {
-      "gpu": "RTX 30 시리즈 이상이 시험 대상이에요. 이 PC에서는 변환을 시작할 수 없어요.",
+      "gpu": "기본 변환에는 BF16을 지원하는 RTX 30 시리즈 이상의 GPU가 필요해요.",
       "driver": "NVIDIA 드라이버 580 이상을 설치하고 장치 인식을 확인해 주세요.",
       "vram": "VRAM 6 GB 이상을 권장해요.",
       "free_vram": "GPU를 쓰는 다른 앱을 닫고 다시 확인해 주세요.",
@@ -88,7 +88,7 @@
       "cuda_body": "Pose GPU"
     },
     "help": {
-      "gpu": "The target is RTX 30 series or newer. Conversion is unavailable here.",
+      "gpu": "Standard conversion requires a BF16-capable RTX 30 series GPU or newer.",
       "driver": "Install NVIDIA driver 580 or later and check device detection.",
       "vram": "Use a GPU with at least 6 GB of memory.",
       "free_vram": "Close other GPU applications and try again.",
@@ -145,7 +145,7 @@
       "cuda_body": "姿勢推定用GPU"
     },
     "help": {
-      "gpu": "RTX 30シリーズ以降が対象です。このPCでは変換できません。",
+      "gpu": "通常の変換にはBF16に対応したRTX 30シリーズ以降のGPUが必要です。",
       "driver": "NVIDIAドライバー580以降をインストールし、デバイスの認識を確認してください。",
       "vram": "VRAMは6 GB以上を推奨します。",
       "free_vram": "GPUを使う他のアプリを閉じてください。",
@@ -202,7 +202,7 @@
       "cuda_body": "姿勢 GPU"
     },
     "help": {
-      "gpu": "目標硬體為 RTX 30 系列或更新的 GPU。此電腦無法轉換。",
+      "gpu": "一般轉換需要支援 BF16 的 RTX 30 系列或更新的 GPU。",
       "driver": "請安裝 NVIDIA 580 以上版本的驅動程式並確認裝置。",
       "vram": "建議使用 6 GB 以上的 VRAM。",
       "free_vram": "請關閉其他使用 GPU 的程式。",

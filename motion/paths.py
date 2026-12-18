@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +57,18 @@ def remaining(folder: Path) -> int:
     return shutil.disk_usage(folder).free
 
 
+def replace_file(src: Path, dst: Path, attempts: int = 200) -> None:
+    """Keep publication atomic when a Windows reader briefly holds the old file."""
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(min(0.005 * (1 + i), 0.05))
+
+
 def child_env(*, install=False) -> dict[str, str]:
     # Do not forward arbitrary login credentials to media or compute processes.
     names = ("PATH", "SystemRoot", "WINDIR", "COMSPEC", "ProgramFiles", "ProgramFiles(x86)",
@@ -66,7 +79,9 @@ def child_env(*, install=False) -> dict[str, str]:
     env.update(VTA_HOME=str(home()), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                PYTHONNOUSERSITE="1", MOMENTUM_ENABLED="0", SAM2_BUILD_CUDA="0",
                HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1",
-               HF_HOME=str(home() / "offline"), TORCH_HOME=str(model_root() / "torch"))
+               HF_HOME=str(home() / "offline"), TORCH_HOME=str(model_root() / "torch"),
+               CUDA_CACHE_PATH=str(home() / "cuda"), MPLCONFIGDIR=str(home() / "matplotlib"),
+               OMP_NUM_THREADS="4", MKL_NUM_THREADS="4")
     if install:
         env.update(UV_CACHE_DIR=str(home() / "uv-cache"), UV_PYTHON_INSTALL_DIR=str(home() / "python"),
                    UV_NO_CONFIG="1", UV_NO_PROGRESS="1")

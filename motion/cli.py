@@ -66,6 +66,7 @@ def main(argv=None):
     check.add_argument("--frames", type=int, default=600)
     launch = sub.add_parser("start")
     launch.add_argument("--no-browser", action="store_true")
+    launch.add_argument("--experimental-gpu", action="store_true")
     args = parser.parse_args(argv)
     try:
         if home().resolve().is_relative_to(ROOT):
@@ -97,7 +98,7 @@ def main(argv=None):
             return 0 if all(v is not False for v in status["checks"].values()) else 2
         elif args.command == "start":
             from .server import start
-            start(diagnostics(), launch=not args.no_browser)
+            start(diagnostics(), launch=not args.no_browser, experimental=args.experimental_gpu)
         return 0
     except models.PreparationError as exc:
         message = MESSAGES.get(str(exc), "준비를 끝내지 못했어요.")

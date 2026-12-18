@@ -20,6 +20,8 @@ from typing import Iterable, Mapping
 
 import numpy as np
 
+from .paths import replace_file
+
 
 class SchemaError(ValueError):
     """`schema` 칸이 없거나 이름 · 주 번호가 기대와 다르다."""
@@ -50,18 +52,6 @@ def _tmp_name(path: Path) -> Path:
     return path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
 
 
-def _replace(src: Path, dst: Path, attempts: int = 200) -> None:
-    """`os.replace` — Windows 에서 읽는 쪽 · 백신이 파일을 잡고 있으면 잠깐 거절하므로 되풀이한다(최대 약 10초)."""
-    for i in range(attempts):
-        try:
-            os.replace(src, dst)
-            return
-        except PermissionError:
-            if i == attempts - 1:
-                raise
-            time.sleep(min(0.005 * (1 + i), 0.05))
-
-
 def write_bytes_atomic(path, data: bytes) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,7 +61,7 @@ def write_bytes_atomic(path, data: bytes) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        _replace(tmp, path)
+        replace_file(tmp, path)
     except BaseException:
         try:
             tmp.unlink()
@@ -150,7 +140,7 @@ def write_npz(path, compress: bool = False, **arrays) -> None:
             (np.savez_compressed if compress else np.savez)(f, **out)
             f.flush()
             os.fsync(f.fileno())
-        _replace(tmp, path)
+        replace_file(tmp, path)
     except BaseException:
         try:
             tmp.unlink()

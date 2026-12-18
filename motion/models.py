@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .paths import PINS, ROOT, VERSION, child_env, env_python, model_root, remaining, rig_file
+from .paths import PINS, ROOT, VERSION, child_env, env_python, model_root, remaining, replace_file, rig_file
 
 HF = "huggingface.co"
 BODY = "sam-3d-body-dinov3"
@@ -38,7 +38,7 @@ def atomic_json(path: Path, data: dict) -> None:
         tmp = Path(f.name)
     try:
         tmp.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        replace_file(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

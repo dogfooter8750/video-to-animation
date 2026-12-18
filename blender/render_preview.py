@@ -209,4 +209,5 @@ def main():
     print("RENDER_OK", json.dumps({k: (round(v, 2) if isinstance(v, float) else v) for k, v in out.items() if k != "views"}), flush=True)
 
 
-main()
+if __name__ == "__main__":
+    main()

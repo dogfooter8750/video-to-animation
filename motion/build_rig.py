@@ -12,9 +12,11 @@ def build():
         if state(model_root() / name, PINS["files"][name]) != "ready":
             raise PreparationError("damaged")
     import torch
+    from .backends.compat import torchscript
     from .rig import build_rig_record, zero_rest
 
-    module = torch.jit.load(str(model_root() / MHR), map_location="cpu").eval()
+    with torchscript(torch):
+        module = torch.jit.load(str(model_root() / MHR), map_location="cpu").eval()
     positions, rotations = zero_rest(module, torch, "cpu")
     skeleton = module.character_torch.skeleton
     record = build_rig_record(skeleton.joint_names, skeleton.joint_parents, positions, rotations,

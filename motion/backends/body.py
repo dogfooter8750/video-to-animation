@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""Run the separately installed body model with explicit boxes, masks and intrinsics."""
+from __future__ import annotations
+
+import hashlib
+import sys
+from zipfile import BadZipFile
+
+import cv2
+import numpy as np
+
+from .. import models
+from ..core.camera import default_K
+from ..io import canonical_json, read_json, read_npz, write_json, write_npz
+from ..m0_input import iter_frames, read_clip
+from ..paths import PINS, VERSION, model_root
+from ..rig import F_MHR_TO_CAMERA
+from .tracking import unpack_masks
+from .worker import check_file, checked_sources
+
+CHUNK = 20
+SHAPES = {"joint_pos_c": (127, 3), "joint_rot_c": (127, 3, 3), "kp70_c": (70, 3), "kp70_2d": (70, 2)}
+OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 1}
+
+
+def inputs_key(clip, tracking, camera, precision, version=VERSION):
+    inputs = {"clip": clip["clip_sha256"], "tracking": tracking, "camera": camera.tolist(),
+              "precision": precision, "model": version, "options": OPTIONS}
+    return hashlib.sha256(canonical_json(inputs).encode()).hexdigest()
+
+
+def load_model(torch, dtype):
+    # Only after verifying all sources and checkpoints. Use one pinned, local
+    # backbone and change the upstream configuration in memory before loading.
+    sys.path.insert(0, str(models.source_dir("sam-3d-body")))
+    from sam_3d_body import build_models, SAM3DBodyEstimator
+    from sam_3d_body.data.utils.prepare_batch import prepare_batch
+    from sam_3d_body.utils import recursive_to
+
+    load = torch.hub.load
+    get_config = build_models.get_config
+
+    def backbone(repo, model, *args, source=None, **kwargs):
+        if repo != "facebookresearch/dinov3" or kwargs.get("pretrained") is not False:
+            raise ValueError("backbone")
+        return load(str(models.source_dir("dinov3")), model, *args, source="local", **kwargs)
+
+    def configure(path):
+        cfg = get_config(path)
+        cfg.defrost()
+        cfg.TRAIN.USE_FP16 = dtype != torch.float32
+        cfg.TRAIN.FP16_TYPE = "bfloat16" if dtype == torch.bfloat16 else "float16"
+        cfg.freeze()
+        return cfg
+
+    try:
+        torch.hub.load = backbone
+        build_models.get_config = configure
+        model, cfg = build_models.load_sam_3d_body(
+            str(model_root() / models.BODY / "model.ckpt"), device="cuda",
+            mhr_path=str(model_root() / models.MHR))
+    finally:
+        torch.hub.load = load
+        build_models.get_config = get_config
+    if model.backbone_dtype != dtype:
+        raise ValueError("backbone precision")
+    estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=cfg,
+                                   human_detector=None, human_segmentor=None, fov_estimator=None)
+    return model, estimator, prepare_batch, recursive_to
+
+
+def infer_frame(bundle, torch, rgb, box, mask, K):
+    model, estimator, prepare, move = bundle
+    boxes = np.array([box], np.float32)
+    boxes[:, 2:] += 1
+    masks = mask.astype(np.uint8)[None, :, :, None]
+    with torch.no_grad():
+        batch = move(prepare(rgb, estimator.transform, boxes, masks, np.ones(1, np.float32)), "cuda")
+        model._initialize_batch(batch)
+        batch["cam_int"] = torch.from_numpy(K.astype(np.float32)[None]).to(batch["img"])
+        out = model.run_inference(rgb, batch, inference_type=OPTIONS["inference"],
+                                  transform_hand=estimator.transform_hand,
+                                  thresh_wrist_angle=estimator.thresh_wrist_angle)["mhr"]
+        _, _, _, rotations = model.head_pose.mhr_forward(
+            global_trans=torch.zeros_like(out["global_rot"]), global_rot=out["global_rot"],
+            body_pose_params=out["body_pose"], hand_pose_params=out["hand"], scale_params=out["scale"],
+            shape_params=out["shape"], expr_params=out["face"], return_joint_coords=True,
+            return_model_params=True, return_joint_rotations=True)
+
+        def array(tensor):
+            return tensor[0].detach().float().cpu().numpy()
+
+        offset = array(out["pred_cam_t"])
+        return {"joint_pos_c": array(out["pred_joint_coords"]) + offset,
+                "joint_rot_c": np.asarray(F_MHR_TO_CAMERA) @ array(rotations),
+                "kp70_c": array(out["pred_keypoints_3d"]) + offset,
+                "kp70_2d": array(out["pred_keypoints_2d"])}
+
+
+def load_part(path, key, count):
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        marker = read_json(path.with_suffix(".json"))
+        if marker != {"key": key, "part": path.stem, "sha256": models.digest(path)}:
+            return None
+        data = read_npz(path)
+        if data["valid"].shape != (count,) or data["valid"].dtype != np.bool_:
+            return None
+        for name, shape in SHAPES.items():
+            if data[name].shape != (count, *shape) or not np.isfinite(data[name]).all():
+                return None
+        return data
+    except (OSError, KeyError, ValueError, TypeError, BadZipFile):
+        return None
+
+
+def store_part(path, key, data):
+    write_npz(path, compress=True, **data)
+    write_json(path.with_suffix(".json"), {"key": key, "part": path.stem, "sha256": models.digest(path)})
+
+
+def run(job, request, progress, torch, dtype):
+    checked_sources("sam-3d-body", "dinov3")
+    for name in PINS["files"]:
+        if name.startswith(models.BODY + "/"):
+            check_file(name)
+    clip = read_clip(job)
+    track = read_json(job.path("m1/track.json"))
+    mask_file = job.path("m1/masks.npz")
+    if (track["clip"] != clip["clip_sha256"] or track["selection"] != request["selection"] or
+            models.digest(mask_file) != track["masks_sha256"] or
+            models.digest(job.path("clip.mp4")) != clip["clip_sha256"]):
+        raise ValueError("stale tracking")
+    n = clip["frames"]
+    masks = unpack_masks(mask_file.read_bytes())
+    if masks.shape != (n, clip["height"], clip["width"]):
+        raise ValueError("mask shape")
+    boxes = [f["box"] for f in track["frames"]]
+    for lost in track["lost"]:
+        for i in range(lost["start"], lost["end"] + 1):
+            boxes[i] = None
+    K = default_K(clip["width"], clip["height"])
+    key = inputs_key(clip, track, K, str(dtype))
+    parts = job.path("m2/parts")
+    bundle = None
+    blocks = []
+    reused = 0
+    for index, bgr in enumerate(iter_frames(job)):
+        start = index // CHUNK * CHUNK
+        size = min(CHUNK, n - start)
+        if index == start:
+            path = parts / f"{start:05d}.npz"
+            data = load_part(path, key, size)
+            missing = data is None
+            if missing:
+                data = {k: np.zeros((size, *s), np.float32) for k, s in SHAPES.items()}
+                data["valid"] = np.zeros(size, dtype=bool)
+            else:
+                reused += size
+        if missing and boxes[index] is not None:
+            if bundle is None:
+                bundle = load_model(torch, dtype)
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            values = infer_frame(bundle, torch, rgb, boxes[index], masks[index], K)
+            for name, a in values.items():
+                if a.shape != SHAPES[name] or not np.isfinite(a).all():
+                    raise FloatingPointError(name)
+                data[name][index - start] = a
+            data["valid"][index - start] = True
+        last = index == start + size - 1
+        if last:
+            if missing:
+                store_part(path, key, data)
+            blocks.append(data)
+        if missing or last:
+            progress(index + 1, n)
+    merged = {k: np.concatenate([b[k] for b in blocks]) for k in (*SHAPES, "valid")}
+    write_npz(job.path("m2/raw-sam3dbody.npz"), **merged)
+    return {"frames": n, "valid": int(merged["valid"].sum()), "reused": reused, "key": key}

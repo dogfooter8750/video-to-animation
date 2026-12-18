@@ -159,7 +159,8 @@ function recovery() {
   const reason = job.issue?.kind;
   title(interrupted ? "stopped" : reason ? "lostTitle" : "failedTitle",
         interrupted ? "stopInfo" : reason || ({disk:"space",tools:"tools",unverified:"unverified",
-          backend_unavailable:"unavailable"})[job.error] || "retryHint");
+          backend_unavailable:"unavailable",memory:"memoryError",damaged:"damaged",
+          busy:"busy"})[job.error] || "retryHint");
   text("left-tag",reason ? issueText(job.issue) : t("original"));
   visible("issue",!!reason);
   if (reason) text("issue",issueText(job.issue)+" · "+t("issueHelp"));

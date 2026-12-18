@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""One active GPU worker. Jobs cross process boundaries as JSON and private files."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import time
+
+from ..doctor import gpu_info
+from ..models import atomic_json
+from ..paths import ROOT, child_env, env_python, home
+from ..sessions import TrackingIssue, acquire, owned_directory
+from ..transfer import Problem
+
+GROUPS = {"prompt": "ui", "track": "track", "keypoints": "ui", "body": "body", "finish": "ui"}
+# Budgets include initial imports, model verification, and cold CUDA startup.
+TIMEOUTS = {"prompt": 240, "track": 2400, "keypoints": 900, "body": 3600, "finish": 2400}
+
+
+def read_status(path):
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+
+
+def stop_tree(child):
+    if child.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"],
+                           capture_output=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    if child.poll() is None:
+        child.kill()
+    child.wait(timeout=12)
+
+
+def execute(request, progress, cancel, timeout):
+    stage = request["stage"]
+    root = Path(request["folder"])
+    command = [str(env_python(GROUPS[stage])), "-B", "-m", "motion.backends.worker"]
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory(dir=root, prefix="control-") as folder:
+        path = Path(folder)
+        request = {**request, "control": folder}
+        with subprocess.Popen(command, cwd=ROOT, env=child_env(), stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                              start_new_session=os.name != "nt") as child:
+            try:
+                child.stdin.write(json.dumps(request, allow_nan=False).encode())
+                child.stdin.close()
+                last = None
+                while child.poll() is None:
+                    if cancel.wait(.12):
+                        return {"error": "cancelled"}
+                    if time.monotonic() - start >= timeout:
+                        return {"error": "timeout"}
+                    event = read_status(path / "progress.json")
+                    if event and event != last:
+                        progress(event["done"], event["total"], event.get("phase"))
+                        last = event
+            finally:
+                stop_tree(child)
+        result = read_status(path / "result.json")
+        if not result or child.returncode:
+            return {"error": "processing", "exit": child.returncode}
+        return result
+
+
+class LocalBackend:
+    def process(self, stage, folder, run, selection, progress, cancel):
+        steps = ("prompt", "track") if stage == "track" else ("keypoints", "body", "finish")
+        stats_file = folder / "timings.json"
+        stats = read_status(stats_file)
+        if stats.get("run") != run:
+            stats = {"run": run, "stages": {}}
+        for name in steps:
+            if cancel.is_set():
+                return
+            request = {"folder": str(folder), "stage": name, "run": run, "selection": selection}
+            begin = time.monotonic()
+            if name in ("track", "body"):
+                # Launchers sharing a data directory cannot run the two models concurrently.
+                try:
+                    lease = acquire(owned_directory(home() / "gpu"))
+                except OSError:
+                    raise Problem("busy", 409) from None
+                with lease:
+                    before = gpu_info().get("free")
+                    info = execute(request, progress, cancel, TIMEOUTS[name])
+                    info.update(free_before_mib=before, free_after_mib=gpu_info().get("free"))
+            else:
+                info = execute(request, progress, cancel, TIMEOUTS[name])
+            info["wall_s"] = round(time.monotonic() - begin, 3)
+            stats["stages"][name] = info
+            atomic_json(stats_file, stats)
+            if cancel.is_set():
+                return
+            if "error" in info:
+                if "frame" in info:
+                    raise TrackingIssue(info["error"], info["frame"])
+                raise Problem(info["error"], 503)

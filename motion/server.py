@@ -231,8 +231,25 @@ def create_server(status, **options):
     return LocalServer(status, **options)
 
 
-def start(status, launch=True):
-    with create_server(status) as server:
+def local_backend(status, experimental=False):
+    from .backends.local import LocalBackend
+
+    required = ["ui", "track", "body", "driver", "ram", "vram", "disk", "temp", "models",
+                "access", "ffmpeg", "ffprobe", "blender"]
+    if not experimental:
+        required.extend(("gpu", "free_vram"))
+    elif status.get("gpu", {}).get("capability", 0) < 7.5:
+        # The pinned CUDA wheels start at sm_75.
+        return None
+    checks = status.get("checks", {})
+    if not status.get("gpu") or not all(checks.get(k) is True for k in required):
+        return None
+    return LocalBackend()
+
+
+def start(status, launch=True, experimental=False):
+    backend = local_backend(status, experimental)
+    with create_server(status, backend=backend) as server:
         url = "http://" + server.address + "/"
         print(f"{url}   Ctrl+C 로 종료", flush=True)
         if launch:

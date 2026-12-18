@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""CPU steps use the web clip's exact frame order for the entire pipeline."""
+from fractions import Fraction
+from pathlib import Path
+import shutil
+import time
+
+import cv2
+import numpy as np
+
+from .. import models
+from ..core import camera, skeleton
+from ..io import read_json, write_json, read_npz, write_npz, write_bytes_atomic
+from ..m0_input import detect_cuts_info, iter_frames, read_clip
+from ..m2 import kp2d, person_prompt
+from ..m2.engine import export_gate
+from ..m3.solve import solve
+from ..m5 import export, mapping
+from ..paths import PINS, model_root
+from . import FrameIssue
+from .tracking import unpack_masks
+from .worker import check_file
+
+
+def prompt(job, request, progress):
+    root = Path(request["folder"])
+    source = read_json(root / "clip.json")
+    rate = Fraction(source["rate"])
+    w, h, n = source["width"], source["height"], source["frames"]
+    selection = request["selection"]
+    index = selection["frame"]
+    source_file = root / "clip.mp4"
+    target = job.path("clip.mp4")
+    if not target.exists() or models.digest(target) != source["sha256"]:
+        shutil.copyfile(source_file, target)
+    if models.digest(target) != source["sha256"]:
+        raise ValueError("clip")
+    clip = {"schema": "clip/1", "clip_sha256": source["sha256"], "clip_file": "clip.mp4",
+            "fps": {"num": rate.numerator, "den": rate.denominator}, "height": h, "width": w,
+            "frames": n, "cuts": [], "weapon": "none"}
+    write_json(job.path("clip.json"), clip)
+    chosen = []
+
+    def images():
+        for i, image in enumerate(iter_frames(job)):
+            if i == index:
+                chosen.append(image)
+            yield image
+
+    cuts = detect_cuts_info(images())
+    if cuts:
+        raise FrameIssue("cut", cuts[0]["frame"])
+    check_file("mediapipe/" + kp2d.POSE_MODEL)
+
+    def pixel(point):
+        return [point[0] * (w - 1), point[1] * (h - 1)]
+
+    click = pixel(selection["point"])
+    person = person_prompt.find_person(chosen[0], click)
+    data = (person_prompt.build_prompt(person, click, w, h) if person is not None
+            else {"points": [click], "labels": [1], "box": None})
+    for excluded in selection["exclude"]:
+        data["points"].append(pixel(excluded))
+        data["labels"].append(0)
+    write_json(job.path("m1/prompt.json"), {"frame": index, **data})
+    return {"frames": n, "expanded": person is not None, "points": len(data["points"])}
+
+
+def keypoints(job, request, progress):
+    for name in (kp2d.POSE_MODEL, kp2d.HAND_MODEL):
+        check_file("mediapipe/" + name)
+    kp2d.run_kp2d(job, overlay=False)
+    return {"frames": read_clip(job)["frames"]}
+
+
+MASK_GROW = 0.03
+BODY12 = list(range(5, 17))  # COCO shoulders through ankles.
+
+
+def _q_mask(kp2d_e, valid, masks) -> np.ndarray:
+    """Fraction of visible projected body joints within 3% of the mask's height.
+
+    Ignore off-screen joints. With no visible joints, leave a non-empty mask
+    unpenalized. An empty mask always scores zero.
+    """
+    n = len(kp2d_e)
+    q = np.zeros(n)
+    for i in range(n):
+        if not valid[i]:
+            continue
+        m = (np.asarray(masks[i]) > 0).astype(np.uint8)
+        if m.sum() == 0:
+            continue
+        ys, xs = np.nonzero(m)
+        h = ys.max() - ys.min() + 1
+        r = max(1, int(round(MASK_GROW * h)))
+        md = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        pts = np.round(kp2d_e[i, BODY12]).astype(int)
+        H, W = m.shape
+        inside = [md[y, x] > 0 for x, y in pts if 0 <= x < W and 0 <= y < H]       # 화면 안 관절만
+        q[i] = float(np.mean(inside)) if inside else 1.0
+    return q
+
+
+def draft(job):
+    clip = read_clip(job)
+    data = read_npz(job.path("m2/raw-sam3dbody.npz"))
+    target = skeleton.load_target("mannequin26")
+    rig = mapping.load_rig()
+    link = mapping.build_mapping(rig, target)
+    rot, root, kp, scales = mapping.apply_mapping(data, link, target)
+    stats = mapping.scale_stats(scales, data["valid"])
+    valid = stats["ok"]
+    if not valid.any():
+        raise FrameIssue("lost", 0)
+    kp2d_e = np.where(valid[:, None, None], data["kp70_2d"][:, mapping.COCO17_IDX], 0.0)
+    masks = unpack_masks(job.path("m1/masks.npz").read_bytes())
+    mask_scores = _q_mask(kp2d_e, valid, masks)
+    write_npz(job.path("m2/draft.npz"), rot_c=rot, root_c=root, kp3d_c=kp, kp2d_e=kp2d_e,
+              q_mask=mask_scores, q_size=stats["q_size"], valid=valid,
+              hand_valid=np.zeros((len(valid), 2), dtype=bool))
+    w, h = clip["width"], clip["height"]
+    terms = models.BODY + "/LICENSE"
+    check_file(terms)
+    write_bytes_atomic(job.path("m2/terms.txt"), (model_root() / terms).read_bytes())
+    document = {
+        "schema": "draft/1", "skeleton": "mannequin26/1",
+        "engine": {"name": "sam3dbody", "license": "SAM License", "commercial_ok": True,
+                  "license_snapshot": "terms.txt", "code_commit": PINS["sources"]["sam-3d-body"]["commit"],
+                  "weights_sha256": PINS["files"][models.BODY + "/model.ckpt"]["sha256"]},
+        "camera": {"f": camera.default_focal(w, h), "cx": w/2, "cy": h/2, "focal_mode": "diag"},
+        "scale": {"k_median": stats["k_median"], "k_spread": stats["k_spread"], "method": "leg"},
+        "aux_names": list(mapping.AUX_NAMES),
+        "quality": {"valid_ratio": float(valid.mean()), "q_mask_mean": float(mask_scores[valid].mean()),
+                   "mask_used": True, "inference_type": "body"},
+        "mapping": {"file": mapping.SPEC_FILE, "confirmed": bool(link.confirmed), "rig_sha256": link.rig_digest}}
+    write_json(job.path("m2/draft.json"), document)
+    if not export_gate(document, job.path("m2"))[0]:
+        raise ValueError("terms")
+    return document["quality"]
+
+
+def finish(job, request, progress):
+    from .preview import make_previews
+
+    root = Path(request["folder"])
+    clip = read_clip(job)
+    n = clip["frames"]
+    progress(0, n, "smooth")
+    start = time.monotonic()
+    info = draft(job)
+    solve(job)
+    info["solve_s"] = round(time.monotonic() - start, 3)
+    progress(0, n, "verify")
+    start = time.monotonic()
+    baked = export.bake(job, name="motion")
+    files = baked["files"]
+    check = read_json(files["verify"])
+    errors = [float(v["max_head_err_m"]) for v in check["items"] if v["ok"]]
+    if len(errors) != 2 or not all(0 <= e <= export.ROUNDTRIP_TOL_M for e in errors):
+        raise ValueError("verify")
+    info.update(bake_s=round(time.monotonic() - start, 3),
+                error_mm=[round(e * 1000, 6) for e in errors], frames=n)
+    for src, name in ((files["root"], "motion.fbx"), (files["inplace"], "inplace.fbx"),
+                      (job.path("m2/terms.txt"), "terms.txt"), (job.path("m2/draft.json"), "draft.json")):
+        write_bytes_atomic(root / name, src.read_bytes())
+    write_json(root / "contacts.json", {k: read_json(files[k]) for k in ("grip", "footcontacts", "rootpath")})
+    progress(0, n, "preview")
+    start = time.monotonic()
+    side, compare = make_previews(job, root, request["control"])
+    info["preview_s"] = round(time.monotonic() - start, 3)
+    hashes = {"motion": models.digest(root / "motion.fbx"), "inplace": models.digest(root / "inplace.fbx"),
+              "contacts": models.digest(root / "contacts.json")}
+    report = {"run": request["run"], "ok": True, "clip": clip["clip_sha256"], "files": hashes,
+              "terms": models.digest(root / "terms.txt"), "draft": models.digest(root / "draft.json"),
+              "error_mm": info["error_mm"]}
+    if side:
+        report["side"] = models.digest(root / "side.mp4")
+    if compare:
+        hashes["compare"] = models.digest(root / "compare.mp4")
+    lost = read_json(job.path("m1/track.json"))["lost"]
+    if lost:
+        report["warning"] = {"kind": "occluded", "frame": lost[0]["start"]}
+    models.atomic_json(root / "verified.json", report)
+    progress(n, n, "preview")
+    return {**info, "compare": compare, "side": side}
