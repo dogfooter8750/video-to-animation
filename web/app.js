@@ -9,7 +9,7 @@ let url, copy, state;
 function showClip() {
   const txt = copy[language.value];
   byId("clip").textContent = video.error ? txt.invalid : video.videoWidth && Number.isFinite(video.duration)
-    ? video.videoWidth + " × " + video.videoHeight + " · " + video.duration.toFixed(2) + " s" : txt.local;
+    ? video.videoWidth + " × " + video.videoHeight + " · " + video.duration.toFixed(2) + " s　" + txt.local : txt.local;
 }
 function draw() {
   const t = copy[language.value];
@@ -37,6 +37,7 @@ function draw() {
     list.append(row);
   }
   showClip();
+  document.dispatchEvent(new CustomEvent("language", {detail: t}));
 }
 async function main() {
   [copy, state] = await Promise.all(["copy", "status"].map(async key => {
@@ -47,6 +48,10 @@ async function main() {
   const preferred = navigator.language.split("-")[0];
   language.value = preferred === "zh" ? "zh-Hant" : preferred in copy ? preferred : "en";
   language.addEventListener("change", draw);
+  byId("link").addEventListener("input", () => {
+    if (url) URL.revokeObjectURL(url);
+    url = null;
+  });
   byId("file").addEventListener("change", event => {
     const file = event.target.files[0];
     if (!file) return;

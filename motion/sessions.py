@@ -1,0 +1,401 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""Durable, single-consumer queue. A real conversion backend is not configured in this release."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+from pathlib import Path
+import queue
+import re
+import secrets
+import threading
+import time
+from typing import Protocol
+
+from .models import atomic_json, digest
+from .paths import ROOT, job_bytes, remaining, work_root
+from .transfer import Downloader, Limits, Problem, transfer
+from .web_media import inspect_video, interval, number, prepare, read, regular
+
+ID = re.compile(r"[0-9a-f]{32}")
+KINDS = {"self_shot", "live_action", "game_capture", "other"}
+OUTPUTS = {
+    "motion": ("motion.fbx", "application/octet-stream"),
+    "inplace": ("inplace.fbx", "application/octet-stream"),
+    "contacts": ("contacts.json", "application/json"),
+    "compare": ("compare.mp4", "video/mp4"),
+}
+ACTIVE = {"queued", "running", "canceling"}
+
+
+class Backend(Protocol):
+    """Trusted local implementation supplied at startup, never chosen by an HTTP request."""
+    def process(self, stage: str, folder: Path, run: str, selection: dict, progress, cancel: threading.Event):
+        """Track first, then produce results, draft.json, terms.txt and verified.json for this run."""
+
+
+def fields(doc, required, optional=()):
+    if not isinstance(doc, dict) or not set(required) <= doc.keys() <= set(required) | set(optional):
+        raise Problem("fields")
+
+
+def coordinates(pair):
+    if not isinstance(pair, list) or len(pair) != 2 or not all(0 <= number(v) <= 1 for v in pair):
+        raise Problem("point")
+    return pair
+
+
+def folder(parent, key):
+    if not isinstance(key, str) or not ID.fullmatch(key):
+        raise Problem("missing", 404)
+    path = parent / key
+    if path.is_symlink() or path.resolve() != path or not path.is_dir():
+        raise Problem("missing", 404)
+    return path
+
+
+def owned_directory(path):
+    path.mkdir(mode=0o700, exist_ok=True, parents=True)
+    if not path.is_dir() or path.is_symlink() or path.resolve() != path:
+        raise Problem("storage", 503)
+    return path
+
+
+def acquire(root):
+    # Two launchers must never recover or dispatch the same queue concurrently.
+    path = root / "dispatcher.lock"
+    if path.is_symlink():
+        raise Problem("storage", 503)
+    lock = path.open("a+b")
+    try:
+        if not path.stat().st_size:
+            lock.write(b"1")
+            lock.flush()
+        lock.seek(0)
+        try:
+            import msvcrt
+        except ImportError:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        lock.close()
+        raise OSError("queue busy") from None
+    return lock
+
+
+def erase_upload(path):
+    # Dedicated staging names only. No traversal through user-supplied paths.
+    for name in ("stream.part", "source.bin", "upload.json", "session.json"):
+        (path / name).unlink(missing_ok=True)
+    path.rmdir()
+
+
+def rights_ok(root):
+    try:
+        data = read(root, "rights.json")
+        return data["kind"] in KINDS and data["confirmed"] is True
+    except (OSError, ValueError, KeyError, TypeError, Problem):
+        return False
+
+
+def verified(root, doc):
+    from .m2.engine import export_gate
+
+    clip = read(root, "clip.json")
+    report = read(root, "verified.json")
+    draft = read(root, "draft.json")
+    if not (clip["sha256"] == doc["clip_hash"] == report["clip"] == digest(regular(root, "clip.mp4"))
+            and report["run"] == doc["run"] and report["ok"] is True
+            and draft["engine"]["license_snapshot"] == "terms.txt"
+            and report["terms"] == digest(regular(root, "terms.txt"))
+            and report["draft"] == digest(regular(root, "draft.json"))
+            and export_gate(draft, root)[0]):
+        raise Problem("unverified", 403)
+    files = report["files"]
+    if not isinstance(files, dict) or not files or not files.keys() <= OUTPUTS.keys():
+        raise Problem("unverified", 403)
+    return files
+
+
+class Sessions:
+    def __init__(self, *, root=None, backend: Backend | None = None, limits=Limits()):
+        root = (Path(root) if root else work_root() / "web-v1").resolve()
+        if root.is_relative_to(ROOT):
+            raise Problem("storage", 503)
+        self.uploads = owned_directory(root / "incoming")
+        self.jobs = owned_directory(root / "jobs")
+        self.lease = acquire(root)
+        self.backend, self.limits = backend, limits
+        self.downloader = Downloader(limits)
+        self.lock = threading.RLock()
+        self.receiving = set()
+        self.stop = threading.Event()
+        self.pending = queue.Queue()
+        self.active = {}
+        self.clean(startup=True)
+        for key in self.ids():
+            try:
+                data = self.get(key)
+                if data["state"] in ACTIVE:
+                    self.save(key, data, state="interrupted", error="restart")
+            except (Problem, KeyError, OSError, ValueError):
+                continue
+        self.worker = threading.Thread(target=self._work, daemon=True)
+        self.worker.start()
+
+    def ids(self):
+        return [p.name for p in self.jobs.iterdir() if ID.fullmatch(p.name)]
+
+    def close(self):
+        self.stop.set()
+        with self.lock:
+            for event in self.active.values():
+                event.set()
+        self.pending.put(None)
+        self.worker.join()
+        self.lease.close()
+
+    def clean(self, startup=False):
+        with self.lock:
+            for p in self.uploads.iterdir():
+                if not ID.fullmatch(p.name) or p.name in self.receiving:
+                    continue
+                try:
+                    checked = folder(self.uploads, p.name)
+                    stale = time.time() - checked.stat().st_mtime >= self.limits.expiry
+                    if (checked / "upload.json").is_file():
+                        try:
+                            stale = stale or read(checked, "upload.json")["expires"] <= time.time()
+                        except (ValueError, KeyError, TypeError, Problem):
+                            stale = True
+                    if stale or (startup and not (checked / "upload.json").is_file()):
+                        erase_upload(checked)
+                except (Problem, OSError):
+                    continue
+
+    def ingest(self, *, url=None, reader=None, length=None, deadline=None):
+        with self.lock:
+            if self.stop.is_set() or len(self.receiving) >= 2:
+                raise Problem("busy", 429)
+            key = secrets.token_hex(16)
+            path = self.uploads / key
+            path.mkdir(mode=0o700)
+            self.receiving.add(key)
+        ok = False
+        try:
+            temp = path / "stream.part"
+            if reader is None:
+                count = self.downloader.fetch(url, temp, self.stop)
+            else:
+                count = transfer(reader, temp, length, self.limits, deadline, self.stop)
+            meta = inspect_video(temp, self.limits, self.stop)
+            temp.replace(path / "source.bin")
+            meta.update(bytes=count, expires=time.time() + self.limits.expiry)
+            atomic_json(path / "upload.json", meta)
+            ok = True
+            return {"upload": key, **{k: meta[k] for k in ("bytes", "seconds", "width", "height", "fps", "expires")}}
+        finally:
+            with self.lock:
+                self.receiving.discard(key)
+                if not ok:
+                    erase_upload(path)
+
+    def create(self, payload):
+        fields(payload, ("upload", "start", "end"))
+        with self.lock:
+            key = payload["upload"]
+            path = folder(self.uploads, key)
+            if key in self.receiving:
+                raise Problem("busy", 409)
+            meta = read(path, "upload.json")
+            if time.time() >= meta["expires"]:
+                erase_upload(path)
+                raise Problem("expired", 410)
+            span = interval(meta, payload["start"], payload["end"])
+            job_id = secrets.token_hex(16)
+            doc = {"id": job_id, "state": "queued", "range": span, "stage": "prepare",
+                   "done": 0, "total": 0, "created": time.time(), "error": None}
+            atomic_json(path / "session.json", doc)
+            path.rename(self.jobs / job_id)
+            self.enqueue(job_id, doc, "prepare")
+            return self.view(job_id)
+
+    def get(self, key):
+        data = read(folder(self.jobs, key), "session.json")
+        if data.get("id") != key:
+            raise Problem("missing", 404)
+        return data
+
+    def save(self, key, data, **changes):
+        data.update(changes)
+        atomic_json(folder(self.jobs, key) / "session.json", data)
+
+    def view(self, key):
+        with self.lock:
+            data = self.get(key)
+            root = folder(self.jobs, key)
+            safe = {field: data.get(field) for field in ("id", "state", "stage", "range", "done", "total",
+                                                         "error", "created", "frames", "fps", "width", "height")}
+            safe["confirmed"] = rights_ok(root)
+            safe["available"] = self.backend is not None
+            safe["files"] = []
+            if data["state"] == "done" and safe["confirmed"]:
+                try:
+                    files = verified(root, data)
+                    safe["files"] = [name for name, sha in files.items()
+                                     if digest(regular(root, OUTPUTS[name][0])) == sha]
+                except (OSError, ValueError, TypeError, KeyError, Problem):
+                    pass
+            return safe
+
+    def recent(self):
+        items = []
+        for key in self.ids():
+            try:
+                doc = self.get(key)
+                items.append({k: doc[k] for k in ("id", "stage", "created", "state")})
+            except (Problem, ValueError, KeyError, OSError):
+                continue
+        return sorted(items, key=lambda item: item["created"], reverse=True)[:50]
+
+    def enqueue(self, key, doc, stage):
+        if self.stop.is_set() or key in self.active:
+            raise Problem("busy", 409)
+        if stage == "track" and self.backend is None:
+            raise Problem("backend_unavailable", 503)
+        self.save(key, doc, state="queued", stage=stage, run=secrets.token_hex(16),
+                  error=None, done=0, total=0)
+        self.active[key] = threading.Event()
+        self.pending.put((key, self.active[key]))
+
+    def action(self, key, name, payload):
+        with self.lock:
+            doc = self.get(key)
+            state, root = doc["state"], folder(self.jobs, key)
+            if name == "rights":
+                fields(payload, ("kind", "confirmed"), ("note",))
+                note = payload.get("note", "")
+                if (not isinstance(payload["kind"], str) or payload["kind"] not in KINDS
+                        or type(payload["confirmed"]) is not bool or not isinstance(note, str) or len(note) > 500):
+                    raise Problem("rights")
+                atomic_json(root / "rights.json", payload)
+            elif name == "select":
+                fields(payload, ("frame", "point"), ("exclude",))
+                if state not in {"needs_user", "failed", "canceled", "done"} or "frames" not in doc:
+                    raise Problem("state", 409)
+                n, excluded = payload["frame"], payload.get("exclude", [])
+                if type(n) is not int or not 0 <= n < doc["frames"] or not isinstance(excluded, list) or len(excluded) > 8:
+                    raise Problem("point")
+                doc["selection"] = {"point": coordinates(payload["point"]), "frame": n,
+                                    "exclude": [coordinates(x) for x in excluded]}
+                self.enqueue(key, doc, "track")
+            elif name == "cancel":
+                fields(payload, ())
+                if state not in ("queued", "running") or key not in self.active:
+                    raise Problem("state", 409)
+                self.active[key].set()
+                if state == "queued":
+                    del self.active[key]
+                self.save(key, doc, state="canceled" if state == "queued" else "canceling")
+            elif name == "resume":
+                fields(payload, ())
+                if state not in ("failed", "canceled", "interrupted"):
+                    raise Problem("state", 409)
+                self.enqueue(key, doc, "track" if "selection" in doc else "prepare")
+            else:
+                raise Problem("missing", 404)
+            return self.view(key)
+
+    def _work(self):
+        while (item := self.pending.get()) is not None:
+            key, cancel = item
+            try:
+                # Claim the exact queued run before cancel/resume can replace its token.
+                with self.lock:
+                    if self.active.get(key) is not cancel:
+                        continue
+                    doc = self.get(key)
+                    self.save(key, doc, state="running")
+                result = self._run(key, doc, cancel) if not cancel.is_set() else {}
+            except Exception as exc:
+                reason = exc.code if isinstance(exc, Problem) else "processing"
+                result = {"state": "failed", "error": reason}
+            with self.lock:
+                # Publish a terminal state and release its slot in the same transaction.
+                self.active.pop(key, None)
+                if cancel.is_set():
+                    result = {"state": "interrupted" if self.stop.is_set() else "canceled", "error": None}
+                try:
+                    self.save(key, self.get(key), **result)
+                except (ValueError, OSError, Problem, TypeError, KeyError):
+                    pass
+
+    def _run(self, key, doc, cancel):
+        root = folder(self.jobs, key)
+        if doc["stage"] == "prepare":
+            clip = prepare(root, doc["range"], self.limits, cancel)
+            return {"state": "needs_user", "stage": "select", "clip_hash": clip["sha256"],
+                    **{k: clip[k] for k in ("width", "height", "fps", "frames")}}
+        if remaining(root) < job_bytes(doc["frames"]):
+            raise Problem("disk", 507)
+        if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:
+            raise Problem("clip_changed", 409)
+
+        def progress(done, total):
+            with self.lock:
+                if cancel.is_set():
+                    raise Problem("cancelled", 409)
+                if type(done) is not int or type(total) is not int or not 0 <= done <= total <= doc["frames"]:
+                    raise Problem("progress")
+                self.save(key, doc, done=done, total=total)
+
+        for stage in ("track", "convert"):
+            with self.lock:
+                if cancel.is_set():
+                    return {}
+                self.save(key, doc, stage=stage, done=0, total=doc["frames"])
+            self.backend.process(stage, root, doc["run"], doc["selection"], progress, cancel)
+        if cancel.is_set():
+            return {}
+        files = verified(root, doc)
+        for name, sha in files.items():
+            if digest(regular(root, OUTPUTS[name][0])) != sha:
+                raise Problem("unverified", 403)
+        return {"state": "done", "done": doc["frames"], "total": doc["frames"]}
+
+    @contextmanager
+    def download(self, key, name):
+        # Verify on each request and send from the same file handle that was hashed.
+        with self.lock:
+            root, doc = folder(self.jobs, key), self.get(key)
+            if not rights_ok(root):
+                raise Problem("rights", 403)
+            try:
+                if name == "clip" and "clip_hash" in doc:
+                    filename, mime = "clip.mp4", "video/mp4"
+                    wanted = doc["clip_hash"]
+                    if read(root, "clip.json")["sha256"] != wanted:
+                        raise Problem("unverified", 403)
+                elif name in OUTPUTS and doc["state"] == "done":
+                    filename, mime = OUTPUTS[name]
+                    wanted = verified(root, doc)[name]
+                else:
+                    raise Problem("missing", 404)
+                stream = regular(root, filename).open("rb")
+            except (KeyError, TypeError, ValueError, OSError, Problem):
+                raise Problem("unavailable", 403) from None
+        with stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != wanted:
+                raise Problem("unverified", 403)
+            # Hashing a large file allows other requests to revoke rights or start another run.
+            with self.lock:
+                current = self.get(key)
+                if not rights_ok(root) or current.get("run") != doc["run"]:
+                    raise Problem("unavailable", 403)
+            size = stream.seek(0, 2)
+            stream.seek(0)
+            yield stream, size, mime, filename

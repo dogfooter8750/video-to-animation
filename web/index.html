@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Video to Animation</title>
   <link rel="stylesheet" href="/app.css">
+  <script src="/intake.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -26,6 +27,21 @@
       <input type="file" accept="video/*" id="file">
       <video playsinline controls hidden id="video"></video>
       <p role="status" id="clip"></p>
+      <div id="intake">
+        <button id="upload" disabled data-key="upload"></button>
+        <label for="link" data-key="link"></label>
+        <input type="url" id="link" placeholder="https://" autocomplete="off" spellcheck="false">
+        <small data-key="remote"></small>
+        <button id="fetchLink" data-key="fetchLink"></button>
+        <div id="interval" hidden>
+          <label><span data-key="startTime"></span> <input id="from" type="number" min="0" step="0.01"></label>
+          <label><span data-key="endTime"></span> <input id="to" type="number" min="0" step="0.01"></label>
+          <button id="cut" data-key="cut"></button>
+        </div>
+        <button id="stop" hidden data-key="stop"></button>
+        <button id="resume" hidden data-key="resume"></button>
+        <output id="message" aria-live="polite"></output>
+      </div>
       <a href="/mannequin.fbx" download data-key="sample"></a>
       <h2 data-key="setup"></h2>
       <p data-key="terms"></p>

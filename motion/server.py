@@ -1,21 +1,28 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
-"""Read-only launcher. The browser keeps the user's video locally."""
+"""Loopback launcher and a narrow upload, job and download API."""
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from tools.check_public_tree import archive
 
 from .paths import ROOT
+from .sessions import Sessions, fields
+from .transfer import MIB, Problem, left, length_of
 
 ASSETS = {
     "/": ("web/index.html", "text/html; charset=utf-8"),
     "/app.css": ("web/app.css", "text/css; charset=utf-8"),
     "/app.js": ("web/app.js", "text/javascript; charset=utf-8"),
+    "/intake.js": ("web/intake.js", "text/javascript; charset=utf-8"),
     "/copy.json": ("web/copy.json", "application/json; charset=utf-8"),
     "/mannequin.fbx": ("assets/mannequin/mannequin.fbx", "application/octet-stream"),
     "/LICENSE": ("LICENSE", "text/plain; charset=utf-8"),
@@ -26,15 +33,104 @@ ASSETS = {
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 12
+
     def log_message(self, *args):
         pass
 
-    def do_GET(self):
+    def check_client(self, write=False):
         hosts = self.headers.get_all("Host", [])
         origins = self.headers.get_all("Origin", [])
-        if hosts != [self.server.address] or (origins and origins != ["http://" + self.server.address]):
-            self.send_error(403)
+        if (self.client_address[0] != "127.0.0.1" or hosts != [self.server.address]
+                or ((origins or write) and origins != ["http://" + self.server.address])
+                or self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin")
+                or (write and self.headers.get_all("X-VTA-Request", []) != ["1"])):
+            raise Problem("origin", 403)
+
+    def json_body(self, length, deadline):
+        if length > MIB:
+            raise Problem("too_large", 413)
+        if self.headers.get_content_type() != "application/json":
+            raise Problem("type", 415)
+        raw = bytearray()
+        while len(raw) < length:
+            self.connection.settimeout(min(12, left(deadline)))
+            chunk = self.rfile.read1(length - len(raw))
+            if not chunk:
+                raise Problem("incomplete")
+            raw.extend(chunk)
+        try:
+            obj = json.loads(raw.decode("utf-8"), parse_constant=lambda _: None)
+        except (ValueError, RecursionError):
+            raise Problem("json") from None
+        if not isinstance(obj, dict):
+            raise Problem("json")
+        return obj
+
+    def do_POST(self):
+        self.dispatch(True)
+
+    def do_GET(self):
+        self.dispatch(False)
+
+    def dispatch(self, write):
+        self.close_connection = True
+        try:
+            if write and self.path == "/":
+                return self.send_error(501)
+            self.check_client(write)
+            if write:
+                return self.post()
+            return self.get()
+        except Problem as exc:
+            code, status = exc.code, exc.status
+        except TimeoutError:
+            code, status = "timeout", 408
+        except (ConnectionError, BrokenPipeError):
             return
+        except (OSError, KeyError, TypeError, ValueError):
+            code, status = "storage", 500
+        try:
+            self.json_response({"error": code}, status)
+        except OSError:
+            pass
+
+    def post(self):
+        service = self.server.sessions
+        deadline = time.monotonic() + service.limits.transfer_timeout
+        size = length_of(self.headers)
+        if self.headers.get_all("Content-Encoding") or self.headers.get_all("Expect"):
+            raise Problem("encoding", 415)
+        if self.path == "/api/uploads":
+            if self.headers.get_content_type() != "application/octet-stream":
+                raise Problem("type", 415)
+            self.connection.settimeout(min(12, left(deadline)))
+            return self.json_response(service.ingest(reader=self.rfile, length=size, deadline=deadline), 201)
+        data = self.json_body(size, deadline)
+        if self.path == "/api/links":
+            fields(data, ("url",))
+            return self.json_response(service.ingest(url=data["url"]), 201)
+        if self.path == "/api/jobs":
+            return self.json_response(service.create(data), 202)
+        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/(select|cancel|resume|rights)", self.path)
+        if not match:
+            raise Problem("missing", 404)
+        return self.json_response(service.action(*match.groups(), data))
+
+    def get(self):
+        if self.path == "/api/jobs":
+            return self.json_response({"jobs": self.server.sessions.recent()})
+        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})(?:/files/([a-z]+))?", self.path)
+        if match:
+            job_id, name = match.groups()
+            if not name:
+                return self.json_response(self.server.sessions.view(job_id))
+            with self.server.sessions.download(job_id, name) as (stream, size, mime, filename):
+                self.start_body(200, mime, size, filename)
+                shutil.copyfileobj(stream, self.wfile, 256 * 1024)
+            return
+        if self.path.startswith("/api/"):
+            raise Problem("missing", 404)
         if self.path == "/status.json":
             body = self.server.status
             mime = "application/json; charset=utf-8"
@@ -51,11 +147,21 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
-        self.send_response(200)
+        self.start_body(200, mime, len(body), "video-to-animation.zip" if self.path == "/source.zip" else None)
+        self.wfile.write(body)
+
+    def json_response(self, data, status=200):
+        body = json.dumps(data, allow_nan=False).encode()
+        self.start_body(status, "application/json; charset=utf-8", len(body))
+        self.wfile.write(body)
+
+    def start_body(self, status, mime, length, filename=None):
+        self.send_response(status)
         self.send_header("Content-Type", mime)
-        if self.path == "/source.zip":
-            self.send_header("Content-Disposition", 'attachment; filename="video-to-animation.zip"')
-        self.send_header("Content-Length", str(len(body)))
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(length))
+        self.send_header("Connection", "close")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -63,14 +169,55 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; media-src blob:; "
                          "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
         self.end_headers()
-        self.wfile.write(body)
 
 
-def create_server(status):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.address = f"127.0.0.1:{server.server_port}"
-    server.status = json.dumps(status, allow_nan=False).encode()
-    return server
+class LocalServer(ThreadingHTTPServer):
+    daemon_threads = False
+    sessions = None
+
+    def __init__(self, status, **options):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.address = f"127.0.0.1:{self.server_port}"
+        self.next_cleanup = time.monotonic() + 30
+        self.capacity = threading.BoundedSemaphore(12)
+        try:
+            self.status = json.dumps(status, allow_nan=False).encode()
+            self.sessions = Sessions(**options)
+        except BaseException:
+            self.server_close()
+            raise
+
+    def process_request(self, request, client_address):
+        if not self.capacity.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.capacity.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.capacity.release()
+
+    def service_actions(self):
+        if time.monotonic() >= self.next_cleanup:
+            self.sessions.clean()
+            self.next_cleanup = time.monotonic() + 30
+
+    def server_close(self):
+        if self.sessions:
+            self.sessions.stop.set()
+        super().server_close()
+        if self.sessions:
+            self.sessions.close()
+            self.sessions = None
+
+
+def create_server(status, **options):
+    return LocalServer(status, **options)
 
 
 def start(status, launch=True):

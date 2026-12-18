@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""Inspect actual video bytes and cut a bounded local clip without opening nested URLs."""
+from __future__ import annotations
+
+from fractions import Fraction
+import json
+import math
+from pathlib import Path
+import subprocess
+import time
+
+from .models import atomic_json, digest
+from .paths import child_env
+from .tool_paths import find_media_tool
+from .transfer import MIB, Problem, left, reserve
+
+CODECS = {"h264", "hevc", "mpeg4", "vp8", "vp9", "av1"}
+MAX_CLIP = 128 * MIB
+
+
+def regular(root, name):
+    path = root / name
+    if (not path.is_file() or path.is_symlink() or path.resolve() != root / name
+            or path.stat().st_nlink != 1 or not path.stat().st_size):
+        raise Problem("unavailable", 404)
+    return path
+
+
+def read(root, name):
+    path = regular(root, name)
+    if path.stat().st_size > MIB:
+        raise Problem("record", 409)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise Problem("record", 409)
+    return data
+
+
+def media(tool, args, deadline, cancel):
+    if cancel.is_set():
+        raise Problem("cancelled", 409)
+    left(deadline)
+    try:
+        cmd = [find_media_tool(tool), "-v", "error", *args]
+        proc = subprocess.Popen(cmd, env=child_env(), stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, ValueError):
+        raise Problem("tools", 503) from None
+    try:
+        while not cancel.is_set():
+            try:
+                out = proc.communicate(timeout=min(.15, left(deadline)))[0]
+                if not proc.returncode and len(out) <= MIB:
+                    return out.decode("utf-8")
+                raise Problem("video", 422)
+            except subprocess.TimeoutExpired:
+                continue
+        raise Problem("cancelled", 409)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.communicate()
+
+
+def source_args(path):
+    with path.open("rb") as stream:
+        head = stream.read(16)
+    if head[4:8] == b"ftyp":
+        fmt = ["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"]
+    elif head.startswith(b"\x1aE\xdf\xa3"):
+        fmt = ["-f", "matroska"]
+    else:
+        raise Problem("format", 415)
+    return ["-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm",
+            "-max_alloc", str(256 * MIB), "-threads", "2", *fmt, "-i", str(path)]
+
+
+def probe(path, deadline, cancel, limits, *, count=False):
+    args = ["-select_streams", "V:0", "-show_entries",
+            "stream=width,height,codec_name,avg_frame_rate,r_frame_rate,duration,nb_read_frames:"
+            "stream_side_data=rotation:format=duration", "-of", "json"]
+    if count:
+        args.append("-count_frames")
+    raw = media("ffprobe", [*args, *source_args(path)], deadline, cancel)
+    try:
+        info = json.loads(raw)
+        stream = info["streams"][0]
+        width, height = int(stream["width"]), int(stream["height"])
+        if not (2 <= min(width, height) and max(width, height) <= 4096 and width * height <= 4096 * 2160):
+            raise Problem("dimensions", 422)
+        if stream["codec_name"] not in CODECS:
+            raise Problem("codec", 415)
+        for item in stream.get("side_data_list", []):
+            if int(item.get("rotation", 0)) % 180:
+                width, height = height, width
+                break
+        rates = [stream.get(k) for k in ("avg_frame_rate", "r_frame_rate")]
+        fps = Fraction(next(v for v in rates if v and v != "0/0")).limit_denominator(1001)
+        durations = [float(v) for v in (stream.get("duration"), info.get("format", {}).get("duration"))
+                     if v not in (None, "N/A")]
+        if not durations or not all(0 < d <= limits.source_seconds for d in durations) or not 1 <= fps <= 240:
+            raise Problem("duration", 422)
+        data = {"width": width, "height": height, "seconds": durations[0], "fps": float(fps),
+                "rate": str(fps), "sha256": digest(path)}
+        if count:
+            data["frames"] = int(stream["nb_read_frames"])
+        return data
+    except (ValueError, KeyError, TypeError, ZeroDivisionError, IndexError, StopIteration, OverflowError):
+        raise Problem("video", 422) from None
+
+
+def inspect_video(path, limits, cancel):
+    deadline = time.monotonic() + limits.probe_timeout
+    meta = probe(path, deadline, cancel, limits)
+    # Decode the selected stream. Reject lying metadata and still image containers.
+    out = media("ffmpeg", ["-nostdin", "-xerror", "-nostats", "-progress", "pipe:1",
+                           *source_args(path), "-map", "0:V:0", "-an", "-sn", "-dn",
+                           "-t", str(limits.source_seconds + 1), "-fps_mode", "passthrough", "-f", "null", "-"],
+                deadline, cancel)
+    stats = dict(pair.split("=", 1) for pair in out.splitlines() if "=" in pair)
+    try:
+        seconds = int(stats["out_time_us"]) / 1_000_000
+        frames = int(stats["frame"])
+    except (KeyError, ValueError):
+        raise Problem("video", 422) from None
+    if (not 2 <= frames <= 240 * limits.source_seconds or not 0 < seconds <= limits.source_seconds + .01
+            or abs(seconds - meta["seconds"]) > max(.5, 2 / meta["fps"])):
+        raise Problem("duration", 422)
+    meta["seconds"] = min(meta["seconds"], seconds)
+    return meta
+
+
+def number(value):
+    if type(value) not in (int, float) or abs(value) > 1_000_000 or not math.isfinite(value):
+        raise Problem("number")
+    return value
+
+
+def interval(meta, start, end):
+    start, end = number(start), number(end)
+    duration = end - start
+    frames = math.ceil(duration * min(60, meta["fps"]) - 1e-7)
+    if start < 0 or end > meta["seconds"] + .001 or not 0 < duration <= 20 or not 1 <= frames <= 600:
+        raise Problem("range", 422)
+    return {"start": start, "end": end}
+
+
+def prepare(root: Path, opts, limits, cancel):
+    source = regular(root, "source.bin")
+    meta = read(root, "upload.json")
+    if digest(source) != meta["sha256"]:
+        raise Problem("source_changed", 409)
+    span = interval(meta, **opts)
+    rate = min(Fraction(60), Fraction(meta["rate"]))
+    reserve(root, MAX_CLIP, limits)
+    deadline = time.monotonic() + limits.clip_timeout
+    vf = (f"fps={rate},scale=w='min(iw,1920)':h='min(ih,1920)':"
+          "force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1")
+    pending = root / "pending.mp4"
+    try:
+        pending.unlink(missing_ok=True)
+        media("ffmpeg", ["-nostdin", "-xerror", "-ss", str(span["start"]), *source_args(source),
+                         "-t", str(span["end"] - span["start"]), "-map", "0:V:0", "-an", "-sn", "-dn",
+                         "-map_metadata", "-1", "-map_chapters", "-1", "-vf", vf, "-c:v", "libx264",
+                         "-preset", "veryfast", "-threads", "2", "-crf", "17", "-pix_fmt", "yuv420p",
+                         "-fs", str(MAX_CLIP), "-movflags", "+faststart", str(pending)], deadline, cancel)
+        verified = probe(pending, deadline, cancel, limits, count=True)
+        if (pending.stat().st_size >= MAX_CLIP or not 1 <= verified["frames"] <= 600
+                or max(verified["width"], verified["height"]) > 1920 or verified["fps"] > 60
+                or abs(verified["frames"] - (span["end"] - span["start"]) * float(rate)) > 1.01):
+            raise Problem("clip", 422)
+        pending.replace(root / "clip.mp4")
+        verified.update(range=span, source_hash=meta["sha256"])
+        atomic_json(root / "clip.json", verified)
+        return verified
+    finally:
+        pending.unlink(missing_ok=True)

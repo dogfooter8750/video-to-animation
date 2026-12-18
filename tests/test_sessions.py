@@ -1,0 +1,347 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""Run the real HTTP, FFmpeg and queue path with deterministic test output."""
+from contextlib import contextmanager
+import http.client
+import json
+import shutil
+import socket
+import subprocess
+import threading
+import time
+
+import pytest
+
+from motion import paths, server, sessions, transfer
+from motion.models import atomic_json, digest
+from motion.tool_paths import find_media_tool
+from motion.web_media import interval, inspect_video
+
+PICK = {"frame": 0, "point": [.5, .35], "exclude": [[.9, .8]]}
+RIGHTS = {"kind": "self_shot", "confirmed": True}
+
+
+class FakeBackend:
+    def __init__(self):
+        self.hold = threading.Event()
+        self.entered = threading.Event()
+        self.error = False
+        self.calls = []
+
+    def process(self, stage, folder, run, selection, progress, cancel):
+        assert selection == PICK
+        self.calls.append(stage)
+        progress(1, 2)
+        self.entered.set()
+        while self.hold.is_set():
+            if cancel.wait(.02):
+                return
+        if self.error:
+            raise RuntimeError("private diagnostic")
+        if stage == "convert":
+            shutil.copyfile(paths.ROOT / "assets/mannequin/mannequin.fbx", folder / "motion.fbx")
+            shutil.copyfile(folder / "motion.fbx", folder / "inplace.fbx")
+            shutil.copyfile(folder / "clip.mp4", folder / "compare.mp4")
+            (folder / "terms.txt").write_bytes(b"Test data only")
+            (folder / "contacts.json").write_bytes(b"[]")
+            atomic_json(folder / "draft.json", {"engine": {"commercial_ok": True, "license_snapshot": "terms.txt"}})
+            atomic_json(folder / "verified.json", {
+                "run": run, "ok": True, "clip": digest(folder / "clip.mp4"),
+                "terms": digest(folder / "terms.txt"), "draft": digest(folder / "draft.json"),
+                "files": {key: digest(folder / name) for key, (name, _) in sessions.OUTPUTS.items()},
+            })
+        progress(2, 2)
+
+
+@pytest.fixture(autouse=True)
+def private_data(monkeypatch, tmp_path):
+    monkeypatch.setenv("VTA_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sessions, "remaining", lambda _: 30 * paths.GIB)
+
+
+@pytest.fixture(scope="module")
+def movie(tmp_path_factory):
+    try:
+        command = find_media_tool("ffmpeg")
+        find_media_tool("ffprobe")
+    except FileNotFoundError:
+        pytest.skip("FFmpeg is needed for integration tests")
+    p = tmp_path_factory.mktemp("media") / "short.mp4"
+    subprocess.run([command, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=192x108:r=30:d=1",
+                    "-c:v", "libx264", str(p)], env=paths.child_env(), check=True, timeout=20)
+    return p.read_bytes()
+
+
+@contextmanager
+def running(tmp_path, backend=None, **options):
+    with server.create_server({}, root=tmp_path / "data", backend=backend, **options) as app:
+        thread = threading.Thread(target=app.serve_forever, args=(.03,), daemon=True)
+        thread.start()
+        try:
+            yield Client(app)
+        finally:
+            app.shutdown()
+            thread.join(timeout=3)
+
+
+class Client:
+    def __init__(self, app):
+        self.app = app
+
+    def call(self, path, data=None, status=200, **extra):
+        headers = {"Origin": "http://" + self.app.address, "X-VTA-Request": "1"}
+        if isinstance(data, bytes):
+            headers["Content-Type"] = "application/octet-stream"
+        elif data is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(data).encode()
+        conn = http.client.HTTPConnection(self.app.address, timeout=8)
+        try:
+            conn.request("GET" if data is None else "POST", "/api/" + path, data, headers | extra)
+            resp = conn.getresponse()
+            raw = resp.read()
+            assert resp.status == status, (resp.status, raw[:100])
+            if resp.headers.get("Content-Disposition"):
+                return raw
+            return json.loads(raw)
+        finally:
+            conn.close()
+
+    def wait(self, key, state):
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            data = self.call("jobs/" + key)
+            if data["state"] == state:
+                return data
+            time.sleep(.025)
+        pytest.fail(str(data))
+
+    def create(self, movie):
+        upload = self.call("uploads", movie, 201, **{"Content-Disposition": 'attachment; filename="../../other.x"'})
+        assert "path" not in upload and "sha256" not in upload and upload["width"] == 192
+        body = {"upload": upload["upload"], "start": .1, "end": .9}
+        assert self.call("jobs", body | {"path": "other"}, 400)["error"] == "fields"
+        self.call("jobs", body | {"end": 25}, 422)
+        key = self.call("jobs", body, 202)["id"]
+        assert key != upload["upload"]
+        self.call("jobs", body, 404)
+        data = self.wait(key, "needs_user")
+        assert data["frames"] == 24 and data["fps"] == 30
+        return key
+
+
+def test_upload_to_download_rights_and_revocation(tmp_path, movie):
+    fake = FakeBackend()
+    with running(tmp_path, fake) as api:
+        key = api.create(movie)
+        prefix = "jobs/" + key + "/"
+        root = api.app.sessions.jobs / key
+        assert not (tmp_path / "other.x").exists()
+        assert api.call("jobs")["jobs"][0]["id"] == key
+        api.call(prefix + "files/clip", status=403)
+        for bad in ({"frame": 24}, {"point": [2, 1]}, {"point": [True, .3]}, {"exclude": [[-.01, .7]]}):
+            api.call(prefix + "select", PICK | bad, 400)
+        api.call(prefix + "select", PICK)
+        assert api.wait(key, "done")["files"] == []
+        for path in ("motion", "inplace", "contacts", "compare", "clip"):
+            api.call(prefix + "files/" + path, status=403)
+        api.call(prefix + "rights", {"kind": "other", "confirmed": 1}, 400)
+        view = api.call(prefix + "rights", RIGHTS | {"note": "private diagnostic"})
+        assert set(view["files"]) == {"motion", "inplace", "contacts", "compare"}
+        assert "private diagnostic" not in str(view)
+        assert api.call(prefix + "files/motion") == (root / "motion.fbx").read_bytes()
+        assert api.call(prefix + "files/inplace") == (root / "inplace.fbx").read_bytes()
+        assert api.call(prefix + "files/contacts") == b"[]"
+        assert api.call(prefix + "files/compare") == (root / "compare.mp4").read_bytes()
+        assert api.call(prefix + "files/clip") == (root / "clip.mp4").read_bytes()
+        for path in ("../source.bin", "draft.json", "session.json", "%2e%2e/clip.mp4", "motion?path=x"):
+            api.call(prefix + "files/" + path, status=404)
+        api.call(prefix + "rights", RIGHTS | {"confirmed": False})
+        api.call(prefix + "files/motion", status=403)
+        api.call(prefix + "rights", RIGHTS)
+        assert fake.calls == ["track", "convert"]
+        for name in ("clip.mp4", "clip.json", "draft.json", "terms.txt", "verified.json", "motion.fbx"):
+            path = root / name
+            previous = path.read_bytes()
+            path.write_bytes(b"invalid")
+            api.call(prefix + "files/motion", status=403)
+            if name in ("clip.mp4", "clip.json"):
+                api.call(prefix + "files/clip", status=403)
+            path.write_bytes(previous)
+        assert api.call(prefix + "files/motion").startswith(b"Kaydara")
+
+
+def test_engine_terms_are_required_even_with_matching_hashes(tmp_path, movie):
+    with running(tmp_path, FakeBackend()) as api:
+        key = api.create(movie)
+        prefix = "jobs/" + key + "/"
+        api.call(prefix + "rights", RIGHTS)
+        api.call(prefix + "select", PICK)
+        assert api.wait(key, "done")["files"]
+        root = api.app.sessions.jobs / key
+        draft = sessions.read(root, "draft.json")
+        report = sessions.read(root, "verified.json")
+        draft["engine"]["commercial_ok"] = False
+        atomic_json(root / "draft.json", draft)
+        report["draft"] = digest(root / "draft.json")
+        atomic_json(root / "verified.json", report)
+        assert api.call("jobs/" + key)["files"] == []
+        for name in sessions.OUTPUTS:
+            api.call(prefix + "files/" + name, status=403)
+
+
+def test_concurrent_queue_cancel_and_reselect(tmp_path, movie):
+    mock = FakeBackend()
+    mock.hold.set()
+    with running(tmp_path, mock) as api:
+        first, second = api.create(movie), api.create(movie)
+        a, b = "jobs/" + first + "/", "jobs/" + second + "/"
+        api.call(a + "select", PICK)
+        assert mock.entered.wait(5)
+        api.call(a + "select", PICK, 409)
+        assert api.call(b + "select", PICK)["state"] == "queued"
+        assert api.call(b + "cancel", {})["state"] == "canceled"
+        assert mock.calls == ["track"]
+        api.call(a + "cancel", {})
+        api.wait(first, "canceled")
+        mock.hold.clear()
+        mock.error = True
+        api.call(a + "resume", {})
+        assert api.wait(first, "failed")["error"] == "processing"
+        mock.error = False
+        api.call(a + "select", PICK)
+        api.wait(first, "done")
+        api.call(b + "resume", {})
+        api.wait(second, "done")
+        assert mock.calls[-4:] == ["track", "convert", "track", "convert"]
+
+
+def test_recover_on_relaunch(tmp_path, movie):
+    mock = FakeBackend()
+    mock.hold.set()
+    with running(tmp_path, mock) as api:
+        key = api.create(movie)
+        api.call("jobs/" + key + "/select", PICK)
+        assert mock.entered.wait(5)
+        with pytest.raises(OSError):
+            sessions.Sessions(root=tmp_path / "data")
+    mock.hold.clear()
+    with running(tmp_path, mock) as api:
+        api.wait(key, "interrupted")
+        api.call("jobs/" + key + "/resume", {})
+        api.wait(key, "done")
+        path = api.app.sessions.jobs / key
+        doc = sessions.read(path, "session.json")
+        atomic_json(path / "session.json", doc | {"state": "running"})
+    with running(tmp_path, mock) as api:
+        assert api.wait(key, "interrupted")["error"] == "restart"
+
+
+def test_dispatch_cancel_then_immediate_resume(tmp_path, movie, monkeypatch):
+    claimed, release = threading.Event(), threading.Event()
+    with running(tmp_path) as api:
+        service = api.app.sessions
+        work = service._run
+
+        def pause(*args):
+            claimed.set()
+            assert release.wait(5)
+            return work(*args)
+
+        monkeypatch.setattr(service, "_run", pause)
+        upload = api.call("uploads", movie, 201)["upload"]
+        key = api.call("jobs", {"upload": upload, "start": 0, "end": 1}, 202)["id"]
+        try:
+            assert claimed.wait(5)
+            assert api.call("jobs/" + key + "/cancel", {})["state"] == "canceling"
+            api.call("jobs/" + key + "/resume", {}, 409)
+        finally:
+            release.set()
+        api.wait(key, "canceled")
+        api.call("jobs/" + key + "/resume", {})
+        api.wait(key, "needs_user")
+        assert key not in service.active
+
+
+def test_revoked_during_file_check(tmp_path, movie, monkeypatch):
+    with running(tmp_path) as api:
+        key = api.create(movie)
+        service = api.app.sessions
+        service.action(key, "rights", RIGHTS)
+        digest_file = sessions.hashlib.file_digest
+
+        def revoke(*args):
+            result = digest_file(*args)
+            service.action(key, "rights", RIGHTS | {"confirmed": False})
+            return result
+
+        monkeypatch.setattr(sessions.hashlib, "file_digest", revoke)
+        api.call("jobs/" + key + "/files/clip", status=403)
+
+
+def test_links_go_through_identical_intake(tmp_path, movie, monkeypatch):
+    def fake_download(self, url, path, stop):
+        assert url.endswith("/test")
+        return path.write_bytes(movie)
+
+    monkeypatch.setattr(transfer.Downloader, "fetch", fake_download)
+    with running(tmp_path) as api:
+        info = api.call("links", {"url": "https://example.org/test"}, 201)
+        assert info["seconds"] == 1
+        doc = api.call("jobs", {"upload": info["upload"], "start": 0, "end": 1}, 202)
+        assert api.wait(doc["id"], "needs_user")["available"] is False
+        api.call("jobs/" + doc["id"] + "/select", PICK, 503)
+        assert not any(b"example.org" in p.read_bytes() for p in api.app.sessions.jobs.rglob("*.json"))
+
+
+def test_request_boundary_and_partial_cleanup(tmp_path):
+    with running(tmp_path, limits=transfer.Limits(source_bytes=50)) as api:
+        assert api.app.server_address[0] == "127.0.0.1"
+        for bad in ({"Host": "other"}, {"Origin": "null"}, {"Origin": "https://example.org"},
+                    {"X-VTA-Request": ""}, {"Sec-Fetch-Site": "cross-site"}):
+            api.call("uploads", b"bad", 403, **bad)
+        api.call("uploads", b"x" * 64, 413)
+        api.call("uploads", b"", 400)
+        api.call("uploads", b"plain text", 415)
+        api.call("uploads", b"#EXTM3U\nfile:other", 415)
+        api.call("uploads", b"1234ftypgarbage", 422)
+        api.call("uploads", b"x", 415, **{"Content-Type": "video/mp4"})
+        api.call("jobs", {"upload": "../outside", "start": 0, "end": 1}, 404)
+        api.call("jobs", {"video": "ignored"}, 400)
+        api.call("links", {"url": "file:other"}, 400)
+        for framing, status in [("", 411), ("Transfer-Encoding: chunked\r\n", 400),
+                                ("Content-Length: 1\r\nContent-Length: 2\r\n", 400), ("Content-Length: 5\r\n", 400)]:
+            with socket.create_connection(api.app.server_address, timeout=4) as peer:
+                msg = (f"POST /api/uploads HTTP/1.1\r\nHost: {api.app.address}\r\nOrigin: http://{api.app.address}\r\n"
+                       "X-VTA-Request: 1\r\nContent-Type: application/octet-stream\r\n" + framing + "\r\nx")
+                peer.sendall(msg.encode())
+                peer.shutdown(socket.SHUT_WR)
+                assert f" {status} ".encode() in peer.recv(512)
+        assert not list(api.app.sessions.uploads.iterdir())
+
+
+def test_expiry_and_orphans(tmp_path, movie):
+    with running(tmp_path, limits=transfer.Limits(expiry=0)) as api:
+        key = api.call("uploads", movie, 201)["upload"]
+        api.call("jobs", {"upload": key, "start": 0, "end": .5}, 410)
+        api.call("uploads", movie, 201)
+        api.app.sessions.clean()
+        assert not list(api.app.sessions.uploads.iterdir())
+        orphan = api.app.sessions.uploads / ("a" * 32)
+        orphan.mkdir()
+        (orphan / "stream.part").write_bytes(b"part")
+    with running(tmp_path):
+        assert not orphan.exists()
+
+
+def test_actual_video_limit_and_frame_budget(tmp_path, movie):
+    path = tmp_path / "movie"
+    path.write_bytes(movie)
+    with pytest.raises(transfer.Problem, match="duration"):
+        inspect_video(path, transfer.Limits(source_seconds=.5), threading.Event())
+    for rate, span in ((30, 20), (60, 10), (120, 10)):
+        meta = {"seconds": 30, "fps": rate}
+        assert interval(meta, 0, span)["end"] == span
+        with pytest.raises(transfer.Problem):
+            interval(meta, 0, span + .1)
