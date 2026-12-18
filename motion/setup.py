@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""Install separate, hash-locked environments from a single uv entry point."""
+from __future__ import annotations
+
+import platform
+import shutil
+import subprocess
+import sys
+
+from .models import PreparationError
+from .paths import ENVIRONMENTS, GIB, ROOT, child_env, env_python, home, remaining
+
+
+def target() -> str:
+    if platform.machine().lower() not in ("amd64", "x86_64") or sys.maxsize < 2 ** 32:
+        raise PreparationError("platform")
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform == "linux":
+        return "linux"
+    raise PreparationError("platform")
+
+
+def plan(ui_only: bool, test: bool):
+    system = target()
+    # Cold volume budget includes unpacked environments, an unshared uv cache,
+    # Python and space for the largest temporary wheel. Models are checked separately.
+    budget = 2 if ui_only else {"windows": 14, "linux": 21}[system]
+    locks = {}
+    for group in ("ui",) if ui_only else ENVIRONMENTS:
+        variant = "test" if group == "ui" and test else "runtime"
+        locks[group] = ROOT / "env" / group / f"{system}-{variant}.txt"
+    return budget, locks
+
+
+def setup(*, ui_only=False, test=False, dry_run=False):
+    budget, locks = plan(ui_only, test)
+    free = remaining(home()) / GIB
+    print(f"설치용 저장 공간  {free:.2f} GiB / 권장 여유 {budget} GiB")
+    for group, path in locks.items():
+        print(f"  {group}  Python {ENVIRONMENTS[group]}  {path.name}")
+    if dry_run:
+        return
+    if free < budget:
+        raise PreparationError("disk")
+    uv = shutil.which("uv")
+    if not uv:
+        raise PreparationError("uv")
+    if home().resolve().is_relative_to(ROOT):
+        raise PreparationError("home")
+    env = child_env(install=True)
+    tmp = home() / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env.update(TEMP=str(tmp), TMP=str(tmp), TMPDIR=str(tmp))
+    for group, lock in locks.items():
+        python = env_python(group)
+        venv = home() / "env" / group
+        print(f"설치 중  {group}", flush=True)
+        if not python.is_file():
+            subprocess.run([uv, "venv", "--python", ENVIRONMENTS[group], str(venv)],
+                           cwd=ROOT, env=env, check=True)
+        cmd = [uv, "pip", "sync", "--python", str(python), "--require-hashes", "--strict", str(lock)]
+        subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+        subprocess.run([uv, "pip", "check", "--python", str(python)], cwd=ROOT, env=env, check=True)
+        subprocess.run([str(python), "-B", "-m", "motion.probe", group],
+                       cwd=ROOT, env=child_env(), check=True, timeout=180)
+    print("설치와 패키지 검사가 끝났어요. start 명령으로 준비 상태를 볼 수 있어요.")

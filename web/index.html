@@ -1,0 +1,56 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later | Copyright 2026 dogfooter and contributors | AGPL section 7(b) attribution applies. See NOTICE. -->
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Video to Animation</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong>Video to Animation</strong>
+    <a href="https://github.com/dogfooter8750/video-to-animation" target="_blank"
+       rel="noopener noreferrer" data-key="source">Source code</a>
+    <select id="lang" aria-label="Language">
+      <option value="ko">한국어</option><option value="en">English</option>
+      <option value="ja">日本語</option><option value="zh-Hant">繁體中文</option>
+    </select>
+  </header>
+  <main>
+    <section>
+      <h1 data-key="title"></h1>
+      <p data-key="scope"></p>
+      <label for="file" class="choose" data-key="pick"></label>
+      <input type="file" accept="video/*" id="file">
+      <video playsinline controls hidden id="video"></video>
+      <p role="status" id="clip"></p>
+      <a href="/mannequin.fbx" download data-key="sample"></a>
+      <h2 data-key="setup"></h2>
+      <p data-key="terms"></p>
+      <ol>
+        <li data-key="one"></li>
+        <li><span data-key="two"></span> <code id="models"></code></li>
+        <li><span data-key="three"></span> <code id="doctor"></code></li>
+      </ol>
+    </section>
+    <section>
+      <h2 data-key="state"></h2>
+      <p id="hardware"></p>
+      <p data-key="snapshot"></p>
+      <dl id="checks" aria-live="polite"></dl>
+    </section>
+  </main>
+  <footer>
+    <span>© 2026 dogfooter and contributors. No warranty. You may redistribute under the licenses below.</span>
+    <a href="https://github.com/dogfooter8750/video-to-animation" rel="noopener noreferrer">video-to-animation by dogfooter</a>
+    <a href="/source.zip" download data-key="archive">Source ZIP</a>
+    <a href="/LICENSE">AGPL-3.0-or-later</a>
+    <a href="/LICENSES/GPL-3.0-or-later.txt">Blender · GPL-3.0-or-later</a>
+    <a href="/NOTICE">NOTICE</a>
+    <a href="/THIRD_PARTY_NOTICES.md" data-key="third">Third-party notices</a>
+  </footer>
+  <noscript>Enable JavaScript to view local checks.</noscript>
+</body>
+</html>

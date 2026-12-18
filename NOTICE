@@ -1,0 +1,26 @@
+video-to-animation by dogfooter
+https://github.com/dogfooter8750/video-to-animation
+Copyright 2026 dogfooter and contributors
+
+This project's own code is licensed under the GNU Affero General Public
+License, version 3 or any later version (AGPL-3.0-or-later). See LICENSE.
+
+Additional term under AGPL version 3, section 7(b)
+
+For the material identified by a reference to this NOTICE, preserve the
+following reasonable author attribution in that material or in the
+Appropriate Legal Notices displayed by works containing it. Where such
+notices are displayed, retain this attribution on the legal notices screen
+or license page.
+
+video-to-animation by dogfooter
+https://github.com/dogfooter8750/video-to-animation
+
+This term requires no new user interface, advertising, splash screen or
+credit on ordinary generated output. It applies only to the identified
+material for which the authors may impose this term.
+
+The scripts in blender/ and assets/mannequin/make_mannequin.py are under
+GPL-3.0-or-later. See LICENSES/GPL-3.0-or-later.txt. The section 7(b)
+term above does not apply to these scripts or to third-party materials.
+For independently acquired models and packages see THIRD_PARTY_NOTICES.md.

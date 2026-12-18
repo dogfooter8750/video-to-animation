@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""Executable overrides are local to this user. Never print searched paths."""
+import json
+import os
+import shutil
+from pathlib import Path
+
+from .paths import home
+
+
+def configured_tools() -> dict:
+    try:
+        data = json.loads((home() / "config.json").read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError):
+        raise ValueError("config.json 파일의 형식과 읽기 권한을 확인해 주세요.") from None
+    if not isinstance(data, dict) or not isinstance(data.get("tools"), dict):
+        raise ValueError("config.json의 tools 설정을 확인해 주세요.")
+    return data["tools"]
+
+
+def find_media_tool(name: str, settings=None) -> str:
+    if name not in ("ffmpeg", "ffprobe", "blender", "nvidia-smi"):
+        raise ValueError("Unknown tool")
+    explicit = (configured_tools() if settings is None else settings).get(name)
+    if explicit:
+        options = [Path(explicit).expanduser()]
+    else:
+        found = shutil.which(name)
+        options = [Path(found)] if found else []
+        if os.name == "nt":
+            if local := os.getenv("LOCALAPPDATA"):
+                options.append(Path(local) / "Microsoft" / "WinGet" / "Links" / f"{name}.exe")
+            if pf := os.getenv("ProgramFiles"):
+                if name == "blender":
+                    options.append(Path(pf) / "Blender Foundation" / "Blender 5.1" / "blender.exe")
+                elif name == "nvidia-smi":
+                    options.append(Path(pf) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe")
+        else:
+            options += [Path(prefix) / name for prefix in ("/usr/bin", "/usr/local/bin", "/snap/bin")]
+            if name == "nvidia-smi":
+                options.append(Path("/usr/lib/wsl/lib/nvidia-smi"))
+    for path in options:
+        if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    raise FileNotFoundError(f"{name} 실행 파일을 찾지 못했어요. 설치와 config.json 설정을 확인해 주세요.")

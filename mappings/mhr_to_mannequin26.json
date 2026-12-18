@@ -1,0 +1,149 @@
+{
+  "schema": "mapping/1",
+  "rig": "mhr",
+  "target": "mannequin26",
+  "confirmed": true,
+  "rules": "`@common_parent:A,B` 두 뼈의 관절의 공통 부모 · `@spine:k` 골반 ~ 목 사이 가운데 줄 관절을 높이로 고른 k 번째(0 ~ 2) · `@parent_of:Bone` · `@joint:Bone`(다른 뼈의 관절) · `@parent_dir`(마네킹 부모 뼈의 방향을 잇는다) · `@parent_dir_horizontal`(부모 뼈 방향의 수직 성분을 0 으로). aim 은 앞에서부터 풀리는 것을 쓴다(이름이 없으면 다음 후보). 숫자(관절 번호)도 쓸 수 있다.",
+  "bones": {
+    "Hips": {
+      "joint": "@common_parent:LeftUpLeg,RightUpLeg",
+      "aim": [
+        "@spine:0"
+      ],
+      "rest": "neutral"
+    },
+    "Spine": {
+      "joint": "@spine:0",
+      "aim": [
+        "@spine:1"
+      ],
+      "rest": "neutral"
+    },
+    "Spine1": {
+      "joint": "@spine:1",
+      "aim": [
+        "@spine:2"
+      ],
+      "rest": "neutral"
+    },
+    "Spine2": {
+      "joint": "@spine:2",
+      "aim": [
+        "@joint:Neck"
+      ],
+      "rest": "neutral"
+    },
+    "Neck": {
+      "joint": "@parent_of:Head",
+      "aim": [
+        "@joint:Head"
+      ],
+      "rest": "neutral"
+    },
+    "Head": {
+      "joint": "c_head",
+      "aim": [
+        "@parent_dir"
+      ],
+      "rest": "neutral"
+    },
+    "LeftShoulder": {
+      "joint": "l_clavicle",
+      "aim": [
+        "l_uparm"
+      ],
+      "rest": "neutral"
+    },
+    "LeftArm": {
+      "joint": "l_uparm",
+      "aim": [
+        "l_lowarm"
+      ]
+    },
+    "LeftForeArm": {
+      "joint": "l_lowarm",
+      "aim": [
+        "l_wrist"
+      ]
+    },
+    "LeftHand": {
+      "joint": "l_wrist",
+      "aim": [
+        "@parent_dir"
+      ]
+    },
+    "RightShoulder": {
+      "joint": "r_clavicle",
+      "aim": [
+        "r_uparm"
+      ],
+      "rest": "neutral"
+    },
+    "RightArm": {
+      "joint": "r_uparm",
+      "aim": [
+        "r_lowarm"
+      ]
+    },
+    "RightForeArm": {
+      "joint": "r_lowarm",
+      "aim": [
+        "r_wrist"
+      ]
+    },
+    "RightHand": {
+      "joint": "r_wrist",
+      "aim": [
+        "@parent_dir"
+      ]
+    },
+    "LeftUpLeg": {
+      "joint": "l_upleg",
+      "aim": [
+        "l_lowleg"
+      ]
+    },
+    "LeftLeg": {
+      "joint": "l_lowleg",
+      "aim": [
+        "l_foot"
+      ]
+    },
+    "LeftFoot": {
+      "joint": "l_foot",
+      "aim": [
+        "l_ball"
+      ]
+    },
+    "LeftToeBase": {
+      "joint": "l_ball",
+      "aim": [
+        "@parent_dir_horizontal"
+      ]
+    },
+    "RightUpLeg": {
+      "joint": "r_upleg",
+      "aim": [
+        "r_lowleg"
+      ]
+    },
+    "RightLeg": {
+      "joint": "r_lowleg",
+      "aim": [
+        "r_foot"
+      ]
+    },
+    "RightFoot": {
+      "joint": "r_foot",
+      "aim": [
+        "r_ball"
+      ]
+    },
+    "RightToeBase": {
+      "joint": "r_ball",
+      "aim": [
+        "@parent_dir_horizontal"
+      ]
+    }
+  }
+}

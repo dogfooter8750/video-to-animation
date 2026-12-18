@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+"""Exercise setup planning, offline diagnostics and the loopback HTTP contract."""
+import http.client
+import io
+import json
+import subprocess
+import threading
+import zipfile
+
+import pytest
+
+from motion import cli, doctor, models, paths, server, setup
+from tools import check_public_tree as gate
+
+
+@pytest.fixture(autouse=True)
+def temporary_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("VTA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("VTA_JOBS_DIR", str(tmp_path / "jobs"))
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+
+
+@pytest.mark.parametrize("system,budget", [("windows", 14), ("linux", 21)])
+def test_setup_plans(system, budget, monkeypatch):
+    monkeypatch.setattr(setup, "target", lambda: system)
+    size, locks = setup.plan(False, False)
+    assert size == budget
+    assert set(locks) == {"ui", "track", "body"}
+    test_size, test = setup.plan(True, True)
+    assert test_size == 2 and set(test) == {"ui"}
+    assert "pytest==" in test["ui"].read_text()
+    for lock in [*locks.values(), *test.values()]:
+        assert lock.name.startswith(system + "-")
+        groups = lock.read_text().replace("\\\n", "").splitlines()
+        packages = [line for line in groups if line.strip() and not line.startswith("#")]
+        assert packages and all("--hash=sha256:" in p and ("==" in p or " @ https://" in p) for p in packages)
+
+
+def test_setup_dry_run_and_shortfall_never_install(monkeypatch):
+    monkeypatch.setattr(setup, "remaining", lambda _: 0)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected subprocess"))
+    assert cli.main(["setup", "--dry-run"]) == 0
+    assert cli.main(["setup"]) == 2
+
+
+def test_setup_commands_and_isolation(monkeypatch):
+    monkeypatch.setattr(setup, "remaining", lambda _: 25 * paths.GIB)
+    monkeypatch.setattr(setup.shutil, "which", lambda _: "uv")
+    monkeypatch.setenv("HF_TOKEN", "ignored")
+    commands = []
+
+    def run(cmd, **kw):
+        assert "HF_TOKEN" not in kw["env"]
+        assert kw["check"]
+        commands.append(cmd)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    setup.setup()
+    assert len(commands) == 12
+    for i, group in enumerate(paths.ENVIRONMENTS):
+        venv, sync, check, probe = commands[i * 4:i * 4 + 4]
+        assert venv[3] == paths.ENVIRONMENTS[group]
+        assert "--strict" in sync and "--require-hashes" in sync
+        assert check[1:3] == ["pip", "check"]
+        assert probe[-2:] == ["motion.probe", group]
+
+
+def test_gpu_selection_and_limits(monkeypatch):
+    monkeypatch.setattr(doctor, "media", lambda *a: "0, A, 610.88, 7.5, 6144, 5300\n1, B, 580.72, 8.6, 6000, 4300")
+    assert not doctor.hardware_checks(doctor.gpu_info(), 16)["gpu"]
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+    device = doctor.gpu_info()
+    assert all(doctor.hardware_checks(device, 15.1).values())
+    low = doctor.hardware_checks(dict(device, free=2048, driver="570.00", vram=4096), 8)
+    assert not any(low[k] for k in ("free_vram", "driver", "vram", "ram"))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
+    assert doctor.gpu_info() == {}
+    assert not any(doctor.hardware_checks({}, 0).values())
+
+
+def test_offline_diagnostics_messages(monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "media", lambda *a, **kw: None)
+    monkeypatch.setattr(doctor, "remaining", lambda _: 0)
+    monkeypatch.setattr(models, "remaining", lambda _: 0)
+    assert cli.main(["doctor", "--json", "--quick", "--frames", "90"]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert not result["ready"] and not result["checks"]["disk"]
+    assert result["checks"]["cuda_body"] is None
+    assert result["required_gib"] == round(paths.job_bytes(90) / paths.GIB, 2)
+    copy = json.loads((paths.ROOT / "web/copy.json").read_text(encoding="utf-8"))
+    assert set(copy) == {"ko", "en", "ja", "zh-Hant"}
+    for obj in copy.values():
+        assert set(obj["names"]) == set(obj["help"]) == set(result["checks"])
+
+
+def test_loopback_status_legal_files_and_source(monkeypatch):
+    def request(path, method="GET", **headers):
+        conn = http.client.HTTPConnection(httpd.address, timeout=10)
+        try:
+            conn.request(method, path, headers=headers)
+            with conn.getresponse() as response:
+                return response.status, response.headers, response.read()
+        finally:
+            conn.close()
+
+    with server.create_server({"ready": False}) as httpd:
+        assert httpd.server_address[0] == "127.0.0.1"
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            code, headers, body = request("/")
+            assert code == 200 and b"video-to-animation by dogfooter" in body
+            assert b"https://github.com/dogfooter8750/video-to-animation" in body
+            assert b"/source.zip" in body
+            assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+            assert json.loads(request("/status.json")[2]) == {"ready": False}
+            for route, (name, _) in server.ASSETS.items():
+                assert request(route)[2] == (paths.ROOT / name).read_bytes()
+            assert request("/", Host="example.org")[0] == 403
+            assert request("/", Origin="https://example.org")[0] == 403
+            assert request("/../config.json")[0] == 404
+            assert request("/source.zip?path=other")[0] == 404
+            assert request("/", "POST")[0] == 501
+            code, headers, body = request("/source.zip")
+            assert code == 200 and headers["Content-Type"] == "application/zip"
+            with zipfile.ZipFile(io.BytesIO(body)) as package:
+                assert set(package.namelist()) == set(gate.manifest()) | {gate.RECORD}
+                assert all(package.read(name) == (paths.ROOT / name).read_bytes() for name in package.namelist())
+
+            def stale():
+                raise ValueError()
+
+            monkeypatch.setattr(server, "archive", stale)
+            assert request("/source.zip")[0] == 409
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=5)
+
+
+def test_local_input_only(tmp_path):
+    from motion.jobs import Job, JobError
+    from motion.m0_input import run_input
+    from motion.tool_paths import find_media_tool
+
+    job = Job.create("synthetic")
+    with pytest.raises(JobError):
+        run_input(job, "https://example.org/remote", 0, 1)
+    try:
+        ffmpeg = find_media_tool("ffmpeg")
+        find_media_tool("ffprobe")
+    except FileNotFoundError:
+        pytest.skip("FFmpeg is optional for setup tests")
+    source = tmp_path / "local file.mp4"
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=blue:s=160x120:r=30:d=1", "-c:v", "libx264", str(source)],
+                   check=True, env=paths.child_env(), timeout=20)
+    clip = run_input(job, source, 0, 1)
+    assert clip["frames"] == 30
+    assert run_input(job, source, 0, 1)["frames"] == 30
