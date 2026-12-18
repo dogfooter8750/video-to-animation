@@ -4,6 +4,8 @@
 """Render the verified skeleton and combine it with the exact accepted clip."""
 from __future__ import annotations
 
+from fractions import Fraction
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -157,35 +159,39 @@ def encode(job, folder, refined, dest, compare):
     args += ["-an", "-map_metadata", "-1", "-frames:v", str(refined.n), "-pix_fmt", "yuv420p",
              "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "20", str(dest)]
     subprocess.run(args, check=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=180, env=child_env())
-    count = subprocess.check_output([find_media_tool("ffprobe"), "-v", "error", "-select_streams", "v:0",
-                                     "-count_frames", "-show_entries", "stream=nb_read_frames",
-                                     "-of", "csv=p=0", str(dest)], timeout=90, env=child_env())
-    if int(count.strip()) != refined.n:
-        raise ValueError("preview length")
+    probe = subprocess.check_output([find_media_tool("ffprobe"), "-v", "error", "-select_streams", "v:0",
+                                     "-count_frames", "-show_entries", "stream=nb_read_frames,avg_frame_rate",
+                                     "-of", "json", str(dest)], timeout=90, env=child_env())
+    streams = json.loads(probe).get("streams", [])
+    rate = Fraction(fps)
+    if (len(streams) != 1 or streams[0].get("nb_read_frames") != str(refined.n)
+            or streams[0].get("avg_frame_rate") != f"{rate.numerator}/{rate.denominator}"):
+        raise ValueError("preview timeline")
 
 
-def make_previews(job, root, control):
+def make_previews(job, root, control, *, retry=False):
+    """Publish a complete pair or keep the previous comparison intact."""
     refined = load_refined(job)
-    side = compare = False
     with tempfile.TemporaryDirectory(dir=control, prefix="render-") as temp:
         folder = Path(temp)
         try:
             spec = write_render_input(job, folder, refined=refined)
             run_blender(BLENDER_DIR / "render_preview.py",
                         ["--input", spec, "--result", folder / "result.json"], timeout=1500)
+            for view, output in (("match", "compare"), ("side", "side")):
+                encode(job, folder / view, refined, folder / f"{output}.mp4", view == "match")
+            # Fallback footage has its own name. Until verified.json switches
+            # over, a failed or interrupted retry never replaces that video.
+            for name in ("side.mp4", "compare.mp4"):
+                (folder / name).replace(root / name)
+            return "rendered"
         except (BlenderError, OSError, ValueError, subprocess.SubprocessError):
-            sticks(refined, folder / "match")
-        for view, output in (("match", "compare"), ("side", "side")):
-            if not (folder / view / f"{refined.n-1:05d}.png").is_file():
-                continue
-            try:
-                path = folder / f"{output}.mp4"
-                encode(job, folder / view, refined, path, view == "match")
-                path.replace(root / path.name)
-                if view == "match":
-                    compare = True
-                else:
-                    side = True
-            except (OSError, ValueError, subprocess.SubprocessError):
-                continue
-    return side, compare
+            if retry:
+                return "missing"
+        try:
+            sticks(refined, folder / "sticks")
+            encode(job, folder / "sticks", refined, folder / "sticks.mp4", True)
+            (folder / "sticks.mp4").replace(root / "sticks.mp4")
+            return "sticks"
+        except (OSError, ValueError, subprocess.SubprocessError, cv2.error):
+            return "missing"

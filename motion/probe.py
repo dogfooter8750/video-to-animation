@@ -28,6 +28,10 @@ def check(group: str, gpu=False, sources=False):
     for name in REQUIRED[group].split():
         importlib.import_module(name)
     if group == "ui":
+        # Importing the Python API alone does not load its native tasks library.
+        # In particular a missing libGLESv2 can otherwise pass setup on Linux.
+        from mediapipe.tasks.python.core.mediapipe_c_bindings import load_raw_library
+        load_raw_library()
         return
     if sources:
         from .models import source_dir, source_state
@@ -43,11 +47,14 @@ def check(group: str, gpu=False, sources=False):
     if gpu:
         import torch
 
-        if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] < 8:
+        from .backends.worker import precision
+
+        dtype = precision(torch)
+        if torch.cuda.get_device_capability() < (7, 5):
             raise RuntimeError("cuda")
-        if not torch.cuda.is_bf16_supported(including_emulation=False):
-            raise RuntimeError("bf16")
-        value = torch.ones((16, 16), device="cuda", dtype=torch.bfloat16)
+        value = torch.ones((16, 16), device="cuda", dtype=dtype)
+        if dtype == torch.float32:
+            value = value.bfloat16().float()
         if (value @ value).sum().item() != 4096:
             raise RuntimeError("cuda math")
         torch.cuda.synchronize()

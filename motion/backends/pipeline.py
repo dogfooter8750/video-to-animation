@@ -142,47 +142,76 @@ def draft(job):
     return document["quality"]
 
 
-def finish(job, request, progress):
+def preview_inputs(job):
+    return {p: models.digest(job.path(p)) for p in ("clip.json", "m3/refined.json", "m3/refined.npz")}
+
+
+def publish_preview(job, request, progress, report, n, *, retry=False):
     from .preview import make_previews
 
+    root = Path(request["folder"])
+    progress(0, n, "preview")
+    start = time.monotonic()
+    mode = make_previews(job, root, request["control"], retry=retry)
+    if retry and mode != "rendered":
+        raise ValueError("render")
+    report["preview"] = mode
+    if mode == "rendered":
+        report["side"] = models.digest(root / "side.mp4")
+    if mode != "missing":
+        name = "sticks.mp4" if mode == "sticks" else "compare.mp4"
+        report["files"]["compare"] = models.digest(root / name)
+    models.atomic_json(root / "verified.json", report)
+    progress(n, n, "preview")
+    return {"preview": mode, "preview_s": round(time.monotonic() - start, 3),
+            "compare": mode != "missing", "side": mode == "rendered"}
+
+
+def retry_preview(job, request, progress):
+    root = Path(request["folder"])
+    report = read_json(root / "verified.json")
+    clip = read_clip(job)
+    if (report["run"] != request["run"] or report["preview"] not in ("sticks", "missing")
+            or report["preview_inputs"] != preview_inputs(job)
+            or not report["clip"] == clip["clip_sha256"] == models.digest(job.path("clip.mp4"))):
+        raise ValueError("stale preview")
+    return publish_preview(job, request, progress, report, clip["frames"], retry=True)
+
+
+def finish(job, request, progress):
     root = Path(request["folder"])
     clip = read_clip(job)
     n = clip["frames"]
     progress(0, n, "smooth")
     start = time.monotonic()
     info = draft(job)
-    solve(job)
+    refined = solve(job)
     info["solve_s"] = round(time.monotonic() - start, 3)
     progress(0, n, "verify")
     start = time.monotonic()
     baked = export.bake(job, name="motion")
     files = baked["files"]
     check = read_json(files["verify"])
-    errors = [float(v["max_head_err_m"]) for v in check["items"] if v["ok"]]
+    errors = [float(v["max_head_err_m"]) for v in check["items"]
+              if v["ok"] and v["frames"] == v["key_count"] == n and v["fps"] == clip["fps"]]
     if len(errors) != 2 or not all(0 <= e <= export.ROUNDTRIP_TOL_M for e in errors):
         raise ValueError("verify")
     info.update(bake_s=round(time.monotonic() - start, 3),
                 error_mm=[round(e * 1000, 6) for e in errors], frames=n)
+    contacts = export.checked_sidecars(files, clip, "motion")
     for src, name in ((files["root"], "motion.fbx"), (files["inplace"], "inplace.fbx"),
                       (job.path("m2/terms.txt"), "terms.txt"), (job.path("m2/draft.json"), "draft.json")):
         write_bytes_atomic(root / name, src.read_bytes())
-    write_json(root / "contacts.json", {k: read_json(files[k]) for k in ("grip", "footcontacts", "rootpath")})
-    progress(0, n, "preview")
-    start = time.monotonic()
-    side, compare = make_previews(job, root, request["control"])
-    info["preview_s"] = round(time.monotonic() - start, 3)
+    write_json(root / "contacts.json", contacts)
     hashes = {"motion": models.digest(root / "motion.fbx"), "inplace": models.digest(root / "inplace.fbx"),
               "contacts": models.digest(root / "contacts.json")}
     report = {"run": request["run"], "ok": True, "clip": clip["clip_sha256"], "files": hashes,
               "terms": models.digest(root / "terms.txt"), "draft": models.digest(root / "draft.json"),
-              "error_mm": info["error_mm"]}
-    if side:
-        report["side"] = models.digest(root / "side.mp4")
-    if compare:
-        hashes["compare"] = models.digest(root / "compare.mp4")
+              "error_mm": info["error_mm"], "preview_inputs": preview_inputs(job), "preview": "missing",
+              "warnings": [{"code": row["code"], "range": row["range"]} for row in refined.meta["issues"]]}
     lost = read_json(job.path("m1/track.json"))["lost"]
     if lost:
         report["warning"] = {"kind": "occluded", "frame": lost[0]["start"]}
+    # Commit FBX verification first. A renderer failure must not invalidate the bake.
     models.atomic_json(root / "verified.json", report)
-    progress(n, n, "preview")
-    return {**info, "compare": compare, "side": side}
+    return {**info, **publish_preview(job, request, progress, report, n)}

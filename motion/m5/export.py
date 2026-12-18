@@ -450,6 +450,48 @@ def write_rootpath(job, path_xy, refined: Refined, name: str | None = None) -> P
     return p
 
 
+def checked_sidecars(files, clip, name):
+    """Verify the common timeline and the redundant per-frame contact tracks."""
+    n = clip["frames"]
+    docs = {key: read_json(files[key], schema=key + "/1") for key in ("rootpath", "footcontacts", "grip")}
+    for doc in docs.values():
+        if doc["clip"] != name or doc["frames"] != n or doc["fps"] != clip["fps"]:
+            raise ValueError("sidecar timeline")
+
+    def intervals(rows):
+        last = -1
+        for row in rows:
+            start, end = row["start"], row["end"]
+            if type(start) is not int or type(end) is not int or not last < start <= end < n:
+                raise ValueError("sidecar interval")
+            last = end
+
+    def flags(values):
+        array = np.asarray(values)
+        if array.shape != (n,) or array.dtype != np.bool_:
+            raise ValueError("sidecar flags")
+        return array
+
+    path = np.asarray(docs["rootpath"]["xy"], dtype=float)
+    if path.shape != (n, 2) or not np.isfinite(path).all():
+        raise ValueError("root path")
+    grip = docs["grip"]
+    intervals(grip["two_hand"])
+    weight = np.asarray(grip["weight"], dtype=float)
+    if weight.shape != (n,) or not np.allclose(weight, grip_weights(n, grip["two_hand"]), atol=5.1e-5):
+        raise ValueError("grip weight")
+    contacts = docs["footcontacts"]
+    intervals(contacts["air"])
+    flags(contacts["person_present"])
+    for side in ("L", "R"):
+        foot = contacts["feet"][side]
+        intervals(foot["intervals"])
+        expected = _foot_track(foot["intervals"], flags(foot["observed"]), flags(foot["locked"]))
+        if expected != foot:
+            raise ValueError("foot contacts")
+    return docs
+
+
 # ---------------------------------------------------------------------------
 # Blender 실행
 # ---------------------------------------------------------------------------

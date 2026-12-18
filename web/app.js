@@ -169,15 +169,37 @@ function recovery() {
   visible("reselect",!!job.frames);
 }
 
+function review() {
+  const rows = job?.warnings || [];
+  visible("review",rows.length > 0);
+  text("review-count",t("reviewCount",{n:rows.length}));
+  $("review-list").replaceChildren(...rows.map(({kind,start,end}) => {
+    const button = document.createElement("button");
+    button.className = "small";
+    button.textContent = t("reviewSpan",{start:start+1,end:end+1})+" · "+t("review_"+kind);
+    button.onclick = () => { player.pause(); player.seek(start) };
+    return button;
+  }));
+  const fallback = ["sticks","missing"].includes(job?.preview);
+  visible("preview-recovery",fallback);
+  if (fallback) {
+    text("preview-notice",t(job.stage === "preview" && job.error ? "renderFailed" :
+        job.preview === "sticks" ? "sticksHelp" : "renderHelp"));
+    $("render").disabled = busy || !job.available;
+  }
+}
+
 function results() {
   const sample = demo();
   const compare = view === "compare" || sample, side = view === "side";
   player.single = !compare;
   player.labels();
-  title("resultTitle", sample ? "sampleHelp" : side ? "sideHelp" : compare ? "resultHelp" : "noCompare");
+  const sticks = compare && job?.preview === "sticks";
+  title("resultTitle", sample ? "sampleHelp" : side ? "sideHelp" : sticks ? "sticksTitle" : compare ? "resultHelp" : "noCompare");
   text("left-tag",t(side ? "estimated" : "original"));
   visible("right-tag",compare);
-  text("right-tag",t("estimated"));
+  text("right-tag",t(sticks ? "sticks" : "estimated"));
+  review();
   visible("side",!!job?.views.includes("side") && job.views.includes("compare"));
   pressed("side",side);
   visible("keys",!sample);
@@ -359,8 +381,8 @@ function action(name, payload = {}) {
   return perform(async () => {
     const next = await json(jobPath(job,name),payload);
     player.pause();
-    if (name === "range") {
-      clearChoice();
+    if (name === "range" || name === "render") {
+      if (name === "range") clearChoice();
       player.reset();
       view = "";
     }
@@ -496,6 +518,7 @@ function bind() {
   $("convert").onclick = () => action("select",selection);
   $("stop").onclick = () => action("cancel");
   $("resume").onclick = () => action("resume");
+  $("render").onclick = () => action("render");
   $("reselect").onclick = () => edit();
   $("shorten").onclick = () => edit(true);
   $("range-step").onclick = async () => {

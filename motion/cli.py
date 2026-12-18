@@ -24,6 +24,7 @@ MESSAGES = {
     "damaged": "파일 크기나 SHA-256이 맞지 않아요. models 명령으로 해당 파일만 다시 받아 주세요.",
     "missing": "아직 받지 않은 파일이 있어요. models 명령으로 준비해 주세요.",
     "setup": "자세 추정 환경이 없어요. setup 명령을 실행해 주세요.",
+    "gles": "MediaPipe에 필요한 libGLESv2.so.2를 불러올 수 없어요. Ubuntu에서는 libgles2를 설치한 뒤 다시 실행해 주세요.",
     "rig": "인체 골격을 읽지 못했어요. doctor 명령으로 설치 상태를 확인해 주세요.",
     "uv": "uv를 설치한 뒤 다시 실행해 주세요.",
     "platform": "Windows 11 x64 또는 Linux x86-64에서 실행해 주세요.",

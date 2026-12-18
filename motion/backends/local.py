@@ -18,9 +18,9 @@ from ..paths import ROOT, child_env, env_python, home
 from ..sessions import TrackingIssue, acquire, owned_directory
 from ..transfer import Problem
 
-GROUPS = {"prompt": "ui", "track": "track", "keypoints": "ui", "body": "body", "finish": "ui"}
+GROUPS = {"prompt": "ui", "track": "track", "keypoints": "ui", "body": "body", "finish": "ui", "preview": "ui"}
 # Budgets include initial imports, model verification, and cold CUDA startup.
-TIMEOUTS = {"prompt": 240, "track": 2400, "keypoints": 900, "body": 3600, "finish": 2400}
+TIMEOUTS = {"prompt": 240, "track": 2400, "keypoints": 900, "body": 3600, "finish": 2400, "preview": 2100}
 
 
 def read_status(path):
@@ -84,7 +84,8 @@ def execute(request, progress, cancel, timeout):
 
 class LocalBackend:
     def process(self, stage, folder, run, selection, progress, cancel):
-        steps = ("prompt", "track") if stage == "track" else ("keypoints", "body", "finish")
+        steps = {"track": ("prompt", "track"), "convert": ("keypoints", "body", "finish"),
+                 "preview": ("preview",)}[stage]
         stats_file = folder / "timings.json"
         stats = read_status(stats_file)
         if stats.get("run") != run:

@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from motion import paths, server, sessions, transfer
+from motion import paths, server, sessions, transfer, web_media
 from motion.models import atomic_json, digest
 from motion.tool_paths import find_media_tool
 from motion.web_media import interval, inspect_video
@@ -335,6 +335,17 @@ def test_expiry_and_orphans(tmp_path, movie):
         (orphan / "stream.part").write_bytes(b"part")
     with running(tmp_path):
         assert not orphan.exists()
+
+
+@pytest.mark.parametrize("frames,timestamp,expected", [
+    (90, 3_000_000, 3.0), (90, 2_966_667, 3.0),
+    (89, 2_966_667, 2.966667), (90, 2_900_000, 2.9),
+])
+def test_decoded_duration_accounts_for_last_frame(monkeypatch, frames, timestamp, expected):
+    monkeypatch.setattr(web_media, "probe", lambda *args: {"seconds": 3.0, "fps": 30})
+    monkeypatch.setattr(web_media, "source_args", lambda *args: [])
+    monkeypatch.setattr(web_media, "media", lambda *args: f"frame={frames}\nout_time_us={timestamp}")
+    assert inspect_video(None, transfer.Limits(), threading.Event())["seconds"] == expected
 
 
 def test_actual_video_limit_and_frame_budget(tmp_path, movie):

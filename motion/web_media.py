@@ -129,6 +129,11 @@ def inspect_video(path, limits, cancel):
     if (not 2 <= frames <= 240 * limits.source_seconds or not 0 < seconds <= limits.source_seconds + .01
             or abs(seconds - meta["seconds"]) > max(.5, 2 / meta["fps"])):
         raise Problem("duration", 422)
+    # Some FFmpeg versions report the last frame's start in out_time_us.
+    # Keep that frame only when the decoded count and rate confirm the duration.
+    if (abs(seconds - (frames - 1) / meta["fps"]) <= .001
+            and abs(meta["seconds"] - frames / meta["fps"]) <= .001):
+        seconds = meta["seconds"]
     meta["seconds"] = min(meta["seconds"], seconds)
     return meta
 

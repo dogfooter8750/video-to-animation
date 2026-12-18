@@ -54,8 +54,18 @@ class ScreenBackend(FakeBackend):
             ffmpeg("-i", str(folder / "clip.mp4"), "-vf", "hflip", "-c:v", "libx264",
                    "-threads", "2", str(folder / "side.mp4"))
             report["files"]["compare"] = digest(folder / "compare.mp4")
-            report["side"] = digest(folder / "side.mp4")
+            (folder / "compare.mp4").replace(folder / "sticks.mp4")
+            report["preview"] = "sticks"
+            report["warnings"] = [{"code": "contact_doubt", "range": [5, 8]},
+                                  {"code": "camera_unreliable", "range": [0, 11]}]
             report["warning"] = {"kind": "cut", "frame": 3}
+            atomic_json(folder / "verified.json", report)
+            progress(2, 2, "preview")
+        elif stage == "preview" and not cancel.is_set():
+            report = sessions.read(folder, "verified.json")
+            assert run == report["run"]
+            (folder / "compare.mp4").write_bytes((folder / "sticks.mp4").read_bytes())
+            report.update(preview="rendered", side=digest(folder / "side.mp4"))
             atomic_json(folder / "verified.json", report)
             progress(2, 2, "preview")
 
@@ -234,6 +244,20 @@ def workflow(browser, url, movie, backend, width):
         assert page.locator("#right-tag").is_visible()
         assert page.locator("#warning").is_enabled()
         assert page.locator("#downloads button:disabled").count() == 3
+        wait(page, "#render:enabled")
+        assert page.locator("#side").is_hidden()
+        press(page, "#review-count")
+        wait(page, "#review-list button")
+        assert page.locator("#review-list button").count() == 2
+        press(page, "#review-list button:first-child")
+        assert page.input_value("#seek") == "5"
+        all_languages(page, "#results")
+        press(page, "#review-count")
+        calls = len(backend.calls)
+        press(page, "#render")
+        wait(page, "#side")
+        assert backend.calls[calls:] == ["preview"]
+        assert page.locator("#render").is_hidden()
         all_languages(page, "#results")
         press(page, "#side")
         wait(page, "#side[aria-pressed=true]")

@@ -18,9 +18,11 @@
 
 완료 후에는 원본과 동작을 나란히 재생해 확인하세요. 영상의 출처와 이용 권한을 확인하면 FBX 두 개와 접지·이동 경로 등을 담은 JSON을 저장할 수 있습니다. Blender로 두 FBX를 다시 읽어 프레임 수, 재생 속도, 뼈 위치 오차 1 mm 이내를 확인합니다. 실제 자세 추정에는 오류가 있을 수 있으니 특히 가려진 팔과 발, 빠른 회전을 확인하세요. 요청 형식과 파일 제공 조건은 [로컬 API](docs/local-api.md)에 정리했습니다.
 
+**보정 확인 구간**을 펼치고 항목을 선택하면 해당 구간의 첫 장으로 이동합니다. 마네킹 렌더링에 실패하면 가능한 경우 뼈대 비교 영상을 보여 줍니다. 검증이 끝난 FBX와 JSON은 저장할 수 있습니다. Blender와 그래픽 환경을 확인한 뒤 **미리보기만 다시 만들기**를 누르면 추적과 자세 추정, FBX 내보내기를 건너뜁니다.
+
 ## 시작하기
 
-Windows 11 x64 네이티브와 Linux x86-64(Ubuntu 24.04, WSL2 포함)가 시험 대상입니다. Windows 한 대에서 설치와 3초 마네킹 영상의 변환을 확인했습니다. Linux와 다른 GPU의 검증은 진행 전입니다. Windows에서는 PowerShell로 시작할 수 있습니다.
+Windows 11 x64와 Linux x86-64가 시험 대상입니다. 같은 PC에서 Windows 네이티브와 WSL2의 Ubuntu 24.04로 설치하고 3초짜리 마네킹 영상을 변환했습니다. 별도 Linux PC와 네이티브 BF16을 지원하는 GPU는 아직 검증하지 않았습니다. Windows에서는 PowerShell로 시작할 수 있습니다.
 
 1. [uv](https://docs.astral.sh/uv/getting-started/installation/)를 설치합니다. 먼저 소스 폴더에서 터미널을 엽니다.
 2. 아래 두 줄을 실행합니다. 첫 실행에는 인터넷이 필요합니다. 화면만 보려면 첫 줄의 `setup` 뒤에 `--ui-only`를 붙이면 됩니다. 설치 전 예상 공간만 보려면 `setup --dry-run`을 씁니다.
@@ -45,7 +47,8 @@ sh run.sh start
 - `setup`은 해시가 고정된 `env/` 목록으로 화면(Python 3.12), 인물 추적과 자세 추정(각 Python 3.11)을 분리해 설치합니다. `uv pip check`와 패키지 불러오기 검사까지 수행합니다. 모델은 별도입니다.
 - 기본 데이터 폴더는 Windows의 `%LOCALAPPDATA%\video-to-animation`, Linux의 `$XDG_DATA_HOME/video-to-animation` 또는 `~/.local/share/video-to-animation`입니다. 다른 드라이브를 쓰려면 설치 전부터 `VTA_HOME`을 소스 폴더 밖의 전용 절대 경로로 지정하고 매번 같은 값을 사용하세요.
 - 설치 전 여유 공간은 Windows 14 GiB, Linux 21 GiB, 화면만 설치하면 2 GiB를 잡습니다. 이 값은 패키지와 임시 캐시까지 고려한 추정치입니다. 모델과 소스 준비에 약 3.8 GiB, 작업에 최대 600프레임 기준 약 16 GiB와 별도 임시 공간을 더 확보하세요. `VTA_JOBS_DIR`로 작업 위치를 나눌 수 있습니다.
-- 변환용 시험 대상은 네이티브 BF16을 지원하는 NVIDIA RTX 30 시리즈 이상, VRAM 6 GB 이상, RAM 16 GB 이상입니다. CUDA 13.2용 PyTorch와 호환되는 NVIDIA 드라이버, `nvidia-smi`, [FFmpeg와 ffprobe](https://ffmpeg.org/download.html)(libx264 포함), [Blender 5.1](https://www.blender.org/download/)이 필요합니다. Linux에서는 배포판의 OpenGL, PortAudio 등 런타임과 렌더링 환경도 확인하세요.
+- 변환에는 CUDA 연산 능력 7.5 이상의 NVIDIA GPU, VRAM 6 GB 이상, RAM 16 GB 이상을 준비하세요. CUDA 13.2용 PyTorch와 호환되는 NVIDIA 드라이버, `nvidia-smi`, [FFmpeg와 ffprobe](https://ffmpeg.org/download.html)(libx264 포함), [Blender 5.1](https://www.blender.org/download/)이 필요합니다.
+- Ubuntu 24.04에서는 MediaPipe가 `libGLESv2.so.2`(`libgles2`)와 EGL을 사용합니다. Blender의 Workbench 렌더링에는 OpenGL이 필요합니다. 화면 없는 환경에서는 Mesa의 소프트웨어 렌더링으로 처리 시간이 늘어날 수 있습니다. WSL2에서는 가상 디스크의 남은 용량과 가상 디스크 파일이 있는 Windows 드라이브의 여유 공간을 모두 확인하세요.
 - 실행 파일을 자동으로 찾지 못하면 `config.example.json`을 데이터 폴더의 `config.json`으로 복사하고 해당 도구의 절대 경로를 지정합니다.
 
 ## 모델과 소스 준비
@@ -77,9 +80,11 @@ sh run.sh doctor
 
 ### GPU로 변환하기
 
-모델 준비와 진단이 끝나면 `start`를 다시 실행합니다. 기본 변환에는 연산 능력 8.0 이상, 여유 VRAM 4,096 MiB 이상이 필요합니다. 준비가 모자라면 화면에서 PC 상태를 확인하거나 예제를 열 수 있습니다. 추적용 SAM 2와 자세 추정용 SAM 3D Body는 별도 프로세스로 차례로 실행합니다. 각 단계가 끝나면 해당 프로세스를 종료합니다.
+모델 준비와 진단이 끝나면 `start`를 다시 실행합니다. 기본 변환에는 여유 VRAM 4,096 MiB 이상이 필요합니다. 준비가 모자라면 화면에서 PC 상태를 확인하거나 예제를 열 수 있습니다. 추적용 SAM 2와 자세 추정용 SAM 3D Body는 별도 프로세스로 차례로 실행합니다. 각 단계가 끝나면 해당 프로세스를 종료합니다.
 
-**실험 옵션**은 `start --experimental-gpu`입니다. 이 실행에서만 연산 능력 하한을 7.5로 바꾸고 여유 VRAM 검사를 건너뜁니다. 나머지 설치 조건과 `doctor`의 기준은 유지합니다. 네이티브 BF16이 있으면 BF16을, 없으면 FP16을 자동으로 선택합니다. GTX 1660 SUPER 6 GiB에서 3초짜리 한 영상의 처리를 확인했습니다. 시간이 오래 걸리거나 메모리가 부족할 수 있고 정밀도에 따라 관절 위치가 크게 달라지는 프레임도 있습니다. 짧은 구간으로 먼저 결과를 확인하세요.
+네이티브 BF16을 지원하면 BF16을 사용합니다. 지원하지 않으면 추적과 자세 추정을 FP32로 계산하고, 자세 모델의 큰 가중치 중 원래 값이 정확히 복원되는 것만 16비트로 보관합니다. GTX 1660 SUPER 6 GiB에서 384 × 512, 30fps, 3초짜리 마네킹 영상 한 건을 미리보기까지 처리하는 데 Windows 약 5분, WSL2 약 5분 34초가 걸렸습니다. 영상과 장비에 따라 시간과 메모리 사용량이 달라집니다. 짧은 구간으로 먼저 확인하세요.
+
+`start --experimental-gpu`는 해당 실행에서만 여유 VRAM 검사를 건너뜁니다. 공간이 부족하면 도중에 멈출 수 있습니다. 나머지 설치 조건과 `doctor`의 기준은 유지합니다.
 
 ## 라이선스
 

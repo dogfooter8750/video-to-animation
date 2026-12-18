@@ -164,3 +164,50 @@ def test_no_preview_during_replacement(tmp_path, movie, monkeypatch):
             release.set()
             th.join(5)
         assert not th.is_alive()
+
+
+def test_render_failure_cancel_and_restart_preserve_outputs(tmp_path, movie):
+    backend = FakeBackend()
+    with running(tmp_path, backend) as api:
+        key = api.create(movie)
+        route = f"jobs/{key}/"
+        root = api.app.sessions.jobs / key
+        api.call(route + "render", {}, 409)
+        api.call(route + "select", PICK)
+        api.wait(key, "done")
+        api.call(route + "render", {}, 409)
+        api.call(route + "render", {"path": "other"}, 400)
+        report = sessions.read(root, "verified.json")
+        report.update(preview="sticks", warnings=[
+            {"code": "contact_doubt", "range": [3, 19], "detail": "private"},
+            {"code": "ik_unreachable", "range": [23, 24]},
+            {"code": "camera_unreliable", "range": [7, 6]}, None,
+            {"code": "local", "range": [4, 5]}])
+        (root / "compare.mp4").replace(root / "sticks.mp4")
+        atomic_json(root / "verified.json", report)
+        row = api.call(route + "rights", RIGHTS)
+        assert row["warnings"] == [{"kind": "contact", "start": 3, "end": 19},
+                                   {"kind": "pose", "start": 4, "end": 5}]
+        assert api.call(route + "files/compare") == (root / "sticks.mp4").read_bytes()
+        assert api.call(route + "preview", {"view": "compare"})[4:8] == b"ftyp"
+        before = api.call(route + "files/motion")
+        backend.error = True
+        api.call(route + "render", {})
+        assert api.wait(key, "done")["preview"] == "sticks"
+        assert backend.calls == ["track", "convert", "preview"]
+        assert api.call(route + "files/motion") == before
+        backend.error = False
+        backend.entered.clear()
+        backend.hold.set()
+        api.call(route + "render", {})
+        assert backend.entered.wait(3)
+        api.call(route + "render", {}, 409)
+        api.call(route + "cancel", {})
+        assert api.wait(key, "done")["preview"] == "sticks"
+        assert api.call(route + "files/motion") == before
+        record = sessions.read(root, "session.json")
+        assert record["run"] == report["run"]
+        atomic_json(root / "session.json", record | {"state": "running", "stage": "convert", "phase": "preview"})
+    with running(tmp_path, FakeBackend()) as api:
+        assert api.wait(key, "done")["preview"] == "sticks"
+        assert api.call(route + "files/motion") == before

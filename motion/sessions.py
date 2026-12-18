@@ -30,6 +30,38 @@ OUTPUTS = {
 }
 ACTIVE = {"queued", "running", "canceling"}
 ISSUES = {"cut", "occluded", "lost"}
+WARNING_GROUPS = {
+    "camera": {"camera_unreliable", "camera_moving", "root_path_unreliable", "depth_adjust_large"},
+    "contact": {"contact_doubt", "no_ground_contact", "floor_degenerate", "ground_uneven"},
+    "limb": {"ik_unreachable", "ik_skipped", "limb_unobserved"},
+    "sides": {"lr_ambiguous", "lr_swap"},
+    "tracking": {"outlier_span", "mask_suspect"},
+}
+
+
+def review_ranges(rows, n):
+    """Expose bounded frame ranges, never arbitrary solver text or paths."""
+    result = []
+    for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict) or not isinstance(row.get("code"), str):
+            continue
+        span = row.get("range")
+        if not (isinstance(span, list) and len(span) == 2 and all(type(i) is int for i in span)
+                and 0 <= span[0] <= span[1] < n):
+            continue
+        kind = next((k for k, codes in WARNING_GROUPS.items() if row["code"] in codes), "pose")
+        item = {"kind": kind, "start": span[0], "end": span[1]}
+        if item not in result:
+            result.append(item)
+            if len(result) == 32:
+                break
+    return result
+
+
+def output_name(root, name):
+    if name == "compare" and read(root, "verified.json").get("preview") == "sticks":
+        return "sticks.mp4"
+    return OUTPUTS[name][0]
 
 
 class TrackingIssue(Problem):
@@ -137,6 +169,18 @@ def verified(root, doc):
     return files
 
 
+def verified_export(root, doc):
+    """A renderer can be interrupted after both FBX files were published."""
+    if doc.get("stage") != "preview" and doc.get("phase") != "preview":
+        return False
+    try:
+        files = verified(root, doc)
+        return all(digest(regular(root, OUTPUTS[key][0])) == files[key]
+                   for key in ("motion", "inplace", "contacts"))
+    except (ValueError, OSError, Problem, TypeError, KeyError):
+        return False
+
+
 class Sessions:
     def __init__(self, *, root=None, backend: Backend | None = None, limits=Limits()):
         root = (Path(root) if root else work_root() / "web-v1").resolve()
@@ -158,7 +202,8 @@ class Sessions:
             try:
                 data = self.get(key)
                 if data["state"] in ACTIVE:
-                    self.save(key, data, state="interrupted", error="restart")
+                    state = "done" if verified_export(folder(self.jobs, key), data) else "interrupted"
+                    self.save(key, data, state=state, error="restart")
             except (Problem, KeyError, OSError, ValueError):
                 continue
         self.worker = threading.Thread(target=self._work, daemon=True)
@@ -264,11 +309,14 @@ class Sessions:
             if safe["confirmed"]:
                 safe["kind"] = read(root, "rights.json")["kind"]
             safe["available"] = self.backend is not None
-            safe["files"] = []
+            safe.update(files=[], warnings=[], preview=None)
             if data["state"] == "done":
                 try:
                     files = verified(root, data)
                     report = read(root, "verified.json")
+                    if report.get("preview") in ("rendered", "sticks", "missing"):
+                        safe["preview"] = report["preview"]
+                    safe["warnings"] = review_ranges(report.get("warnings"), data["frames"])
                     if "compare" in files:
                         safe["views"].append("compare")
                     if report.get("side"):
@@ -278,7 +326,7 @@ class Sessions:
                         safe["issue"] = issue(warning.get("kind"), warning.get("frame"), data["frames"])
                     if safe["confirmed"]:
                         safe["files"] = [name for name, sha in files.items()
-                                         if digest(regular(root, OUTPUTS[name][0])) == sha]
+                                         if digest(regular(root, output_name(root, name))) == sha]
                 except (OSError, ValueError, TypeError, KeyError, Problem):
                     pass
             return safe
@@ -296,9 +344,10 @@ class Sessions:
     def enqueue(self, key, doc, stage):
         if self.stop.is_set() or key in self.active:
             raise Problem("busy", 409)
-        if stage == "track" and self.backend is None:
+        if stage in ("track", "preview") and self.backend is None:
             raise Problem("backend_unavailable", 503)
-        self.save(key, doc, state="queued", stage=stage, run=secrets.token_hex(16),
+        run = doc["run"] if stage == "preview" else secrets.token_hex(16)
+        self.save(key, doc, state="queued", stage=stage, run=run,
                   error=None, done=0, total=0, phase=stage, issue=None)
         self.active[key] = threading.Event()
         self.pending.put((key, self.active[key]))
@@ -345,6 +394,14 @@ class Sessions:
                 doc["selection"] = {"point": coordinates(payload["point"]), "frame": n,
                                     "exclude": [coordinates(x) for x in excluded]}
                 self.enqueue(key, doc, "track")
+            elif name == "render":
+                fields(payload, ())
+                if state != "done" or key in self.previewing:
+                    raise Problem("state", 409)
+                verified(root, doc)
+                if read(root, "verified.json").get("preview") not in ("sticks", "missing"):
+                    raise Problem("state", 409)
+                self.enqueue(key, doc, "preview")
             elif name == "cancel":
                 fields(payload, ())
                 if state not in ("queued", "running") or key not in self.active:
@@ -352,7 +409,8 @@ class Sessions:
                 self.active[key].set()
                 if state == "queued":
                     del self.active[key]
-                self.save(key, doc, state="canceled" if state == "queued" else "canceling")
+                stopped = "done" if doc["stage"] == "preview" else "canceled"
+                self.save(key, doc, state=stopped if state == "queued" else "canceling")
             elif name == "resume":
                 fields(payload, ())
                 if state not in ("failed", "canceled", "interrupted"):
@@ -384,7 +442,10 @@ class Sessions:
                 if cancel.is_set():
                     result = {"state": "interrupted" if self.stop.is_set() else "canceled", "error": None}
                 try:
-                    self.save(key, self.get(key), **result)
+                    current = self.get(key)
+                    if result.get("state") != "done" and verified_export(folder(self.jobs, key), current):
+                        result["state"] = "done"
+                    self.save(key, current, **result)
                 except (ValueError, OSError, Problem, TypeError, KeyError):
                     pass
 
@@ -403,13 +464,15 @@ class Sessions:
             with self.lock:
                 if cancel.is_set():
                     raise Problem("cancelled", 409)
-                if phase is not None and (stage != "convert" or phase not in ("convert", "smooth", "verify", "preview")):
+                phases = ("convert", "smooth", "verify", "preview") if stage == "convert" else (stage,)
+                if phase is not None and phase not in phases:
                     raise Problem("progress")
                 if type(done) is not int or type(total) is not int or not 0 <= done <= total <= doc["frames"]:
                     raise Problem("progress")
                 self.save(key, doc, phase=phase or stage, done=done, total=total)
 
-        for stage in ("track", "convert"):
+        stages = ("preview",) if doc["stage"] == "preview" else ("track", "convert")
+        for stage in stages:
             with self.lock:
                 if cancel.is_set():
                     return {}
@@ -419,7 +482,7 @@ class Sessions:
             return {}
         files = verified(root, doc)
         for name, sha in files.items():
-            if digest(regular(root, OUTPUTS[name][0])) != sha:
+            if digest(regular(root, output_name(root, name))) != sha:
                 raise Problem("unverified", 403)
         return {"state": "done", "done": doc["frames"], "total": doc["frames"]}
 
@@ -442,7 +505,7 @@ class Sessions:
                 else:
                     outputs = verified(root, doc)
                     wanted = outputs["compare"] if view == "compare" else read(root, "verified.json")["side"]
-                source = regular(root, view + ".mp4")
+                source = regular(root, output_name(root, view) if view == "compare" else view + ".mp4")
                 if digest(source) != wanted:
                     raise Problem("unverified", 403)
             except (KeyError, TypeError, ValueError, OSError, Problem):
@@ -472,7 +535,7 @@ class Sessions:
                     if read(root, "clip.json")["sha256"] != wanted:
                         raise Problem("unverified", 403)
                 elif name in OUTPUTS and doc["state"] == "done":
-                    filename, mime = OUTPUTS[name]
+                    filename, mime = output_name(root, name), OUTPUTS[name][1]
                     wanted = verified(root, doc)[name]
                 else:
                     raise Problem("missing", 404)
@@ -489,4 +552,4 @@ class Sessions:
                     raise Problem("unavailable", 403)
             size = stream.seek(0, 2)
             stream.seek(0)
-            yield stream, size, mime, filename
+            yield stream, size, mime, OUTPUTS[name][0] if name in OUTPUTS else filename

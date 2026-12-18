@@ -31,7 +31,7 @@
       "cuda_body": "자세 GPU 연산"
     },
     "help": {
-      "gpu": "기본 변환에는 BF16을 지원하는 RTX 30 시리즈 이상의 GPU가 필요해요.",
+      "gpu": "CUDA 연산 능력 7.5 이상의 NVIDIA GPU가 필요해요.",
       "driver": "NVIDIA 드라이버 580 이상을 설치하고 장치 인식을 확인해 주세요.",
       "vram": "VRAM 6 GB 이상을 권장해요.",
       "free_vram": "GPU를 쓰는 다른 앱을 닫고 다시 확인해 주세요.",
@@ -47,8 +47,8 @@
       "ui": "설치 명령을 실행해 주세요.",
       "track": "전체 설치를 실행해 주세요.",
       "body": "전체 설치를 실행해 주세요.",
-      "cuda_track": "드라이버와 CUDA, BF16 지원을 확인해 주세요.",
-      "cuda_body": "드라이버와 CUDA, BF16 지원을 확인해 주세요."
+      "cuda_track": "NVIDIA 드라이버와 CUDA 연산을 확인해 주세요.",
+      "cuda_body": "NVIDIA 드라이버와 CUDA 연산을 확인해 주세요."
     },
     "access": {
       "login": "Hugging Face에 다시 로그인해 주세요.",
@@ -88,7 +88,7 @@
       "cuda_body": "Pose GPU"
     },
     "help": {
-      "gpu": "Standard conversion requires a BF16-capable RTX 30 series GPU or newer.",
+      "gpu": "Use an NVIDIA GPU with CUDA compute capability 7.5 or higher.",
       "driver": "Install NVIDIA driver 580 or later and check device detection.",
       "vram": "Use a GPU with at least 6 GB of memory.",
       "free_vram": "Close other GPU applications and try again.",
@@ -104,8 +104,8 @@
       "ui": "Run setup.",
       "track": "Run full setup.",
       "body": "Run full setup.",
-      "cuda_track": "Check driver, CUDA and BF16 support.",
-      "cuda_body": "Check driver, CUDA and BF16 support."
+      "cuda_track": "Check the NVIDIA driver and CUDA support.",
+      "cuda_body": "Check the NVIDIA driver and CUDA support."
     },
     "access": {
       "login": "Sign in to Hugging Face again.",
@@ -145,7 +145,7 @@
       "cuda_body": "姿勢推定用GPU"
     },
     "help": {
-      "gpu": "通常の変換にはBF16に対応したRTX 30シリーズ以降のGPUが必要です。",
+      "gpu": "CUDA演算能力7.5以上のNVIDIA GPUが必要です。",
       "driver": "NVIDIAドライバー580以降をインストールし、デバイスの認識を確認してください。",
       "vram": "VRAMは6 GB以上を推奨します。",
       "free_vram": "GPUを使う他のアプリを閉じてください。",
@@ -161,8 +161,8 @@
       "ui": "セットアップを実行してください。",
       "track": "完全なセットアップを実行してください。",
       "body": "完全なセットアップを実行してください。",
-      "cuda_track": "ドライバー、CUDA、BF16の対応を確認してください。",
-      "cuda_body": "ドライバー、CUDA、BF16の対応を確認してください。"
+      "cuda_track": "NVIDIAドライバーとCUDAの動作を確認してください。",
+      "cuda_body": "NVIDIAドライバーとCUDAの動作を確認してください。"
     },
     "access": {
       "login": "Hugging Faceに再度ログインしてください。",
@@ -202,7 +202,7 @@
       "cuda_body": "姿勢 GPU"
     },
     "help": {
-      "gpu": "一般轉換需要支援 BF16 的 RTX 30 系列或更新的 GPU。",
+      "gpu": "需要 CUDA 運算能力達 7.5 以上的 NVIDIA GPU。",
       "driver": "請安裝 NVIDIA 580 以上版本的驅動程式並確認裝置。",
       "vram": "建議使用 6 GB 以上的 VRAM。",
       "free_vram": "請關閉其他使用 GPU 的程式。",
@@ -218,8 +218,8 @@
       "ui": "請執行安裝指令。",
       "track": "請執行完整安裝。",
       "body": "請執行完整安裝。",
-      "cuda_track": "請確認驅動程式、CUDA 及 BF16 支援。",
-      "cuda_body": "請確認驅動程式、CUDA 及 BF16 支援。"
+      "cuda_track": "請確認 NVIDIA 驅動程式與 CUDA 運作正常。",
+      "cuda_body": "請確認 NVIDIA 驅動程式與 CUDA 運作正常。"
     },
     "access": {
       "login": "請重新登入 Hugging Face。",

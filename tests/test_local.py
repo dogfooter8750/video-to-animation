@@ -26,8 +26,8 @@ def test_precision_requires_native_bf16(native):
         return native
 
     cuda = SimpleNamespace(is_available=lambda: True, is_bf16_supported=supports)
-    torch = SimpleNamespace(cuda=cuda, float16="fp16", bfloat16="bf16")
-    assert worker.precision(torch) == ("bf16" if native else "fp16")
+    torch = SimpleNamespace(cuda=cuda, float32="fp32", bfloat16="bf16")
+    assert worker.precision(torch) == ("bf16" if native else "fp32")
     cuda.is_available = lambda: False
     with pytest.raises(RuntimeError):
         worker.precision(torch)
@@ -36,11 +36,14 @@ def test_precision_requires_native_bf16(native):
 def test_experiment_is_explicit_and_still_needs_model_files():
     required = "ui track body driver vram ram disk temp models access ffmpeg ffprobe blender"
     checks = dict.fromkeys(required.split(), True)
-    checks.update(gpu=False, free_vram=False)
+    checks.update(gpu=True, free_vram=False)
     status = {"checks": checks, "gpu": {"capability": 7.5}}
     assert server.local_backend(status) is None
     assert isinstance(server.local_backend(status, experimental=True), local.LocalBackend)
+    checks["free_vram"] = True
+    assert isinstance(server.local_backend(status), local.LocalBackend)
     status["gpu"]["capability"] = 6.1
+    checks["gpu"] = False
     assert server.local_backend(status, experimental=True) is None
     status["gpu"]["capability"] = 8
     checks.update(gpu=True, free_vram=True)
@@ -194,3 +197,72 @@ def test_progress_replace_retries_a_busy_reader(tmp_path, monkeypatch):
     assert calls == [dst] * 3
     assert local.read_status(dst) == {"done": 40}
     assert list(tmp_path.iterdir()) == [dst]
+
+
+@pytest.mark.parametrize("fps", [30, 60])
+def test_long_export_tracks_and_boundaries(tmp_path, fps):
+    n = 600
+    job = Job.create("long", root=tmp_path)
+    runs = [{"start": 0, "end": 298, "kind": "planted", "locked": True},
+            {"start": 299, "end": 300, "kind": "sliding"},
+            {"start": 301, "end": 599, "kind": "planted", "locked": True}]
+    ref = SimpleNamespace(n=n, fps_num=fps, fps_den=1,
+                          arrays={"foot_observed": np.ones((n, 2), bool)},
+                          meta={"contacts": {"L": runs, "R": []},
+                                "grip": [{"start": 296, "end": 303}]})
+    xy = np.column_stack((np.arange(n) / fps, np.zeros(n)))
+    files = {"rootpath": export.write_rootpath(job, xy, ref, "motion"),
+             "footcontacts": export.write_footcontacts(job, ref, "motion"),
+             "grip": export.write_grip(job, ref, "motion")}
+    clip = {"frames": n, "fps": {"num": fps, "den": 1}}
+    data = export.checked_sidecars(files, clip, "motion")
+    foot = data["footcontacts"]["feet"]["L"]
+    assert foot["locked"][298:302] == [True, False, False, True]
+    assert foot["locked"][-1] and foot["observed"][-1]
+    assert data["grip"]["weight"][295] == 0 < data["grip"]["weight"][296]
+    assert np.allclose(data["rootpath"]["xy"], xy, atol=1e-6)
+    for field, changed in (("grip", {"weight": [1.] * n}), ("rootpath", {"xy": xy[:-1].tolist()}),
+                           ("footcontacts", {"fps": {"num": 24, "den": 1}})):
+        write_json(files[field], data[field] | changed)
+        with pytest.raises(ValueError):
+            export.checked_sidecars(files, clip, "motion")
+        write_json(files[field], data[field])
+    foot["locked"][299] = True
+    write_json(files["footcontacts"], data["footcontacts"])
+    with pytest.raises(ValueError):
+        export.checked_sidecars(files, clip, "motion")
+
+
+def test_retry_worker_only_renders_and_checks_refined_files(tmp_path, monkeypatch):
+    from motion.backends import pipeline, preview
+
+    job = Job.create("retry", root=tmp_path / "pipeline")
+    job.path("clip.mp4").write_bytes(b"sample")
+    clip_hash = models.digest(job.path("clip.mp4"))
+    write_json(job.path("clip.json"), {"schema": "clip/1", "frames": 3, "clip_sha256": clip_hash})
+    for name in ("refined.json", "refined.npz"):
+        job.path("m3", name).parent.mkdir(exist_ok=True)
+        job.path("m3", name).write_bytes(b"verified")
+    request = {"stage": "preview", "folder": str(tmp_path), "control": str(tmp_path), "run": "verified"}
+    report = {"preview": "sticks", "run": "verified", "clip": clip_hash,
+              "preview_inputs": pipeline.preview_inputs(job), "files": {"motion": "preserved"}}
+    write_json(tmp_path / "verified.json", report)
+
+    def render(job, root, control, *, retry):
+        assert retry
+        for k in ("side", "compare"):
+            (root / (k + ".mp4")).write_bytes(k.encode())
+        return "rendered"
+
+    monkeypatch.setattr(preview, "make_previews", render)
+    info = {}
+    worker.run(request, lambda *args: None, info)
+    assert info["preview"] == "rendered"
+    published = sessions.read(tmp_path, "verified.json")
+    assert published["files"]["motion"] == "preserved"
+    assert published["side"] == models.digest(tmp_path / "side.mp4")
+    write_json(tmp_path / "verified.json", report)
+    job.path("m3", "refined.npz").write_bytes(b"stale")
+    with pytest.raises(ValueError, match="stale"):
+        worker.run(request, lambda *args: None, {})
+    assert sessions.read(tmp_path, "verified.json") == report

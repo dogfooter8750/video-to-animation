@@ -22,13 +22,44 @@ from .worker import check_file, checked_sources
 
 CHUNK = 20
 SHAPES = {"joint_pos_c": (127, 3), "joint_rot_c": (127, 3, 3), "kp70_c": (70, 3), "kp70_2d": (70, 2)}
-OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 1}
+OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 2}
 
 
 def inputs_key(clip, tracking, camera, precision, version=VERSION):
     inputs = {"clip": clip["clip_sha256"], "tracking": tracking, "camera": camera.tolist(),
               "precision": precision, "model": version, "options": OPTIONS}
     return hashlib.sha256(canonical_json(inputs).encode()).hexdigest()
+
+
+def compact_body(torch, model):
+    """Use lossless 16-bit storage and FP32 arithmetic on cards without native BF16."""
+    nn = torch.nn
+
+    class Expand(nn.Module):
+        def forward(self, weight):
+            return weight.float()
+
+    # The pinned encoder checkpoint already uses BF16 for its large matrices.
+    # Check each matrix before packing. Parametrization preserves the original
+    # Linear subclasses (including masked biases) and expands one layer at a time.
+    for layer in list(model.backbone.encoder.modules()):
+        if isinstance(layer, nn.Linear):
+            weight = layer.weight.detach()
+            packed = weight.bfloat16()
+            if torch.equal(weight, packed.float()):
+                layer.weight = nn.Parameter(packed, requires_grad=False)
+                nn.utils.parametrize.register_parametrization(layer, "weight", Expand(), unsafe=True)
+
+    # Body inference predicts all joints without the separate hand-only pass.
+    # Keep those unused modules on the host, including during the initial move.
+    unused = {k: v for k, v in model.named_children() if k.endswith("_hand")}
+    try:
+        for name in unused:
+            delattr(model, name)
+        model.to("cuda")
+    finally:
+        for name, layer in unused.items():
+            setattr(model, name, layer)
 
 
 def load_model(torch, dtype):
@@ -59,13 +90,15 @@ def load_model(torch, dtype):
         torch.hub.load = backbone
         build_models.get_config = configure
         model, cfg = build_models.load_sam_3d_body(
-            str(model_root() / models.BODY / "model.ckpt"), device="cuda",
+            str(model_root() / models.BODY / "model.ckpt"), device="cpu" if dtype == torch.float32 else "cuda",
             mhr_path=str(model_root() / models.MHR))
     finally:
         torch.hub.load = load
         build_models.get_config = get_config
     if model.backbone_dtype != dtype:
         raise ValueError("backbone precision")
+    if dtype == torch.float32:
+        compact_body(torch, model)
     estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=cfg,
                                    human_detector=None, human_segmentor=None, fov_estimator=None)
     return model, estimator, prepare_batch, recursive_to

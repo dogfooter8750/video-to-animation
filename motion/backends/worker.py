@@ -29,7 +29,7 @@ def precision(torch):
     if not torch.cuda.is_available():
         raise RuntimeError("cuda")
     native = torch.cuda.is_bf16_supported(including_emulation=False)
-    return torch.bfloat16 if native else torch.float16
+    return torch.bfloat16 if native else torch.float32
 
 
 def peak_mib():
@@ -80,8 +80,9 @@ def run(request, progress, report):
             report.update(allocated_mib=round(torch.cuda.max_memory_allocated() / 2**20, 2),
                           reserved_mib=round(torch.cuda.max_memory_reserved() / 2**20, 2))
     else:
-        from .pipeline import prompt, keypoints, finish
-        report.update({"prompt": prompt, "keypoints": keypoints, "finish": finish}[stage](job, request, progress))
+        from .pipeline import prompt, keypoints, finish, retry_preview
+        step = {"prompt": prompt, "keypoints": keypoints, "finish": finish, "preview": retry_preview}[stage]
+        report.update(step(job, request, progress))
 
 
 def main():

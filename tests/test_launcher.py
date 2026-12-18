@@ -45,7 +45,9 @@ def test_setup_dry_run_and_shortfall_never_install(monkeypatch):
     assert cli.main(["setup"]) == 2
 
 
-def test_setup_commands_and_isolation(monkeypatch):
+@pytest.mark.parametrize("system", ["windows", "linux"])
+def test_setup_commands_and_isolation(monkeypatch, system):
+    monkeypatch.setattr(setup, "target", lambda: system)
     monkeypatch.setattr(setup, "remaining", lambda _: 25 * paths.GIB)
     monkeypatch.setattr(setup.shutil, "which", lambda _: "uv")
     monkeypatch.setenv("HF_TOKEN", "ignored")
@@ -53,6 +55,8 @@ def test_setup_commands_and_isolation(monkeypatch):
 
     def run(cmd, **kw):
         assert "HF_TOKEN" not in kw["env"]
+        if cmd[1:3] == ["pip", "sync"] and system == "linux":
+            assert kw["env"]["UV_CONCURRENT_DOWNLOADS"] == "2"
         assert kw["check"]
         commands.append(cmd)
 
@@ -67,9 +71,23 @@ def test_setup_commands_and_isolation(monkeypatch):
         assert probe[-2:] == ["motion.probe", group]
 
 
+def test_missing_native_mediapipe_library(monkeypatch, capsys):
+    monkeypatch.setattr(setup, "remaining", lambda _: 25 * paths.GIB)
+    monkeypatch.setattr(setup.shutil, "which", lambda _: "uv")
+
+    def fail_probe(cmd, **kwargs):
+        if "motion.probe" in cmd:
+            raise subprocess.CalledProcessError(1, cmd, stderr=b"OSError: libGLESv2.so.2")
+
+    monkeypatch.setattr(subprocess, "run", fail_probe)
+    assert cli.main(["setup", "--ui-only"]) == 2
+    assert "libgles2" in capsys.readouterr().err
+
+
 def test_gpu_selection_and_limits(monkeypatch):
     monkeypatch.setattr(doctor, "media", lambda *a: "0, A, 610.88, 7.5, 6144, 5300\n1, B, 580.72, 8.6, 6000, 4300")
-    assert not doctor.hardware_checks(doctor.gpu_info(), 16)["gpu"]
+    assert doctor.hardware_checks(doctor.gpu_info(), 16)["gpu"]
+    assert not doctor.hardware_checks(dict(doctor.gpu_info(), capability=7.0), 16)["gpu"]
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
     device = doctor.gpu_info()
     assert all(doctor.hardware_checks(device, 15.1).values())

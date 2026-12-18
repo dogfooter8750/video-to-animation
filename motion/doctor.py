@@ -71,7 +71,7 @@ def gpu_info():
 def hardware_checks(gpu, ram):
     # CUDA 13.x minor compatibility. The actual computation is tested separately.
     driver = gpu.get("driver", "").split(".")[0]
-    return {"gpu": bool(gpu and gpu["capability"] >= 8),
+    return {"gpu": bool(gpu and gpu["capability"] >= 7.5),
             "driver": driver.isdecimal() and int(driver) >= 580,
             "vram": gpu.get("vram", 0) >= 5900, "free_vram": gpu.get("free", 0) >= 4096,
             "ram": ram >= 15}

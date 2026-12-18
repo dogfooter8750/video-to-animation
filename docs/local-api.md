@@ -11,6 +11,7 @@
 | GET `/api/jobs`와 `/api/jobs/{id}` | 최근 50건의 요약과 개별 진행 상태를 읽는다. `queued`, `running` 뒤 `needs_user`이면 구간 준비가 끝났다. `available`이 거짓이면 추론을 시작할 수 없다. |
 | POST `/api/jobs/{id}/range` | `{"start":1,"end":4}`로 기존 영상의 구간을 바꾼다. 원본 범위와 한도를 확인한 뒤 이전 선택과 권한 확인을 초기화하고 구간을 다시 준비한다. |
 | POST `/api/jobs/{id}/preview` | `{"view":"clip"}` 또는 완료된 작업의 `compare`, `side`를 요청한다. 권한 확인 전에도 사람 선택과 비교에 필요한 무음 미리보기를 별도로 인코딩한다. 작업당 한 건, 전체 두 건까지 동시 처리하며 최대 960 × 540픽셀, 600프레임, 21초, 12 MiB 미만이다. |
+| POST `/api/jobs/{id}/render` | 완료된 작업의 `preview`가 `sticks`나 `missing`일 때 `{}`로 미리보기만 다시 만든다. 같은 실행의 원본과 보정 데이터가 일치해야 한다. 취소·중단·실패해도 이미 검증된 FBX와 곁 파일을 유지하고 `done`으로 돌아간다. |
 | POST `/api/jobs/{id}/select` | `{"frame":0,"point":[0.5,0.4],"exclude":[]}` 형식이다. 프레임은 0부터, 좌표는 좌상단 기준 0~1이다. 제외점은 최대 8개다. `available`이 참이면 추적과 변환을 차례로 실행한다. 새 선택은 이전 결과의 제공을 막는다. |
 | POST `/api/jobs/{id}/cancel` 또는 `resume` | `{}`를 보낸다. 진행 중 취소는 `canceling` 뒤 `canceled`로 바뀐다. 종료·재시작으로 중단된 `interrupted` 작업도 명시적으로 재개한다. 구간 준비 또는 사람 추적부터 다시 시작한다. |
 | POST `/api/jobs/{id}/rights` | `{"kind":"self_shot","confirmed":true}`로 출처와 권한을 확인한다. `kind`는 `self_shot`, `live_action`, `game_capture`, `other` 중 하나다. `note`는 선택 사항이다. 확인을 철회해도 재계산하지 않는다. |
@@ -20,6 +21,8 @@
 개별 응답의 `seconds`와 `source_fps`는 원본 기준이다. `phase`는 구간 준비부터 추적, 변환, 보정, 검사, 미리보기까지 현재 단계를 표시한다. 변환 중에는 `progress(done, total, phase)`로 세부 단계를 알릴 수 있다. 추적 중 `TrackingIssue("occluded", 12)`를 보고하면 화면은 `issue`의 종류와 구간 내 0부터 센 프레임 번호로 문제 장면을 연다. 종류는 `lost`, `occluded`, `cut`을 지원한다.
 
 완료된 작업의 `views`에는 비교 영상과 옆모습의 제공 여부가 담긴다. 백엔드는 `verified.json`의 선택 항목인 `warning`에 `{"kind":"cut","frame":3}` 같은 경고를, `side`에 `side.mp4`의 SHA-256을 기록할 수 있다. 미리보기는 인코딩 전후에 해시와 실행 번호를 검사한다. 파일 저장은 별도로 권한 확인과 검증을 거친다.
+
+`preview`는 마네킹과 옆모습을 만든 `rendered`, 뼈대 비교 영상으로 대체한 `sticks`, 둘 다 만들지 못한 `missing` 중 하나다. 예전 결과에는 값이 없을 수 있다. `warnings`는 보정 확인 구간을 최대 32개까지 담는다. 각 항목의 `start`와 `end`는 양 끝을 포함하는 0 기준 프레임 번호다. `kind`는 `camera`, `contact`, `limb`, `sides`, `tracking`, `pose` 중 하나다. 화면에는 1부터 센 번호를 표시한다.
 
 서버를 시작할 때 환경과 모델, 하드웨어를 검사해 로컬 변환 가능 여부를 정한다. 준비되지 않은 PC는 구간 준비와 사람 선택까지 가능하다. GPU 실험 옵션은 시작 명령에서만 받을 수 있다. HTTP 요청으로 실행 환경이나 백엔드를 바꿀 수 없다.
 

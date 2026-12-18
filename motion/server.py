@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response(service.ingest(url=data["url"]), 201)
         if self.path == "/api/jobs":
             return self.json_response(service.create(data), 202)
-        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/(select|cancel|resume|rights|range|delete|preview)", self.path)
+        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/(select|cancel|resume|rights|range|delete|preview|render)", self.path)
         if not match:
             raise Problem("missing", 404)
         if match[2] == "preview":
@@ -234,13 +234,10 @@ def create_server(status, **options):
 def local_backend(status, experimental=False):
     from .backends.local import LocalBackend
 
-    required = ["ui", "track", "body", "driver", "ram", "vram", "disk", "temp", "models",
+    required = ["ui", "track", "body", "gpu", "driver", "ram", "vram", "disk", "temp", "models",
                 "access", "ffmpeg", "ffprobe", "blender"]
     if not experimental:
-        required.extend(("gpu", "free_vram"))
-    elif status.get("gpu", {}).get("capability", 0) < 7.5:
-        # The pinned CUDA wheels start at sm_75.
-        return None
+        required.append("free_vram")
     checks = status.get("checks", {})
     if not status.get("gpu") or not all(checks.get(k) is True for k in required):
         return None

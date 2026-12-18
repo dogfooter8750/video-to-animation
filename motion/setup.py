@@ -51,6 +51,10 @@ def setup(*, ui_only=False, test=False, dry_run=False):
     if home().resolve().is_relative_to(ROOT):
         raise PreparationError("home")
     env = child_env(install=True)
+    if target() == "linux":
+        # The Linux CUDA runtime is split across many large wheels. Avoid
+        # saturating the connection with all of them at once on a cold install.
+        env["UV_CONCURRENT_DOWNLOADS"] = "2"
     tmp = home() / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     env.update(TEMP=str(tmp), TMP=str(tmp), TMPDIR=str(tmp))
@@ -64,6 +68,11 @@ def setup(*, ui_only=False, test=False, dry_run=False):
         cmd = [uv, "pip", "sync", "--python", str(python), "--require-hashes", "--strict", str(lock)]
         subprocess.run(cmd, cwd=ROOT, env=env, check=True)
         subprocess.run([uv, "pip", "check", "--python", str(python)], cwd=ROOT, env=env, check=True)
-        subprocess.run([str(python), "-B", "-m", "motion.probe", group],
-                       cwd=ROOT, env=child_env(), check=True, timeout=180)
+        try:
+            subprocess.run([str(python), "-B", "-m", "motion.probe", group],
+                           cwd=ROOT, env=child_env(), check=True, timeout=180, capture_output=True)
+        except subprocess.CalledProcessError as exc:
+            if group == "ui" and b"libGLESv2.so.2" in (exc.stderr or b""):
+                raise PreparationError("gles") from None
+            raise
     print("설치와 패키지 검사가 끝났어요. start 명령으로 준비 상태를 볼 수 있어요.")
