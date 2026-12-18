@@ -10,6 +10,7 @@ from pathlib import Path
 import queue
 import re
 import secrets
+import shutil
 import threading
 import time
 from typing import Protocol
@@ -17,7 +18,7 @@ from typing import Protocol
 from .models import atomic_json, digest
 from .paths import ROOT, job_bytes, remaining, work_root
 from .transfer import Downloader, Limits, Problem, transfer
-from .web_media import inspect_video, interval, number, prepare, read, regular
+from .web_media import inspect_video, interval, number, prepare, preview_video, read, regular
 
 ID = re.compile(r"[0-9a-f]{32}")
 KINDS = {"self_shot", "live_action", "game_capture", "other"}
@@ -28,6 +29,21 @@ OUTPUTS = {
     "compare": ("compare.mp4", "video/mp4"),
 }
 ACTIVE = {"queued", "running", "canceling"}
+ISSUES = {"cut", "occluded", "lost"}
+
+
+class TrackingIssue(Problem):
+    """A recoverable point in the prepared clip, indexed from zero."""
+
+    def __init__(self, reason, frame):
+        super().__init__(reason if reason in ISSUES else "lost", 422)
+        self.frame = frame
+
+
+def issue(reason, frame, frames):
+    if isinstance(reason, str) and reason in ISSUES and type(frame) is int and 0 <= frame < frames:
+        return {"kind": reason, "frame": frame}
+    return None
 
 
 class Backend(Protocol):
@@ -133,6 +149,7 @@ class Sessions:
         self.downloader = Downloader(limits)
         self.lock = threading.RLock()
         self.receiving = set()
+        self.previewing = set()
         self.stop = threading.Event()
         self.pending = queue.Queue()
         self.active = {}
@@ -240,14 +257,28 @@ class Sessions:
             root = folder(self.jobs, key)
             safe = {field: data.get(field) for field in ("id", "state", "stage", "range", "done", "total",
                                                          "error", "created", "frames", "fps", "width", "height")}
+            meta = read(root, "upload.json")
+            safe.update(seconds=meta["seconds"], source_fps=meta["fps"], phase=data.get("phase"),
+                        issue=data.get("issue"), kind=None, views=[])
             safe["confirmed"] = rights_ok(root)
+            if safe["confirmed"]:
+                safe["kind"] = read(root, "rights.json")["kind"]
             safe["available"] = self.backend is not None
             safe["files"] = []
-            if data["state"] == "done" and safe["confirmed"]:
+            if data["state"] == "done":
                 try:
                     files = verified(root, data)
-                    safe["files"] = [name for name, sha in files.items()
-                                     if digest(regular(root, OUTPUTS[name][0])) == sha]
+                    report = read(root, "verified.json")
+                    if "compare" in files:
+                        safe["views"].append("compare")
+                    if report.get("side"):
+                        safe["views"].append("side")
+                    warning = report.get("warning")
+                    if isinstance(warning, dict):
+                        safe["issue"] = issue(warning.get("kind"), warning.get("frame"), data["frames"])
+                    if safe["confirmed"]:
+                        safe["files"] = [name for name, sha in files.items()
+                                         if digest(regular(root, OUTPUTS[name][0])) == sha]
                 except (OSError, ValueError, TypeError, KeyError, Problem):
                     pass
             return safe
@@ -257,7 +288,7 @@ class Sessions:
         for key in self.ids():
             try:
                 doc = self.get(key)
-                items.append({k: doc[k] for k in ("id", "stage", "created", "state")})
+                items.append({k: doc[k] for k in ("id", "stage", "created", "state", "range")})
             except (Problem, ValueError, KeyError, OSError):
                 continue
         return sorted(items, key=lambda item: item["created"], reverse=True)[:50]
@@ -268,7 +299,7 @@ class Sessions:
         if stage == "track" and self.backend is None:
             raise Problem("backend_unavailable", 503)
         self.save(key, doc, state="queued", stage=stage, run=secrets.token_hex(16),
-                  error=None, done=0, total=0)
+                  error=None, done=0, total=0, phase=stage, issue=None)
         self.active[key] = threading.Event()
         self.pending.put((key, self.active[key]))
 
@@ -276,7 +307,28 @@ class Sessions:
         with self.lock:
             doc = self.get(key)
             state, root = doc["state"], folder(self.jobs, key)
-            if name == "rights":
+            if name == "delete":
+                fields(payload, ("confirm",))
+                if payload["confirm"] is not True:
+                    raise Problem("confirm")
+                if state in ACTIVE or key in self.active or key in self.previewing:
+                    raise Problem("busy", 409)
+                # folder() and get() verified the local directory, ID and session record.
+                if root.parent != self.jobs or root.resolve() != root or root.is_symlink():
+                    raise Problem("missing", 404)
+                shutil.rmtree(root)
+                return {"deleted": True}
+            if name == "range":
+                fields(payload, ("start", "end"))
+                if state in ACTIVE or key in self.active or key in self.previewing:
+                    raise Problem("busy", 409)
+                span = interval(read(root, "upload.json"), **payload)
+                for field in ("selection", "frames", "fps", "width", "height", "clip_hash"):
+                    doc.pop(field, None)
+                doc["range"] = span
+                (root / "rights.json").unlink(missing_ok=True)
+                self.enqueue(key, doc, "prepare")
+            elif name == "rights":
                 fields(payload, ("kind", "confirmed"), ("note",))
                 note = payload.get("note", "")
                 if (not isinstance(payload["kind"], str) or payload["kind"] not in KINDS
@@ -285,7 +337,7 @@ class Sessions:
                 atomic_json(root / "rights.json", payload)
             elif name == "select":
                 fields(payload, ("frame", "point"), ("exclude",))
-                if state not in {"needs_user", "failed", "canceled", "done"} or "frames" not in doc:
+                if state not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
                     raise Problem("state", 409)
                 n, excluded = payload["frame"], payload.get("exclude", [])
                 if type(n) is not int or not 0 <= n < doc["frames"] or not isinstance(excluded, list) or len(excluded) > 8:
@@ -324,6 +376,8 @@ class Sessions:
             except Exception as exc:
                 reason = exc.code if isinstance(exc, Problem) else "processing"
                 result = {"state": "failed", "error": reason}
+                if isinstance(exc, TrackingIssue):
+                    result["issue"] = issue(reason, exc.frame, doc.get("frames", 0))
             with self.lock:
                 # Publish a terminal state and release its slot in the same transaction.
                 self.active.pop(key, None)
@@ -345,19 +399,21 @@ class Sessions:
         if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:
             raise Problem("clip_changed", 409)
 
-        def progress(done, total):
+        def progress(done, total, phase=None):
             with self.lock:
                 if cancel.is_set():
                     raise Problem("cancelled", 409)
+                if phase is not None and (stage != "convert" or phase not in ("convert", "smooth", "verify", "preview")):
+                    raise Problem("progress")
                 if type(done) is not int or type(total) is not int or not 0 <= done <= total <= doc["frames"]:
                     raise Problem("progress")
-                self.save(key, doc, done=done, total=total)
+                self.save(key, doc, phase=phase or stage, done=done, total=total)
 
         for stage in ("track", "convert"):
             with self.lock:
                 if cancel.is_set():
                     return {}
-                self.save(key, doc, stage=stage, done=0, total=doc["frames"])
+                self.save(key, doc, stage=stage, phase=stage, done=0, total=doc["frames"])
             self.backend.process(stage, root, doc["run"], doc["selection"], progress, cancel)
         if cancel.is_set():
             return {}
@@ -366,6 +422,41 @@ class Sessions:
             if digest(regular(root, OUTPUTS[name][0])) != sha:
                 raise Problem("unverified", 403)
         return {"state": "done", "done": doc["frames"], "total": doc["frames"]}
+
+    def preview(self, key, payload):
+        fields(payload, ("view",))
+        view = payload["view"]
+        if view not in ("clip", "compare", "side"):
+            raise Problem("missing", 404)
+        with self.lock:
+            root, doc = folder(self.jobs, key), self.get(key)
+            if key in self.previewing or len(self.previewing) >= 2:
+                raise Problem("busy", 409)
+            if "clip_hash" not in doc or (view != "clip" and doc["state"] != "done"):
+                raise Problem("state", 409)
+            try:
+                if view == "clip":
+                    wanted = doc["clip_hash"]
+                    if read(root, "clip.json")["sha256"] != wanted:
+                        raise Problem("unverified", 403)
+                else:
+                    outputs = verified(root, doc)
+                    wanted = outputs["compare"] if view == "compare" else read(root, "verified.json")["side"]
+                source = regular(root, view + ".mp4")
+                if digest(source) != wanted:
+                    raise Problem("unverified", 403)
+            except (KeyError, TypeError, ValueError, OSError, Problem):
+                raise Problem("unverified", 403) from None
+            self.previewing.add(key)
+        try:
+            body = preview_video(source, self.limits, self.stop)
+            with self.lock:
+                if self.get(key)["run"] != doc["run"] or digest(source) != wanted:
+                    raise Problem("state", 409)
+            return body
+        finally:
+            with self.lock:
+                self.previewing.discard(key)
 
     @contextmanager
     def download(self, key, name):

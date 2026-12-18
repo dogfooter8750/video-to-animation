@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 dogfooter and contributors
+// AGPL section 7(b) attribution applies. See NOTICE.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {preferred, screenFor, rangeInfo, shorterRange, fit, move, sampleFrames, canSave} from "../web/stage.mjs";
+
+test("language matching covers Taiwan and simplified browser preferences", () => {
+  for (const code of ["zh-CN","zh-Hans","zh-TW","zh-Hant-HK"]) assert.equal(preferred([code]),"zh-Hant");
+  assert.equal(preferred(["fr","ja-JP"]),"ja");
+  assert.equal(preferred(["ko-KR"]),"ko");
+  assert.equal(preferred(["de-DE"]),"en");
+});
+
+test("only a completed job opens results", () => {
+  assert.equal(screenFor(null),"opening");
+  for (const state of ["queued","running","canceling"]) assert.equal(screenFor({state}),"progress");
+  for (const state of ["failed","interrupted","canceled"]) assert.equal(screenFor({state}),"recover");
+  assert.equal(screenFor({state:"needs_user"}),"selection");
+  assert.equal(screenFor({state:"done"}),"results");
+});
+
+test("range edits share the 20 second and 600 frame limits", () => {
+  const job = {range:{start:1,end:6},seconds:30,source_fps:120};
+  assert.equal(rangeInfo(job,"1","6").changed,false);
+  assert.equal(rangeInfo(job,"1","11").frames,600);
+  for (const [a,b] of [["",1],[0,10.1],[1,1],[20,31],[-1,2]]) assert.equal(rangeInfo(job,a,b).valid,false);
+  job.source_fps = 24;
+  assert.equal(rangeInfo(job,0,20).valid,true);
+  assert.equal(rangeInfo(job,0,20.1).valid,false);
+});
+
+test("shortening skips a bad first frame and preserves the source offset", () => {
+  const job = {range:{start:7,end:12},frames:150,fps:30};
+  assert.deepEqual(shorterRange(job),{start:7,end:9.5});
+  assert.deepEqual(shorterRange({...job,issue:{frame:12}}),{start:7,end:7.4});
+  assert.deepEqual(shorterRange({...job,issue:{frame:0}}),{start:7.033333,end:12});
+});
+
+test("the picker fits the displayed video inside the letterbox", () => {
+  assert.deepEqual(fit(390,260,1920,1080),[390,219.375]);
+  assert.deepEqual(fit(1200,640,1080,1920),[360,640]);
+  assert.deepEqual(move([.99,.02],"ArrowRight",true),[1,.02]);
+  assert.deepEqual(move([0,.005],"ArrowUp"),[0,0]);
+});
+
+test("timeline includes the true first and last frames", () => {
+  assert.deepEqual(sampleFrames(3,14),[0,1,2]);
+  assert.deepEqual(sampleFrames(1,7),[0]);
+  assert.equal(sampleFrames(600,14).at(-1),599);
+});
+
+test("download eligibility is specific to a verified file", () => {
+  const job = {state:"done",confirmed:true,files:["motion"]};
+  assert(canSave(job,"motion"));
+  assert(!canSave(job,"inplace"));
+  assert(!canSave({...job,confirmed:false},"motion"));
+  assert(!canSave({...job,state:"running"},"motion"));
+});

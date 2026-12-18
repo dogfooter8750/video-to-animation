@@ -1,72 +1,203 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later | Copyright 2026 dogfooter and contributors | AGPL section 7(b) attribution applies. See NOTICE. -->
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Video to Animation</title>
+  <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/app.css">
-  <script src="/intake.js" defer></script>
-  <script src="/app.js" defer></script>
+  <title>video-to-animation</title>
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header>
-    <strong>Video to Animation</strong>
-    <a href="https://github.com/dogfooter8750/video-to-animation" target="_blank"
-       rel="noopener noreferrer" data-key="source">Source code</a>
-    <select id="lang" aria-label="Language">
-      <option value="ko">한국어</option><option value="en">English</option>
-      <option value="ja">日本語</option><option value="zh-Hant">繁體中文</option>
-    </select>
-  </header>
-  <main>
-    <section>
-      <h1 data-key="title"></h1>
-      <p data-key="scope"></p>
-      <label for="file" class="choose" data-key="pick"></label>
-      <input type="file" accept="video/*" id="file">
-      <video playsinline controls hidden id="video"></video>
-      <p role="status" id="clip"></p>
-      <div id="intake">
-        <button id="upload" disabled data-key="upload"></button>
-        <label for="link" data-key="link"></label>
-        <input type="url" id="link" placeholder="https://" autocomplete="off" spellcheck="false">
-        <small data-key="remote"></small>
-        <button id="fetchLink" data-key="fetchLink"></button>
-        <div id="interval" hidden>
-          <label><span data-key="startTime"></span> <input id="from" type="number" min="0" step="0.01"></label>
-          <label><span data-key="endTime"></span> <input id="to" type="number" min="0" step="0.01"></label>
-          <button id="cut" data-key="cut"></button>
-        </div>
-        <button id="stop" hidden data-key="stop"></button>
-        <button id="resume" hidden data-key="resume"></button>
-        <output id="message" aria-live="polite"></output>
+  <div id="app" hidden>
+    <header class="top">
+      <button class="brand" id="home" data-label="newJob">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15 9 9l6 7 5-8M4 4v4M2 6h4m12 11v4m-2-2h4"/></svg>
+        <span data-t="brand"></span>
+      </button>
+      <span id="summary"></span>
+      <div class="tools">
+        <button class="small ghost" id="system" data-label="state">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20v13H2zM12 17v4m-5 0h10"/></svg>
+          <span data-t="local"></span>
+        </button>
+        <button class="small ghost" id="recent" data-label="recent">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 0 3-6l-3 3m0-6v6h6M12 7v5l3 2"/></svg>
+          <span data-t="recent"></span>
+        </button>
+        <a class="code" href="https://github.com/dogfooter8750/video-to-animation" target="_blank" rel="noopener noreferrer"><span data-t="source"></span> ↗</a>
+        <select id="lang" data-label="language"></select>
       </div>
-      <a href="/mannequin.fbx" download data-key="sample"></a>
-      <h2 data-key="setup"></h2>
-      <p data-key="terms"></p>
-      <ol>
-        <li data-key="one"></li>
-        <li><span data-key="two"></span> <code id="models"></code></li>
-        <li><span data-key="three"></span> <code id="doctor"></code></li>
-      </ol>
-    </section>
-    <section>
-      <h2 data-key="state"></h2>
-      <p id="hardware"></p>
-      <p data-key="snapshot"></p>
-      <dl id="checks" aria-live="polite"></dl>
-    </section>
-  </main>
+    </header>
+    <main class="cinema">
+      <div id="error" class="alert" role="alert" hidden></div>
+      <section class="premiere" id="opening">
+        <div id="backdrop" aria-hidden="true"></div>
+        <div class="start-box">
+          <h1 data-t="welcome"></h1>
+          <p data-t="intro"></p>
+          <div class="drop" id="drop">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17V3m-6 6 6-6 6 6M4 15v5h16v-5"/></svg>
+            <b data-t="drop"></b>
+            <small data-t="limit"></small>
+            <input id="file" type="file" accept="video/*,.mkv" hidden>
+            <button class="primary" id="pick">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v11H3z"/></svg>
+              <span data-t="file"></span>
+            </button>
+            <small data-t="storage"></small>
+          </div>
+          <form id="url-form">
+            <label for="link" class="rule" data-t="link"></label>
+            <div class="row">
+              <input id="link" type="url" autocomplete="off" spellcheck="false" required aria-describedby="remote">
+              <button id="fetchLink" data-t="fetchLink"></button>
+            </div>
+            <small id="remote" data-t="remote"></small>
+          </form>
+        </div>
+        <article class="sample-card">
+          <div id="thumbnails" class="duo" aria-hidden="true"></div>
+          <div><small data-t="example"></small><h2 data-t="sampleTitle"></h2>
+            <button id="sample" class="small"><span aria-hidden="true">▷</span><span data-t="openExample"></span></button>
+          </div>
+        </article>
+      </section>
+      <section id="workspace" hidden>
+        <div id="visual">
+          <div id="screen">
+            <video id="video" playsinline muted preload="auto" disablepictureinpicture hidden></video>
+            <div id="demo" class="duo" hidden></div>
+            <button id="target" hidden data-label="keyboard" aria-describedby="selection-hint">
+              <span id="cursor" aria-hidden="true"></span>
+              <span id="pins" aria-hidden="true"></span>
+            </button>
+            <span id="left-tag" class="tag"></span>
+            <span id="right-tag" class="tag" hidden></span>
+            <span id="buffer" role="status" data-t="preparing"></span>
+          </div>
+          <div id="transport" class="row" hidden>
+            <button class="ghost small" id="play" data-label="play"></button>
+            <b id="now"></b>
+            <input type="range" id="seek" min="0" step="1" value="0" data-label="scrub">
+            <span id="duration"></span>
+            <button class="ghost small" id="expand" data-label="fullscreen">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg>
+            </button>
+          </div>
+          <div id="frames" role="group" data-label="keys" hidden></div>
+        </div>
+        <div class="mix">
+          <div class="headline" tabindex="-1" id="headline">
+            <h1 id="title"></h1><p id="hint"></p>
+          </div>
+          <div id="selection" class="control" hidden>
+            <div class="row range">
+              <b data-t="range"></b><output id="count"></output>
+              <label><span data-t="startTime"></span><input id="from" type="number" min="0" step="0.01"></label>
+              <label><span data-t="endTime"></span><input id="to" type="number" min="0" step="0.01"></label>
+              <button class="small" id="cut" data-t="apply" hidden></button>
+            </div>
+            <small id="bounds"></small>
+            <div class="row actions">
+              <span id="picked" role="status"></span>
+              <button id="undo" class="ghost small" data-t="undo"></button>
+              <button id="exclude" aria-pressed="false" data-t="exclude"></button>
+              <button id="convert" class="primary" data-t="next"></button>
+            </div>
+            <details id="advanced">
+              <summary data-t="advanced"></summary>
+              <p id="selection-hint" data-t="keyboard"></p>
+              <label><span data-t="speed"></span>
+                <select id="speed" data-label="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select>
+              </label>
+              <button id="previous" class="small" data-t="prevFrame"></button>
+              <button id="next" class="small" data-t="nextFrame"></button>
+            </details>
+            <small class="alert" id="unavailable" data-t="unavailable" hidden></small>
+          </div>
+          <div id="progress" class="control" hidden>
+            <div class="row status">
+              <b id="phase"></b><output id="amount"></output><progress id="meter"></progress>
+              <button id="stop" data-t="stop"></button>
+            </div>
+            <small data-t="stopInfo" id="stop-info"></small>
+            <ol id="phases"></ol>
+          </div>
+          <div id="recover" class="control" hidden>
+            <div class="alert" id="issue" hidden></div>
+            <div class="row actions">
+              <button id="resume" class="primary" data-t="resume"></button>
+              <button id="shorten" data-t="shorten"></button>
+              <button id="reselect" class="primary" data-t="retry"></button>
+            </div>
+          </div>
+          <div id="results" class="control" hidden>
+            <button class="alert small" id="warning"></button>
+            <div class="row actions">
+              <button class="small" id="sync" data-t="sync"></button>
+              <button class="small" id="side" aria-pressed="false" data-t="side"></button>
+              <button class="small" id="keys" aria-pressed="false" data-t="keys"></button>
+            </div>
+            <div class="row" id="rights">
+              <select id="kind" data-label="origin">
+                <option value="" data-t="origin"></option>
+                <option value="self_shot" data-t="own"></option>
+                <option value="live_action" data-t="live"></option>
+                <option value="game_capture" data-t="game"></option>
+                <option value="other" data-t="other"></option>
+              </select>
+              <label><input type="checkbox" id="confirmed"><span data-t="confirm"></span></label>
+            </div>
+            <small id="save-help" role="status"></small>
+            <div class="row actions" id="downloads">
+              <button id="motion" class="primary" data-t="motion"></button>
+              <button id="inplace" data-t="inplace"></button>
+              <button id="contacts" data-t="files"></button>
+            </div>
+            <a id="mannequin" href="/mannequin.fbx" data-t="sample" download></a>
+          </div>
+        </div>
+      </section>
+    </main>
+    <nav class="deck" id="deck" data-label="steps">
+      <button id="new"><b></b><span data-t="first"></span></button>
+      <button id="range-step"><b></b><span data-t="adjust"></span></button>
+      <button id="person-step"><b></b><span data-t="person"></span></button>
+      <button id="convert-step"><b></b><span data-t="convert"></span></button>
+      <button id="result-step"><b></b><span data-t="result"></span></button>
+    </nav>
+  </div>
+  <dialog id="history" aria-labelledby="history-title">
+    <form method="dialog"><h2 id="history-title" data-t="recent"></h2><button data-t="close"></button></form>
+    <p data-t="historyHelp"></p><div id="jobs"></div>
+  </dialog>
+  <dialog id="deletion" aria-labelledby="delete-title">
+    <form method="dialog"><h2 id="delete-title" data-t="deleteTitle"></h2>
+      <button data-t="back" autofocus></button></form>
+    <p data-t="deleteInfo"></p><button class="danger" id="remove" data-t="remove"></button>
+    <p id="delete-error" role="alert"></p>
+  </dialog>
+  <dialog id="diagnostics" aria-labelledby="diag-title">
+    <form method="dialog"><h2 id="diag-title" data-t="state"></h2><button data-t="close"></button></form>
+    <p id="hardware"></p><p data-t="snapshot"></p><dl id="checks"></dl>
+    <h2 data-t="setup"></h2><p data-t="terms"></p>
+    <ol>
+      <li data-t="one"></li>
+      <li><span data-t="two"></span> <code id="models"></code></li>
+      <li><span data-t="three"></span> <code id="doctor"></code></li>
+    </ol>
+    <a href="/mannequin.fbx" download data-t="sample"></a>
+  </dialog>
   <footer>
-    <span>© 2026 dogfooter and contributors. No warranty. You may redistribute under the licenses below.</span>
     <a href="https://github.com/dogfooter8750/video-to-animation" rel="noopener noreferrer">video-to-animation by dogfooter</a>
-    <a href="/source.zip" download data-key="archive">Source ZIP</a>
+    <a href="/source.zip" download data-t="archive"></a>
+    <span data-t="legal"></span>
     <a href="/LICENSE">AGPL-3.0-or-later</a>
     <a href="/LICENSES/GPL-3.0-or-later.txt">Blender · GPL-3.0-or-later</a>
     <a href="/NOTICE">NOTICE</a>
-    <a href="/THIRD_PARTY_NOTICES.md" data-key="third">Third-party notices</a>
+    <a href="/THIRD_PARTY_NOTICES.md" data-t="third"></a>
   </footer>
-  <noscript>Enable JavaScript to view local checks.</noscript>
 </body>
 </html>

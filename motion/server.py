@@ -20,9 +20,15 @@ from .transfer import MIB, Problem, left, length_of
 
 ASSETS = {
     "/": ("web/index.html", "text/html; charset=utf-8"),
+    "/mark.svg": ("web/mark.svg", "image/svg+xml"),
     "/app.css": ("web/app.css", "text/css; charset=utf-8"),
     "/app.js": ("web/app.js", "text/javascript; charset=utf-8"),
     "/intake.js": ("web/intake.js", "text/javascript; charset=utf-8"),
+    "/player.js": ("web/player.js", "text/javascript; charset=utf-8"),
+    "/stage.mjs": ("web/stage.mjs", "text/javascript; charset=utf-8"),
+    "/sample.js": ("web/sample.js", "text/javascript; charset=utf-8"),
+    **{f"/locales/{lang}.json": (f"web/locales/{lang}.json", "application/json; charset=utf-8")
+       for lang in ("ko", "en", "ja", "zh-Hant")},
     "/copy.json": ("web/copy.json", "application/json; charset=utf-8"),
     "/mannequin.fbx": ("assets/mannequin/mannequin.fbx", "application/octet-stream"),
     "/LICENSE": ("LICENSE", "text/plain; charset=utf-8"),
@@ -112,9 +118,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response(service.ingest(url=data["url"]), 201)
         if self.path == "/api/jobs":
             return self.json_response(service.create(data), 202)
-        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/(select|cancel|resume|rights)", self.path)
+        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/(select|cancel|resume|rights|range|delete|preview)", self.path)
         if not match:
             raise Problem("missing", 404)
+        if match[2] == "preview":
+            body = service.preview(match[1], data)
+            self.start_body(200, "video/mp4", len(body))
+            self.wfile.write(body)
+            return
         return self.json_response(service.action(*match.groups(), data))
 
     def get(self):

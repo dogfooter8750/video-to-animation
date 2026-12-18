@@ -23,14 +23,16 @@ RIGHTS = {"kind": "self_shot", "confirmed": True}
 
 
 class FakeBackend:
-    def __init__(self):
+    def __init__(self, expected=PICK):
+        self.expected = expected
         self.hold = threading.Event()
         self.entered = threading.Event()
         self.error = False
         self.calls = []
 
     def process(self, stage, folder, run, selection, progress, cancel):
-        assert selection == PICK
+        if self.expected is not None:
+            assert selection == self.expected
         self.calls.append(stage)
         progress(1, 2)
         self.entered.set()
@@ -102,7 +104,7 @@ class Client:
             resp = conn.getresponse()
             raw = resp.read()
             assert resp.status == status, (resp.status, raw[:100])
-            if resp.headers.get("Content-Disposition"):
+            if resp.headers.get("Content-Disposition") or resp.headers.get_content_type() == "video/mp4":
                 return raw
             return json.loads(raw)
         finally:

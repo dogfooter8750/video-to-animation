@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+import tempfile
 import time
 
 from .models import atomic_json, digest
@@ -177,3 +178,22 @@ def prepare(root: Path, opts, limits, cancel):
         return verified
     finally:
         pending.unlink(missing_ok=True)
+
+
+def preview_video(source: Path, limits, cancel):
+    """Render a separate silent proxy. Never send the input or full export as a preview."""
+    budget = 12 * MIB
+    reserve(source.parent, budget, limits)
+    vf = ("scale=w='min(iw,960)':h='min(ih,540)':"
+          "force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1")
+    with tempfile.TemporaryDirectory(dir=source.parent, prefix="preview-") as tmp:
+        path = Path(tmp) / "view.mp4"
+        media("ffmpeg", ["-nostdin", "-xerror", *source_args(source), "-map", "0:V:0",
+                         "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
+                         "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "2",
+                         "-g", "12", "-preset", "veryfast", "-crf", "26", "-maxrate", "3M",
+                         "-bufsize", "3M", "-frames:v", "600", "-t", "21", "-fs", str(budget),
+                         "-movflags", "+faststart", str(path)], time.monotonic() + limits.probe_timeout, cancel)
+        if not 0 < path.stat().st_size < budget:
+            raise Problem("preview", 422)
+        return path.read_bytes()
