@@ -25,11 +25,13 @@ def check_file(name):
         raise models.PreparationError("damaged")
 
 
-def precision(torch):
+def precision(torch, stage):
     if not torch.cuda.is_available():
         raise RuntimeError("cuda")
-    native = torch.cuda.is_bf16_supported(including_emulation=False)
-    return torch.bfloat16 if native else torch.float32
+    # Small tracking differences can move the inclusive crop by several pixels.
+    if stage == "body" and torch.cuda.is_bf16_supported(including_emulation=False):
+        return torch.bfloat16
+    return torch.float32
 
 
 def peak_mib():
@@ -65,7 +67,9 @@ def run(request, progress, report):
             from .tracking import run as compute
         else:
             from .body import run as compute
-        dtype = precision(torch)
+        dtype = precision(torch, stage)
+        torch.backends.cudnn.fp32_precision = "ieee"
+        torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
         torch.cuda.reset_peak_memory_stats()
         report.update(precision=str(dtype), torch=str(torch.__version__))
         try:

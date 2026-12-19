@@ -27,10 +27,39 @@ def test_precision_requires_native_bf16(native):
 
     cuda = SimpleNamespace(is_available=lambda: True, is_bf16_supported=supports)
     torch = SimpleNamespace(cuda=cuda, float32="fp32", bfloat16="bf16")
-    assert worker.precision(torch) == ("bf16" if native else "fp32")
+    assert worker.precision(torch, "track") == "fp32"
+    assert worker.precision(torch, "body") == ("bf16" if native else "fp32")
     cuda.is_available = lambda: False
     with pytest.raises(RuntimeError):
-        worker.precision(torch)
+        worker.precision(torch, "body")
+
+
+@pytest.mark.parametrize("bias", [None, np.array([.25, -.5], dtype=np.float32)])
+def test_bf16_linear_restores_small_residual_and_preserves_batch_shape(bias):
+    class Tensor(np.ndarray):
+        def bfloat16(self):
+            bits = self.view(np.uint32)
+            return ((bits + 0x7fff + ((bits >> 16) & 1)) & 0xffff0000).view(np.float32)
+
+        def float(self):
+            return self
+
+        def t(self):
+            return self.T
+
+    def mm(left, right, *, out_dtype):
+        assert out_dtype == np.float32
+        np.testing.assert_array_equal(left, left.bfloat16())
+        return left @ right
+
+    torch = SimpleNamespace(mm=mm, float32=np.float32)
+    x = np.array([[[1 + 1/1024, -1], [-2, 2 + 1/512]]], np.float32).view(Tensor)
+    w = np.array([[1, 1], [1, -2]], np.float32).view(Tensor)
+    expected = x @ w.T
+    assert not np.array_equal(x.bfloat16() @ w.T, expected)
+    if bias is not None:
+        expected += bias
+    np.testing.assert_array_equal(body.bf16_linear(torch, x, w, bias), expected)
 
 
 def test_experiment_is_explicit_and_still_needs_model_files():

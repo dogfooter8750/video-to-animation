@@ -22,7 +22,7 @@ from .worker import check_file, checked_sources
 
 CHUNK = 20
 SHAPES = {"joint_pos_c": (127, 3), "joint_rot_c": (127, 3, 3), "kp70_c": (70, 3), "kp70_2d": (70, 2)}
-OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 2}
+OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 3}
 
 
 def inputs_key(clip, tracking, camera, precision, version=VERSION):
@@ -31,24 +31,49 @@ def inputs_key(clip, tracking, camera, precision, version=VERSION):
     return hashlib.sha256(canonical_json(inputs).encode()).hexdigest()
 
 
-def compact_body(torch, model):
-    """Use lossless 16-bit storage and FP32 arithmetic on cards without native BF16."""
+def bf16_linear(torch, x, weight, bias):
+    """Multiply the rounded input and its residual separately. Accumulate in FP32."""
+    flat = x.reshape(-1, x.shape[-1])
+    high = flat.bfloat16()
+    low = (flat - high.float()).bfloat16()
+    result = torch.mm(high, weight.t(), out_dtype=torch.float32)
+    result += torch.mm(low, weight.t(), out_dtype=torch.float32)
+    if bias is not None:
+        result += bias
+    return result.reshape(*x.shape[:-1], weight.shape[0])
+
+
+def compact_body(torch, model, dtype):
+    """Pack only lossless matrices. Keep the activation stream in FP32."""
     nn = torch.nn
 
     class Expand(nn.Module):
         def forward(self, weight):
             return weight.float()
 
-    # The pinned encoder checkpoint already uses BF16 for its large matrices.
-    # Check each matrix before packing. Parametrization preserves the original
-    # Linear subclasses (including masked biases) and expands one layer at a time.
-    for layer in list(model.backbone.encoder.modules()):
+    class PackedLinear(nn.Module):
+        def __init__(self, weight, bias):
+            super().__init__()
+            self.register_buffer("weight", weight)
+            self.bias = bias
+
+        def forward(self, x):
+            return bf16_linear(torch, x, self.weight, self.bias)
+
+    encoder = model.backbone.encoder
+    count = 0
+    for name, layer in list(encoder.named_modules()):
         if isinstance(layer, nn.Linear):
             weight = layer.weight.detach()
             packed = weight.bfloat16()
             if torch.equal(weight, packed.float()):
-                layer.weight = nn.Parameter(packed, requires_grad=False)
-                nn.utils.parametrize.register_parametrization(layer, "weight", Expand(), unsafe=True)
+                # Custom Linear subclasses may mask biases in their own forward.
+                if dtype == torch.bfloat16 and type(layer) is nn.Linear:
+                    encoder.set_submodule(name, PackedLinear(packed, layer.bias))
+                    count += 1
+                else:
+                    layer.weight = nn.Parameter(packed, requires_grad=False)
+                    nn.utils.parametrize.register_parametrization(layer, "weight", Expand(), unsafe=True)
 
     # Body inference predicts all joints without the separate hand-only pass.
     # Keep those unused modules on the host, including during the initial move.
@@ -60,6 +85,7 @@ def compact_body(torch, model):
     finally:
         for name, layer in unused.items():
             setattr(model, name, layer)
+    return count
 
 
 def load_model(torch, dtype):
@@ -81,8 +107,7 @@ def load_model(torch, dtype):
     def configure(path):
         cfg = get_config(path)
         cfg.defrost()
-        cfg.TRAIN.USE_FP16 = dtype != torch.float32
-        cfg.TRAIN.FP16_TYPE = "bfloat16" if dtype == torch.bfloat16 else "float16"
+        cfg.TRAIN.USE_FP16 = False
         cfg.freeze()
         return cfg
 
@@ -90,18 +115,19 @@ def load_model(torch, dtype):
         torch.hub.load = backbone
         build_models.get_config = configure
         model, cfg = build_models.load_sam_3d_body(
-            str(model_root() / models.BODY / "model.ckpt"), device="cpu" if dtype == torch.float32 else "cuda",
+            str(model_root() / models.BODY / "model.ckpt"), device="cpu",
             mhr_path=str(model_root() / models.MHR))
     finally:
         torch.hub.load = load
         build_models.get_config = get_config
-    if model.backbone_dtype != dtype:
+    if model.backbone_dtype != torch.float32:
         raise ValueError("backbone precision")
-    if dtype == torch.float32:
-        compact_body(torch, model)
+    bf16_layers = compact_body(torch, model, dtype)
+    if dtype == torch.bfloat16 and not bf16_layers:
+        raise ValueError("no lossless BF16 layers")
     estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=cfg,
                                    human_detector=None, human_segmentor=None, fov_estimator=None)
-    return model, estimator, prepare_batch, recursive_to
+    return (model, estimator, prepare_batch, recursive_to), bf16_layers
 
 
 def infer_frame(bundle, torch, rgb, box, mask, K):
@@ -179,6 +205,7 @@ def run(job, request, progress, torch, dtype):
     key = inputs_key(clip, track, K, str(dtype))
     parts = job.path("m2/parts")
     bundle = None
+    bf16_layers = 0
     blocks = []
     reused = 0
     for index, bgr in enumerate(iter_frames(job)):
@@ -195,7 +222,7 @@ def run(job, request, progress, torch, dtype):
                 reused += size
         if missing and boxes[index] is not None:
             if bundle is None:
-                bundle = load_model(torch, dtype)
+                bundle, bf16_layers = load_model(torch, dtype)
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             values = infer_frame(bundle, torch, rgb, boxes[index], masks[index], K)
             for name, a in values.items():
@@ -212,4 +239,5 @@ def run(job, request, progress, torch, dtype):
             progress(index + 1, n)
     merged = {k: np.concatenate([b[k] for b in blocks]) for k in (*SHAPES, "valid")}
     write_npz(job.path("m2/raw-sam3dbody.npz"), **merged)
-    return {"frames": n, "valid": int(merged["valid"].sum()), "reused": reused, "key": key}
+    return {"frames": n, "valid": int(merged["valid"].sum()), "reused": reused, "key": key,
+            "bf16_layers_loaded": bf16_layers}
