@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+version = 1
+
+# Project materials distributed in this tree. See NOTICE for section 7(b).
+# This does not license the external models referenced by the manifest.
+[[annotations]]
+path = [
+    "assets/mannequin/bones.txt",
+    "assets/mannequin/mannequin.blend",
+    "assets/mannequin/mannequin.fbx",
+    "config.example.json",
+    "mappings/mhr_to_mannequin26.json",
+    "models/manifest.json",
+    "targets/mannequin26.json",
+    "tools/public-files.json",
+    "web/copy.json",
+    "web/locales/en.json",
+    "web/locales/ja.json",
+    "web/locales/ko.json",
+    "web/locales/zh-Hant.json",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 dogfooter and contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"

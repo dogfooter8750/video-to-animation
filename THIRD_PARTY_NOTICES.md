@@ -16,6 +16,10 @@
 
 SAM과 DINOv3 약관은 별개입니다. 원자료나 그 파생물을 타인에게 제공할 때 각 약관과 사본 제공 조건이 적용됩니다. 연구 결과 발표 시 사용 사실을 밝히고, 개인정보와 무역 통제, 특정 최종 용도 및 역공학 관련 제한도 확인하세요. 로컬에 받은 소스와 모델, 거기서 계산한 골격을 배포물에 섞지 마세요. 이 도구의 상업적 이용 허용만으로 외부 자료의 모든 용도가 허용되지는 않습니다.
 
+### MHR 관절 자료
+
+이 도구는 [SAM 3D Body 배포본](https://huggingface.co/facebook/sam-3d-body-dinov3/tree/11aaa346c7204874a1cbafe3d39a979080b2c55a)의 `assets/mhr_model.pt`에서 관절 이름과 부모 관계를 읽고 기본 자세를 계산합니다. 그 결과인 `mhr_rig.json`은 사용자 데이터 폴더에만 보관합니다. [별도 MHR 프로젝트의 Apache-2.0 고지](https://github.com/facebookresearch/MHR#license)를 이 모델이나 계산한 자료의 재배포 근거로 삼지 마세요. [SAM 약관](https://github.com/facebookresearch/sam-3d-body/blob/b5c765a0d89d789985e186d396315e7590887b94/LICENSE)과 해당 배포본의 고지를 먼저 확인하세요.
+
 ## 설치와 실행
 
 - [uv](https://github.com/astral-sh/uv)와 [Python](https://docs.python.org/3/license.html), [PyTorch · torchvision](https://pytorch.org/get-started/locally/), [NumPy](https://numpy.org/doc/stable/license.html), [MediaPipe](https://github.com/google-ai-edge/mediapipe), [OpenCV](https://github.com/opencv/opencv-python#licensing) 등은 각 배포본의 라이선스와 고지를 따릅니다. 환경별 직접 의존성과 전이 의존성은 [env](env/)에 고정했습니다. `setup`으로 패키지를 받습니다.

@@ -3,6 +3,7 @@
 # AGPL section 7(b) attribution applies. See NOTICE.
 import hashlib
 import io
+import tomllib
 import zipfile
 
 import pytest
@@ -63,3 +64,23 @@ def test_allowlist_change_and_zip_boundary(tmp_path):
     record.write_bytes(gate.canonical({"../outside": "0" * 64}))
     with pytest.raises(ValueError):
         gate.archive(tmp_path)
+
+
+def test_project_license_coverage():
+    names = set(gate.manifest()) | {gate.RECORD}
+    names -= {"LICENSE", "LICENSES/GPL-3.0-or-later.txt", "NOTICE"}
+    with (gate.ROOT / "REUSE.toml").open("rb") as file:
+        annotation, = tomllib.load(file)["annotations"]
+    assert annotation["SPDX-License-Identifier"] == "AGPL-3.0-or-later"
+    assert annotation["SPDX-FileCopyrightText"] == "2026 dogfooter and contributors"
+    external_headers = set(annotation["path"])
+    assert external_headers == {name for name in names if name.endswith(".json")} | set(gate.BINARY) | {
+        "assets/mannequin/bones.txt"
+    }
+    for name in names - external_headers:
+        head = gate.listed_file(gate.ROOT, name)[:400].decode("utf-8", "ignore")
+        blender = name.startswith("blender/") or name == "assets/mannequin/make_mannequin.py"
+        license_id = "GPL-3.0-or-later" if blender else "AGPL-3.0-or-later"
+        assert f"SPDX-License-Identifier: {license_id}" in head, name
+        if not blender:
+            assert "NOTICE" in head, name
