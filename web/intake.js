@@ -25,7 +25,8 @@ export async function createJob(input) {
   const file = input instanceof File;
   if (file && input.size > 512 * 1024 ** 2) throw Error("too_large");
   const info = await json(file ? "/api/uploads" : "/api/links", file ? input : {url:input});
-  return json(jobs, {upload:info.upload, start:0, end:Math.min(5, info.seconds)});
+  const range = info.scenes?.[0] || {start:0, end:Math.min(5, info.seconds)};
+  return json(jobs, {upload:info.upload, ...range});
 }
 
 export async function proxy(job, view) {

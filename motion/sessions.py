@@ -20,6 +20,13 @@ from .paths import ROOT, job_bytes, remaining, work_root
 from .transfer import Downloader, Limits, Problem, transfer
 from .web_media import inspect_video, interval, number, prepare, preview_video, read, regular
 
+# Load OpenCV and NumPy on startup. Their first native import can stall on
+# Windows when it happens inside an HTTP thread while the launcher reads stdin.
+try:
+    from .scenes import scan
+except (ImportError, OSError):
+    scan = None
+
 ID = re.compile(r"[0-9a-f]{32}")
 KINDS = {"self_shot", "live_action", "game_capture", "other"}
 OUTPUTS = {
@@ -36,14 +43,18 @@ WARNING_GROUPS = {
     "limb": {"ik_unreachable", "ik_skipped", "limb_unobserved"},
     "sides": {"lr_ambiguous", "lr_swap"},
     "tracking": {"outlier_span", "mask_suspect"},
+    "turn": {"turn_jump", "turn_repaired"},
+    "floor": {"floor_view"},
 }
 
 
 def review_ranges(rows, n):
     """Expose bounded frame ranges, never arbitrary solver text or paths."""
     result = []
-    for row in rows if isinstance(rows, list) else ():
-        if not isinstance(row, dict) or not isinstance(row.get("code"), str):
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    # Keep camera and turn warnings visible even on very noisy clips.
+    for row in sorted(rows, key=lambda item: item.get("code") not in ("turn_jump", "floor_view", "turn_repaired")):
+        if not isinstance(row.get("code"), str):
             continue
         span = row.get("range")
         if not (isinstance(span, list) and len(span) == 2 and all(type(i) is int for i in span)
@@ -255,11 +266,19 @@ class Sessions:
             else:
                 count = transfer(reader, temp, length, self.limits, deadline, self.stop)
             meta = inspect_video(temp, self.limits, self.stop)
+            try:
+                meta["scenes"] = scan(temp, meta, self.limits, self.stop) if scan is not None else []
+            except (OSError, ValueError):
+                meta["scenes"] = []
+            except Problem as exc:
+                if exc.code == "cancelled":
+                    raise
+                meta["scenes"] = []
             temp.replace(path / "source.bin")
             meta.update(bytes=count, expires=time.time() + self.limits.expiry)
             atomic_json(path / "upload.json", meta)
             ok = True
-            return {"upload": key, **{k: meta[k] for k in ("bytes", "seconds", "width", "height", "fps", "expires")}}
+            return {"upload": key, **{k: meta[k] for k in ("bytes", "seconds", "width", "height", "fps", "expires", "scenes")}}
         finally:
             with self.lock:
                 self.receiving.discard(key)
@@ -304,6 +323,8 @@ class Sessions:
                                                          "error", "created", "frames", "fps", "width", "height")}
             meta = read(root, "upload.json")
             safe.update(seconds=meta["seconds"], source_fps=meta["fps"], phase=data.get("phase"),
+                        scenes=meta.get("scenes", []), memory=data.get("memory"), slow=data.get("slow", False),
+                        trial=data.get("trial"),
                         issue=data.get("issue"), kind=None, views=[])
             safe["confirmed"] = rights_ok(root)
             if safe["confirmed"]:
@@ -348,7 +369,7 @@ class Sessions:
             raise Problem("backend_unavailable", 503)
         run = doc["run"] if stage == "preview" else secrets.token_hex(16)
         self.save(key, doc, state="queued", stage=stage, run=run,
-                  error=None, done=0, total=0, phase=stage, issue=None)
+                  error=None, done=0, total=0, phase=stage, issue=None, memory=None, slow=False)
         self.active[key] = threading.Event()
         self.pending.put((key, self.active[key]))
 
@@ -372,7 +393,7 @@ class Sessions:
                 if state in ACTIVE or key in self.active or key in self.previewing:
                     raise Problem("busy", 409)
                 span = interval(read(root, "upload.json"), **payload)
-                for field in ("selection", "frames", "fps", "width", "height", "clip_hash"):
+                for field in ("selection", "frames", "fps", "width", "height", "clip_hash", "trial", "trial_pending"):
                     doc.pop(field, None)
                 doc["range"] = span
                 (root / "rights.json").unlink(missing_ok=True)
@@ -385,7 +406,9 @@ class Sessions:
                     raise Problem("rights")
                 atomic_json(root / "rights.json", payload)
             elif name == "select":
-                fields(payload, ("frame", "point"), ("exclude",))
+                fields(payload, ("frame", "point"), ("exclude", "trial"))
+                if type(payload.get("trial", False)) is not bool:
+                    raise Problem("fields")
                 if state not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
                     raise Problem("state", 409)
                 n, excluded = payload["frame"], payload.get("exclude", [])
@@ -393,7 +416,23 @@ class Sessions:
                     raise Problem("point")
                 doc["selection"] = {"point": coordinates(payload["point"]), "frame": n,
                                     "exclude": [coordinates(x) for x in excluded]}
-                self.enqueue(key, doc, "track")
+                stage = "track"
+                if payload.get("trial") and doc["range"]["end"] - doc["range"]["start"] > 2:
+                    if self.backend is None or key in self.previewing:
+                        raise Problem("busy", 409)
+                    # Align to source time, keeping the picked frame inside the test clip.
+                    rate = doc["fps"]
+                    offset = min(max(0, n - round(rate)), max(0, doc["frames"] - round(2 * rate)))
+                    start = doc["range"]["start"] + offset / rate
+                    doc["trial"] = doc["range"]
+                    doc["trial_pending"] = True
+                    doc["range"] = {"start": start, "end": min(start + 2, doc["range"]["end"])}
+                    doc["selection"]["frame"] -= offset
+                    for field in ("frames", "clip_hash"):
+                        doc.pop(field, None)
+                    (root / "rights.json").unlink(missing_ok=True)
+                    stage = "prepare"
+                self.enqueue(key, doc, stage)
             elif name == "render":
                 fields(payload, ())
                 if state != "done" or key in self.previewing:
@@ -415,7 +454,7 @@ class Sessions:
                 fields(payload, ())
                 if state not in ("failed", "canceled", "interrupted"):
                     raise Problem("state", 409)
-                self.enqueue(key, doc, "track" if "selection" in doc else "prepare")
+                self.enqueue(key, doc, "track" if "selection" in doc and doc.get("frames") else "prepare")
             else:
                 raise Problem("missing", 404)
             return self.view(key)
@@ -453,14 +492,19 @@ class Sessions:
         root = folder(self.jobs, key)
         if doc["stage"] == "prepare":
             clip = prepare(root, doc["range"], self.limits, cancel)
-            return {"state": "needs_user", "stage": "select", "clip_hash": clip["sha256"],
-                    **{k: clip[k] for k in ("width", "height", "fps", "frames")}}
+            prepared = {"clip_hash": clip["sha256"], **{k: clip[k] for k in ("width", "height", "fps", "frames")}}
+            if not doc.get("trial_pending") or doc["selection"]["frame"] >= clip["frames"]:
+                return {"state": "needs_user", "stage": "select", "trial_pending": False, **prepared}
+            with self.lock:
+                if cancel.is_set():
+                    return {}
+                self.save(key, doc, trial_pending=False, **prepared)
         if remaining(root) < job_bytes(doc["frames"]):
             raise Problem("disk", 507)
         if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:
             raise Problem("clip_changed", 409)
 
-        def progress(done, total, phase=None):
+        def progress(done, total, phase=None, *, memory=None, slow=False):
             with self.lock:
                 if cancel.is_set():
                     raise Problem("cancelled", 409)
@@ -469,7 +513,9 @@ class Sessions:
                     raise Problem("progress")
                 if type(done) is not int or type(total) is not int or not 0 <= done <= total <= doc["frames"]:
                     raise Problem("progress")
-                self.save(key, doc, phase=phase or stage, done=done, total=total)
+                if memory is not None:
+                    doc["memory"] = memory
+                self.save(key, doc, phase=phase or stage, done=done, total=total, slow=doc.get("slow", False) or slow)
 
         stages = ("preview",) if doc["stage"] == "preview" else ("track", "convert")
         for stage in stages:

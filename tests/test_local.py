@@ -62,14 +62,16 @@ def test_bf16_linear_restores_small_residual_and_preserves_batch_shape(bias):
     np.testing.assert_array_equal(body.bf16_linear(torch, x, w, bias), expected)
 
 
-def test_experiment_is_explicit_and_still_needs_model_files():
+def test_low_memory_is_advisory_and_still_needs_model_files():
     required = "ui track body driver vram ram disk temp models access ffmpeg ffprobe blender"
     checks = dict.fromkeys(required.split(), True)
     checks.update(gpu=True, free_vram=False)
     status = {"checks": checks, "gpu": {"capability": 7.5}}
-    assert server.local_backend(status) is None
+    assert isinstance(server.local_backend(status), local.LocalBackend)
     assert isinstance(server.local_backend(status, experimental=True), local.LocalBackend)
-    checks["free_vram"] = True
+    checks.update(free_vram=True, vram=False)
+    assert isinstance(server.local_backend(status), local.LocalBackend)
+    checks["vram"] = True
     assert isinstance(server.local_backend(status), local.LocalBackend)
     status["gpu"]["capability"] = 6.1
     checks["gpu"] = False

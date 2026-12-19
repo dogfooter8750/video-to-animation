@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from ..doctor import gpu_info
+from .pressure import Pressure, shared_mib
 from ..models import atomic_json
 from ..paths import ROOT, child_env, env_python, home
 from ..sessions import TrackingIssue, acquire, owned_directory
@@ -51,6 +52,7 @@ def stop_tree(child):
 
 def execute(request, progress, cancel, timeout):
     stage = request["stage"]
+    monitor = request.pop("monitor", None)
     root = Path(request["folder"])
     command = [str(env_python(GROUPS[stage])), "-B", "-m", "motion.backends.worker"]
     start = time.monotonic()
@@ -72,7 +74,12 @@ def execute(request, progress, cancel, timeout):
                         return {"error": "timeout"}
                     event = read_status(path / "progress.json")
                     if event and event != last:
-                        progress(event["done"], event["total"], event.get("phase"))
+                        if monitor is not None:
+                            # On Windows the venv launcher may own a separate Python process.
+                            monitor.observe(event["done"], time.monotonic(), shared_mib(event["pid"]))
+                            progress(event["done"], event["total"], event.get("phase"), slow=monitor.warn)
+                        else:
+                            progress(event["done"], event["total"], event.get("phase"))
                         last = event
             finally:
                 stop_tree(child)
@@ -83,6 +90,9 @@ def execute(request, progress, cancel, timeout):
 
 
 class LocalBackend:
+    def __init__(self):
+        self.baselines = {}
+
     def process(self, stage, folder, run, selection, progress, cancel):
         steps = {"track": ("prompt", "track"), "convert": ("keypoints", "body", "finish"),
                  "preview": ("preview",)}[stage]
@@ -103,7 +113,13 @@ class LocalBackend:
                     raise Problem("busy", 409) from None
                 with lease:
                     before = gpu_info().get("free")
-                    info = execute(request, progress, cancel, TIMEOUTS[name])
+                    if progress is not None:
+                        progress(0, 0, memory={"stage": name, "free": before})
+                    monitor = Pressure(self.baselines.get(name))
+                    info = execute(dict(request, monitor=monitor), progress, cancel, TIMEOUTS[name])
+                    if monitor.baseline is not None:
+                        self.baselines[name] = monitor.baseline
+                    info.update(shared_slow=monitor.warn)
                     info.update(free_before_mib=before, free_after_mib=gpu_info().get("free"))
             else:
                 info = execute(request, progress, cancel, TIMEOUTS[name])

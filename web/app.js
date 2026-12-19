@@ -104,8 +104,38 @@ function canEdit() {
   return !!job?.frames && !active(job);
 }
 
+async function measure() {
+  $("measure").disabled = $("remeasure").disabled = true;
+  try {
+    const next = await json("/api/memory",{});
+    status = {...status, gpu:next.gpu, checks:{...status.checks,...next.checks}};
+    diagnosticPanel();
+    showError(null);
+    render();
+  } catch {
+    text("hardware",t("measureError"));
+    showError("measureError");
+  } finally {
+    $("measure").disabled = $("remeasure").disabled = false;
+  }
+}
+
+function showScenes(info) {
+  const ranges = job.scenes || [];
+  visible("scene-row",ranges.length > 0 || !!job.trial);
+  const options = [new Option(t("manual"),"")];
+  ranges.forEach(({start,end},i) => options.push(new Option(
+    t("scene",{n:i+1,start:decimal(start),end:decimal(end)}),String(i))));
+  if (job.trial) options.push(new Option(t("fullRange"),"full"));
+  const which = ranges.findIndex(r => r.start === info.start && r.end === info.end);
+  $("scenes").replaceChildren(...options);
+  $("scenes").value = which < 0 ? "" : String(which);
+  $("scenes").disabled = busy;
+}
+
 function showSelection() {
   const info = activeRange();
+  showScenes(info);
   const edited = info.changed || !info.valid;
   const selectable = player.loaded && !edited;
   title("rangeTitle", edited ? "applyHint" : excluding ? "excludeHint" : "rangeHelp");
@@ -122,6 +152,13 @@ function showSelection() {
   pressed("exclude",excluding);
   $("exclude").disabled = busy || !picked || selection.exclude.length >= 8;
   $("convert").disabled = busy || !picked || !selectable || !job.available;
+  visible("memory-row",job.available);
+  const low = status.checks?.free_vram === false || status.checks?.vram === false;
+  $("risk").classList.toggle("warn",low);
+  const gpu = status.gpu || {};
+  text("risk",Number.isFinite(gpu.free) ? t(low ? "risk" : "memory",{free:gpu.free,total:gpu.vram}) : "");
+  $("trial").disabled = $("convert").disabled;
+  visible("trial",info.length > 2);
   visible("unavailable",!job.available);
   player.pins(picked);
 }
@@ -135,6 +172,11 @@ function showProgress() {
   const label = phase === "convert" ? "pose" : phase;
   text("left-tag",t(label));
   text("phase",t(label));
+  const sample = job?.memory;
+  visible("usage",!!sample && (sample.stage === "body" ? phase === "convert" : phase === "track"));
+  if (sample) text("usage",Number.isFinite(sample.free) ?
+    t("stageMemory",{phase:t(sample.stage === "body" ? "pose" : "track"),free:sample.free}) : t("measureError"));
+  visible("slow",!!job?.slow);
   text("amount",job?.total ? t("amount",{done:job.done,total:job.total}) : "");
   if (job?.total) {
     $("meter").max = job.total;
@@ -302,7 +344,10 @@ async function accept(data) {
   const before = screen;
   job = data;
   screen = screenFor(job);
-  if (screen === "selection") rangeValues();
+  if (screen === "selection") {
+    rangeValues();
+    if (job.available && status.gpu?.name) await measure();
+  }
   if (screen === "results") {
     $("kind").value = job.kind || "";
     $("confirmed").checked = job.confirmed;
@@ -381,8 +426,8 @@ function action(name, payload = {}) {
   return perform(async () => {
     const next = await json(jobPath(job,name),payload);
     player.pause();
-    if (name === "range" || name === "render") {
-      if (name === "range") clearChoice();
+    if (name === "range" || name === "render" || payload.trial) {
+      if (name === "range" || payload.trial) clearChoice();
       player.reset();
       view = "";
     }
@@ -503,6 +548,13 @@ function bind() {
     showError(null);
     excluding = false;
     render();
+  };
+  $("measure").onclick = $("remeasure").onclick = measure;
+  $("trial").onclick = () => action("select",{...selection,trial:true});
+  $("scenes").onchange = () => {
+    const index = $("scenes").value;
+    if (index === "") return $("from").focus();
+    action("range",index === "full" ? job.trial : job.scenes[Number(index)]);
   };
   $("cut").onclick = () => {
     const {start,end,valid} = activeRange();

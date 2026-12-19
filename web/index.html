@@ -93,6 +93,9 @@
             <h1 id="title"></h1><p id="hint"></p>
           </div>
           <div id="selection" class="control" hidden>
+            <label class="row" id="scene-row" hidden>
+              <span data-t="scenes"></span><select id="scenes" data-label="scenes"></select>
+            </label>
             <div class="row range">
               <b data-t="range"></b><output id="count"></output>
               <label><span data-t="startTime"></span><input id="from" type="number" min="0" step="0.01"></label>
@@ -100,6 +103,11 @@
               <button class="small" id="cut" data-t="apply" hidden></button>
             </div>
             <small id="bounds"></small>
+            <div class="row" id="memory-row">
+              <small id="risk" role="status"></small>
+              <button class="small" id="measure" data-t="measure"></button>
+              <button class="small" id="trial" data-t="trial"></button>
+            </div>
             <div class="row actions">
               <span id="picked" role="status"></span>
               <button id="undo" class="ghost small" data-t="undo"></button>
@@ -122,6 +130,8 @@
               <b id="phase"></b><output id="amount"></output><progress id="meter"></progress>
               <button id="stop" data-t="stop"></button>
             </div>
+            <small id="usage" role="status" hidden></small>
+            <small id="slow" class="alert" role="alert" data-t="slow" hidden></small>
             <small data-t="stopInfo" id="stop-info"></small>
             <ol id="phases"></ol>
           </div>
@@ -189,7 +199,8 @@
   </dialog>
   <dialog id="diagnostics" aria-labelledby="diag-title">
     <form method="dialog"><h2 id="diag-title" data-t="state"></h2><button data-t="close"></button></form>
-    <p id="hardware"></p><p data-t="snapshot"></p><dl id="checks"></dl>
+    <p id="hardware" role="status"></p><button id="remeasure" class="small" data-t="measure"></button>
+    <p data-t="snapshot"></p><dl id="checks"></dl>
     <h2 data-t="setup"></h2><p data-t="terms"></p>
     <ol>
       <li data-t="one"></li>

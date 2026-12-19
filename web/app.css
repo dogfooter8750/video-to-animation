@@ -116,6 +116,11 @@ h2 { font-size:17px; line-height:1.42 }
 #review[open],#preview-recovery { flex:1 0 100% }
 #review-list { display:grid; gap:5px; max-height:162px; overflow:auto; padding:4px }
 #review-list button { text-align:left; justify-content:start; white-space:normal }
+#memory-row { flex-basis:100%; justify-content:flex-end }
+#risk { flex:1 1 250px }
+#risk.warn,#usage { color:var(--sun) }
+#scene-row { margin-right:auto; max-width:100% }
+#scenes { max-width:100% }
 .range label { color:var(--muted); font-size:13px }
 .range input { color:var(--text); padding:7px; width:6.2em }
 #count,#picked,#amount,.ok { color:var(--accent); font-weight:600 }

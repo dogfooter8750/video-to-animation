@@ -68,6 +68,9 @@ def gpu_info():
         return {}
 
 
+ADVISORY = {"vram", "free_vram"}
+
+
 def hardware_checks(gpu, ram):
     # CUDA 13.x minor compatibility. The actual computation is tested separately.
     driver = gpu.get("driver", "").split(".")[0]
@@ -115,11 +118,11 @@ def diagnostics(*, deep=False, frames=600):
             if group != "ui" and checks["models"]:
                 cmd.append("--sources")
             checks[group] = run(cmd, 180) is not None
-            if group != "ui" and checks[group] and all(checks[k] for k in ("gpu", "driver", "vram", "free_vram")):
+            if group != "ui" and checks[group] and all(checks[k] for k in ("gpu", "driver")):
                 checks["cuda_" + group] = run([*cmd, "--gpu"], 180) is not None
     return {"os": "windows" if os.name == "nt" else "linux",
             "gpu": gpu, "ram": ram, "work_gib": round(work_free / GIB, 2),
             "required_gib": round(required / GIB, 2), "cache_gib": round(available / GIB, 2),
             "need_gib": round(need / GIB, 2), "temp_gib": round(tmp_free / GIB, 2),
             "access": access, "models": statuses, "checks": checks, "deep": deep,
-            "ready": deep and all(checks.values())}
+            "ready": deep and all(ok for key, ok in checks.items() if key not in ADVISORY)}

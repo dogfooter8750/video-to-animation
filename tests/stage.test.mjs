@@ -57,3 +57,30 @@ test("download eligibility is specific to a verified file", () => {
   assert(!canSave({...job,confirmed:false},"motion"));
   assert(!canSave({...job,state:"running"},"motion"));
 });
+
+test("fractional scene boundaries retain the exact frame count", () => {
+  const start = 286/60, end = 456/60;
+  const job = {range:{start,end},seconds:1197/60,source_fps:60};
+  const selection = rangeInfo(job,String(start),String(end));
+  assert.equal(selection.changed,false);
+  assert.equal(selection.frames,170);
+  assert.equal(selection.valid,true);
+  assert.equal(rangeInfo(job,0,601/60).valid,false);
+});
+
+test("all languages include the same scene, memory and warning tokens", async () => {
+  const {readFile} = await import("node:fs/promises");
+  const keys = ["scene","scenes","manual","fullRange","measure","risk","trial","measureError",
+                "stageMemory","slow","review_floor","review_turn","shorter","bounds"];
+  const tokens = strings => keys.map(key => {
+    assert.ok(strings[key]?.trim(),key);
+    return (strings[key].match(/\{\w+\}/g) || []).sort();
+  });
+  let reference;
+  for (const code of ["en","ko","ja","zh-Hant"]) {
+    const file = new URL("../web/locales/" + code + ".json",import.meta.url);
+    const list = tokens(JSON.parse(await readFile(file,"utf8")));
+    reference ??= list;
+    assert.deepEqual(list,reference);
+  }
+});

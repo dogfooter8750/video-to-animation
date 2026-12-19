@@ -418,6 +418,12 @@ def lock_feet(Tg: sk.Target, rot_w, root_w, contacts, params=None, anchor_pos=No
                 if not len(fr):
                     continue
                 A_star = an["P"] - np.einsum("nij,j->ni", Rm_f[fr, foot], an["loc"])
+                # A sliding contact controls height only. Keep the horizontal
+                # release ramp, otherwise the whole anchor offset disappears
+                # the instant a planted foot starts pivoting.
+                slide = (mode[fr] == 2) & grounded[fr, k] & ~planted[fr, k]
+                moving = fr[slide]
+                A_t[moving, :2] += w_p[moving, None] * (A_star[slide, :2] - A_t[moving, :2])
                 win = w_p[fr] >= omega[fr]                       # 끄는 발(가중 1)이 가장자리 가중보다 앞선다
                 fr, A_star = fr[win], A_star[win]
                 A_t[fr] = A_fk[fr] + w_p[fr, None] * (A_star - A_fk[fr])

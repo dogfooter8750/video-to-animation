@@ -113,6 +113,14 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(min(12, left(deadline)))
             return self.json_response(service.ingest(reader=self.rfile, length=size, deadline=deadline), 201)
         data = self.json_body(size, deadline)
+        if self.path == "/api/memory":
+            from .doctor import gpu_info, hardware_checks
+            fields(data, ())
+            gpu = gpu_info()
+            if not gpu:
+                raise Problem("gpu", 503)
+            checks = hardware_checks(gpu, 0)
+            return self.json_response({"gpu": gpu, "checks": {k: checks[k] for k in ("vram", "free_vram")}})
         if self.path == "/api/links":
             fields(data, ("url",))
             return self.json_response(service.ingest(url=data["url"]), 201)
@@ -234,10 +242,10 @@ def create_server(status, **options):
 def local_backend(status, experimental=False):
     from .backends.local import LocalBackend
 
-    required = ["ui", "track", "body", "gpu", "driver", "ram", "vram", "disk", "temp", "models",
+    required = ["ui", "track", "body", "gpu", "driver", "ram", "disk", "temp", "models",
                 "access", "ffmpeg", "ffprobe", "blender"]
-    if not experimental:
-        required.append("free_vram")
+    # The legacy flag is accepted for existing launch scripts. Both VRAM
+    # values are recommendations. Actual allocation varies by model and shot.
     checks = status.get("checks", {})
     if not status.get("gpu") or not all(checks.get(k) is True for k in required):
         return None

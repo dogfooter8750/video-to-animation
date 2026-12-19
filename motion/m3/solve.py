@@ -33,6 +33,7 @@ from ..core import rot as R
 from ..core import skeleton as sk
 from ..io import inputs_hash, read_json, read_npz, write_json, write_npz
 from . import contacts as C
+from . import continuity
 from . import body_floor as BF
 from . import floor as FL
 from . import footik as FI
@@ -61,6 +62,7 @@ class SolveError(Exception):
 def default_params() -> dict:
     """모든 단계의 출발값 묶음(`refined.json` 의 `solver` 칸에 그대로 적힌다)."""
     return {
+        "continuity": True,
         "swap": dict(SW.DEFAULTS),
         "outliers": dict(O.DEFAULTS),
         "smooth": SM.default_params(),
@@ -531,6 +533,14 @@ def issue_actionable(code) -> bool:
     return str(code) in ISSUE_ACTIONABLE
 
 
+def floor_warnings(T_wc, roots):
+    """Check the solved reference view before either FBX or preview export."""
+    hidden = (T_wc[:, 2, 3] <= 0) & (roots[:, 2] > 0)
+    return [{"code": "floor_view", "range": [int(a), int(b)], "severity": 3,
+             "detail": "Camera and hips are on opposite sides of the floor."}
+            for a, b in F.mask_to_intervals(hidden)]
+
+
 def finish_issues(issues: list) -> list:
     """'고칠 곳' 줄의 마무리(개정 2): 줄마다 `groups`(없으면 `issue_groups`) · `actionable`(`issue_actionable`)을 달고 이어 붙은 줄을 합친다(`merge_issues`)."""
     out = []
@@ -874,6 +884,7 @@ def _constrain(ctx: dict, ct: C.Contacts, p: dict, hooks: Hooks, log: dict, issu
     t0 = time.perf_counter()
     fp = dict(p["footik"])
     fp["fps"] = fps
+    fp["ramp_frames"] = round(fp["ramp_frames"] * max(1, fps / 30))
     anchor_pos = None
     if lock_off is not None and p["footik"].get("anchor", "aux") == "aux":
         # 못 박는 자리 = 고정 구간 안 '풀린 뿌리 + 엔진 발 점'의 성분별 중앙값(z = 0). FK 접점(다리 회전 잡음을 탄다)보다 화면의 발 자리에 맞는다
@@ -1196,6 +1207,12 @@ def solve_clip(draft, *, fps=None, k=None, R_0i=None, camera_mode: str = "static
     q_local = sk.local_from_world(T, rot_c)
     bad, root_bad = O.mark_outliers(q_local, d.root_c, d.valid, q_mask_use, fps, p["outliers"], with_root=True, driven=T.driven)
     q_local, root_c, spans = O.fill_gaps(q_local, d.root_c, bad, fps, root_bad=root_bad, params=p["outliers"])
+    if p["continuity"]:
+        q_local, bridges = continuity.repair(T, q_local.copy(), d.valid, locked, fps)
+        log["steps"]["repair"] = bridges
+        for span in bridges:
+            issues.append({"code": "turn_repaired", "range": span, "severity": 2,
+                           "detail": "Check the interpolated turn against the source."})
     for s in spans:
         if s["long"]:
             where = "클립의 앞 끝" if s["start"] == 0 else "클립의 뒤 끝"
@@ -1279,6 +1296,8 @@ def solve_clip(draft, *, fps=None, k=None, R_0i=None, camera_mode: str = "static
     sole_w = sk.sole_points(T, rot_w, heads_w)
     rho = _unit(p_hat - T_wc[:, :3, 3])
     ev = contact_evidence(K, aux_c0, d.aux_names, kp2d_fix, R_0i, R_wc0, t0w, d.valid) if use_ev else None
+    if (ev is not None and static and track_box is not None and not (overrides or {}).get("contacts")):
+        ev["boxes"] = np.asarray(track_box, float)
     ct = C.detect_contacts(sole_w, rho, fps, p["contacts"], evidence=ev)
     if overrides and overrides.get("contacts"):
         ct = C.apply_overrides(ct, overrides["contacts"], sole_w, fps, p["contacts"])
@@ -1393,9 +1412,21 @@ def solve_clip(draft, *, fps=None, k=None, R_0i=None, camera_mode: str = "static
         res["rot_w"], res["root_w"] = rot_final, root_final
     log["steps"]["outliers"]["edge_held"] = held
     body_rows = (overrides or {}).get("body_contacts")
+    if p["continuity"] and p["smooth"]["enabled"] and not body_rows and not res["sword"]["present"]:
+        rot_final, root_final = continuity.settle(T, rot_final, root_final, fps, d.valid & ~locked,
+                                                 np.asarray(res["locked"], bool))
+        res["rot_w"], res["root_w"] = rot_final, root_final
     if torso_observation is not None:
         directions, spans_torso = torso_observation
         rot_final = BF.torso_from_observations(T, rot_final, root_final, T_wc, directions, spans_torso, fps)
+    if ev is not None and "clearance" in ev and not body_rows:
+        clear = ev["clearance"]
+        flying = (clear > 0) & d.valid & foot_ok.all(axis=1)
+        if flying.any():
+            sole = sk.sole_points(T, rot_final, sk.fk_heads(T, rot_final, root_final))
+            low = np.minimum.reduce([sole[k][..., 2] for k in ("heel", "toe", "ball")]).min(axis=1)
+            root_final = root_final.copy()
+            root_final[flying, 2] += np.maximum(clear[flying] - low[flying], 0)
     # Persisted jobs always enforce the physical floor, including older
     # inputs that have no image keypoints to propose stationary body contacts.
     if job is not None or kp2d_fix is not None or body_rows is not None:
@@ -1463,6 +1494,10 @@ def solve_clip(draft, *, fps=None, k=None, R_0i=None, camera_mode: str = "static
             if b_ - a_ + 1 >= int(p["observed"]["min_run"]):
                 issues.append({"code": "limb_unobserved", "range": [int(a_), int(b_)], "severity": 1, "foot" if name_.startswith("foot") else "side": f_, "groups": [grp_],
                                "detail": f"{what_}이 화면에 보이지 않는다 — 엔진이 어림한 자세를 매끈하게만 했다(바닥 · 접지 · 발 고정 · 화면 맞춤을 걸지 않음)"})
+    for i in continuity.jumps(T, rot_final, fps):
+        issues.append({"code": "turn_jump", "range": [i-1, i], "severity": 3,
+                       "detail": "Abrupt hip rotation or leg exchange."})
+    issues.extend(floor_warnings(T_wc, root_final))
     issues = finish_issues(issues)                                                           # 개정 2: groups · actionable · 이어 붙은 줄 합치기
     issues.sort(key=lambda x: (-int(x["severity"]), x["range"][0]))
     cam_doc = {"f": d.f, "cx": d.cx, "cy": d.cy, "static": bool(static), "mode": camera_mode, "fail_ratio": float((camera_log or {}).get("fail_ratio", 0.0))}

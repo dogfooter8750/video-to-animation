@@ -96,7 +96,8 @@ def main():
     result = {}
 
     def progress(done, total, phase=None):
-        models.atomic_json(control / "progress.json", {"done": done, "total": total, "phase": phase})
+        models.atomic_json(control / "progress.json", {"done": done, "total": total,
+                                                        "phase": phase, "pid": os.getpid()})
 
     try:
         run(request, progress, result)

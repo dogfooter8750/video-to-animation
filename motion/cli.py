@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from . import models
-from .doctor import diagnostics
+from .doctor import ADVISORY, diagnostics
 from .paths import GIB, ROOT, home
 from .setup import setup
 
@@ -96,7 +96,7 @@ def main(argv=None):
                 print(json.dumps(status, ensure_ascii=True, allow_nan=False))
             else:
                 show_status(status)
-            return 0 if all(v is not False for v in status["checks"].values()) else 2
+            return 0 if all(v is not False for k, v in status["checks"].items() if k not in ADVISORY) else 2
         elif args.command == "start":
             from .server import start
             start(diagnostics(), launch=not args.no_browser, experimental=args.experimental_gpu)

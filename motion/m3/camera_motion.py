@@ -126,7 +126,29 @@ def background_tracks(img_a, img_b, mask_a=None, ignore=None, params: dict | Non
     if back is None:
         return empty, empty.copy()
     good = (ok1[:, 0] > 0) & (ok2[:, 0] > 0) & (np.linalg.norm(pts - back, axis=-1)[:, 0] < float(p["fb_err_px"]))
-    return pts[good, 0].astype(np.float32), nxt[good, 0].astype(np.float32)
+    return reject_edge_motion(pts[good, 0], nxt[good, 0], ga.shape)
+
+
+def reject_edge_motion(pa, pb, shape):
+    """Do not turn an animated caption into a camera pan.
+
+    A dense band of letters can outvote the room and make the overlay pass
+    erase the stationary background. Require independent, spread-out static
+    tracks outside the moving band. Keep real pans and sparse shots intact.
+    """
+    shift = np.linalg.norm(pb - pa, axis=1)
+    moving, still = shift > 1.0, shift < 0.35
+    if moving.sum() >= 20 and still.sum() >= max(24, len(pa) * 0.2):
+        for axis, extent in enumerate(shape[:2][::-1]):
+            lo, hi = np.percentile(pa[moving, axis], [5, 95]) / extent
+            if lo < 0.72 and hi > 0.28:
+                continue
+            outside = pa[:, axis] < extent * 0.70 if lo >= 0.72 else pa[:, axis] > extent * 0.30
+            anchors = pa[still & outside]
+            if (len(anchors) >= max(24, outside.sum() * 0.8)
+                    and np.ptp(anchors[:, axis]) >= extent * 0.25):
+                return pa[outside], pb[outside]
+    return pa, pb
 
 
 def find_screen_overlay(pairs: Sequence, shape, params: dict | None = None) -> np.ndarray | None:

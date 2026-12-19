@@ -270,33 +270,43 @@ def _hist(img: np.ndarray) -> np.ndarray:
     return cv2.normalize(hist, hist).flatten()
 
 
+def _cut_stats(frames):
+    from .scenes import scene_changes
+
+    correlations = []
+
+    def grays():
+        previous = None
+        for image in frames:
+            hist = _hist(image)
+            if previous is not None:
+                correlations.append(float(cv2.compareHist(previous, hist, cv2.HISTCMP_CORREL)))
+            previous = hist
+            yield _small_gray(image)
+
+    diffs, changes = scene_changes(grays())
+    return diffs, np.asarray(correlations), changes
+
+
 def cut_stats(frames: Iterable[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
-    """이웃 프레임마다 `(d, c)`: 가로 64 px 회색 평균 절대 차 ÷ 255, HSV 8×8×8 히스토그램 상관. 길이 = 프레임 수 − 1."""
-    d, c = [], []
-    prev_g = prev_h = None
-    for img in frames:
-        g, hh = _small_gray(img), _hist(img)
-        if prev_g is not None:
-            d.append(float(np.mean(np.abs(g - prev_g)) / 255.0))
-            c.append(float(cv2.compareHist(prev_h, hh, cv2.HISTCMP_CORREL)))
-        prev_g, prev_h = g, hh
-    return np.array(d), np.array(c)
+    """이웃 프레임마다 회색 평균 절대 차 ÷ 255와 HSV 히스토그램 상관을 구한다."""
+    return _cut_stats(frames)[:2]
 
 
 def detect_cuts_info(frames: Iterable[np.ndarray]) -> list[dict]:
-    """컷 후보마다 `{frame, diff, correl}`(새 장면의 첫 프레임 번호 · 그 프레임에서의 회색 평균 절대 차 · 히스토그램 상관). 규칙(3.3절): `d_i > max(0.12, 5·median(d))` 그리고 `c_i < 0.7`."""
-    d, c = cut_stats(frames)
+    """색이 확 바뀐 컷과 같은 배경에서 한 장 사이에 동작이 끊긴 컷을 함께 찾는다."""
+    d, c, changes = _cut_stats(frames)
     if len(d) == 0:
         return []
     thr = max(CUT_MIN_D, CUT_MEDIAN_K * float(np.median(d)))
-    return [{"frame": int(i) + 1, "diff": round(float(d[i]), 4), "correl": round(float(c[i]), 4)} for i in np.flatnonzero((d > thr) & (c < CUT_MAX_CORREL))]
+    indices = set(np.flatnonzero((d > thr) & (c < CUT_MAX_CORREL)))
+    indices.update(frame - 1 for frame in changes)
+    return [{"frame": int(i) + 1, "diff": round(float(d[i]), 4), "correl": round(float(c[i]), 4)}
+            for i in sorted(indices)]
 
 
 def detect_cuts(frames: Iterable[np.ndarray]) -> list[int]:
-    """컷 바뀜 후보의 프레임 번호(새 장면의 첫 프레임). 규칙(3.3절): `d_i > max(0.12, 5·median(d))` 그리고 `c_i < 0.7`.
-
-    페이드 · 디졸브는 다루지 않는다. 프레임이 둘 미만이면 빈 목록.
-    """
+    """장면이 바뀐 직후의 첫 프레임 번호들. 페이드와 디졸브는 다루지 않는다."""
     return [x["frame"] for x in detect_cuts_info(frames)]
 
 

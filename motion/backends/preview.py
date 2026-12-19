@@ -78,13 +78,27 @@ def side_camera(heads, tips, size=SIDE_SIZE, offset=SIDE_OFFSET) -> dict:
     return {"matrix": M, "ortho_scale": float(scale), "target": target}
 
 
+def above_floor(transforms, roots):
+    """Raise a conflicting preview camera and keep the hips on the same ray."""
+    views = np.array(transforms, dtype=float, copy=True)
+    for view, root in zip(views, roots):
+        if view[2, 3] <= 0 < root[2]:
+            before = root - view[:3, 3]
+            view[2, 3] = 0.05
+            after = root - view[:3, 3]
+            if np.linalg.norm(after) > 1e-6:
+                view[:3, :3] = R.shortest_arc(before, after) @ view[:3, :3]
+    return views
+
+
 def reference_views(refined: Refined) -> dict:
     """참조 시점의 렌더 크기 · 렌즈 · 프레임별 카메라 행렬 `[N,4,4]`."""
     rw, rh = reference_size(refined.width, refined.height)
     s = rh / refined.height  # 가로는 짝수 맞춤 때문에 아주 조금 다르다 — 초점은 세로 비로 줄인다
     K = refined.K.copy()
     K[:2] *= s
-    mats = np.stack([cam.blender_camera(Tw, K, rw, rh, SENSOR_WIDTH)["matrix"] for Tw in refined.T_wc])
+    views = above_floor(refined.T_wc, refined.root_w)
+    mats = np.stack([cam.blender_camera(Tw, K, rw, rh, SENSOR_WIDTH)["matrix"] for Tw in views])
     b0 = cam.blender_camera(refined.T_wc[0], K, rw, rh, SENSOR_WIDTH)
     return {"size": (rw, rh), "lens": b0["lens"], "shift_x": b0["shift_x"], "shift_y": b0["shift_y"], "matrices": mats}
 

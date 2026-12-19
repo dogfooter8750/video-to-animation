@@ -208,6 +208,28 @@ def fix_flips(draft, T: sk.Target, params=None, valid=None, locked=None) -> tupl
         runs = _runs(states_v)
         for a, b, st in runs:
             if st == 1 and len(runs) > 1 and (a == 0 or b == len(states_v) - 1):
+                # A single boundary is normally ambiguous. Accept an edge
+                # correction only if both shoulders visibly exchange places
+                # and the neighbouring hips agree with the mirrored path.
+                points = draft.get("kp2d_e") if isinstance(draft, dict) else getattr(draft, "kp2d_e", None)
+                edge = b + 1 if a == 0 else a
+                if points is not None and len(v) >= 6 and 3 <= edge <= len(v) - 3:
+                    block = v[edge - 3:edge + 3]
+                    sh = np.asarray(points)[block, 5:7].copy()
+                    flip = states_v[edge - 3:edge + 3].copy().astype(bool)
+                    if a == 0:
+                        flip[:3] = False
+                    else:
+                        flip[3:] = False
+                    sh[flip] = sh[flip, ::-1]
+                    before, after = np.median(sh[:3], axis=0), np.median(sh[3:], axis=0)
+                    same = np.linalg.norm(before - after)
+                    crossed = np.linalg.norm(before - after[::-1])
+                    x, y = v[edge - 1:edge + 1]
+                    if (np.all(np.diff(block) == 1) and same > np.linalg.norm(before[0] - before[1])
+                            and crossed < 0.25 * same and abs(rot0[x, 0] @ rot0[y, 0]) < 0.5
+                            and abs(rot0[x, 0] @ rot1[y, 0]) > 0.95):
+                        continue
                 states_v[a:b + 1] = 0                      # 경계가 하나뿐인 가장자리 구간은 고치지 않는다
                 held.add(int(a))
     states = _expand(states_v, v, n)

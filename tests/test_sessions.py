@@ -358,3 +358,43 @@ def test_actual_video_limit_and_frame_budget(tmp_path, movie):
         assert interval(meta, 0, span)["end"] == span
         with pytest.raises(transfer.Problem):
             interval(meta, 0, span + .1)
+
+
+def test_memory_refresh_returns_new_value_without_restarting(tmp_path, monkeypatch):
+    from motion import doctor
+    values = iter([2379, 4112])
+    monkeypatch.setattr(doctor, "gpu_info", lambda: {"vram": 6144, "capability": 7.5, "free": next(values)})
+    with running(tmp_path) as api:
+        api.call("memory", {"command": "invalid"}, 400)
+        low = api.call("memory", {})
+        assert low["gpu"]["free"] == 2379
+        assert low["checks"] == {"vram": True, "free_vram": False}
+        assert api.call("memory", {})["checks"]["free_vram"] is True
+        monkeypatch.setattr(doctor, "gpu_info", lambda: {})
+        api.call("memory", {}, 503)
+
+
+def test_short_trial_preserves_picked_frame_and_original_range(tmp_path, movie):
+    # Reuse the one-second file three times, without decoding and encoding it again.
+    short = tmp_path / "one.mp4"
+    short.write_bytes(movie)
+    path = tmp_path / "full.mp4"
+    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-stream_loop", "2",
+                    "-i", str(short), "-c:v", "copy", str(path)],
+                   env=paths.child_env(), check=True, timeout=20)
+    fake = FakeBackend(PICK | {"frame": 58})
+    with running(tmp_path, fake) as api:
+        upload = api.call("uploads", path.read_bytes(), 201)
+        span = {"start": 0, "end": 3}
+        key = api.call("jobs", {"upload": upload["upload"], **span}, 202)["id"]
+        api.wait(key, "needs_user")
+        route = "jobs/" + key + "/"
+        api.call(route + "select", PICK | {"trial": 1}, 400)
+        api.call(route + "select", PICK | {"trial": True, "frame": 88})
+        data = api.wait(key, "done")
+        assert data["frames"] == 60 and data["range"] == {"start": 1, "end": 3}
+        assert data["trial"] == span
+        api.call(route + "range", data["trial"])
+        full = api.wait(key, "needs_user")
+        assert full["frames"] == 90 and full["trial"] is None
+        assert fake.calls == ["track", "convert"]

@@ -290,6 +290,35 @@ def _noise_px(track) -> float:
     return float(1.4826 * np.median(np.abs(d2 - np.median(d2))) / np.sqrt(6.0))
 
 
+def flight_edges(grounded, planted, boxes, fps):
+    """Correct short contact tails on the edges of a detected jump.
+
+    Only for a static view. Require both a large sustained rise in the
+    silhouette and a gap from nearby support. Never release a planted foot.
+    """
+    clear = np.zeros(len(boxes))
+    bottom = boxes[:, 3]
+    height = boxes[:, 3] - boxes[:, 1]
+    margin = max(2, round(.05 * fps))
+    flank = max(4, round(.15 * fps))
+    for a, b in F.mask_to_intervals(~grounded.any(axis=1)):
+        if b-a+1 < fps * .12 or a < flank or b + flank >= len(boxes):
+            continue
+        for edge, step in ((a, -1), (b, 1)):
+            support = edge + step * np.arange(margin, flank+1)
+            scale = np.median(height[support])
+            base = np.median(bottom[support])
+            if not (scale > 0 and np.ptp(bottom[support]) < .045 * scale
+                    and base - np.min(bottom[a:b+1]) > .10 * scale):
+                continue
+            for t in edge + step * np.arange(1, margin+1):
+                rise = (base - bottom[t]) / scale
+                if not (.015 < rise < 1) or planted[t].any():
+                    break
+                clear[t] = min(.04, rise)
+    return clear
+
+
 def _detect_from_evidence(sole_w, fps, p, ev) -> Contacts:
     """개정 1 의 접지 판정 — 엔진이 직접 낸 발 점(`evidence`)으로.
 
@@ -351,6 +380,9 @@ def _detect_from_evidence(sole_w, fps, p, ev) -> Contacts:
         grounded[:, k] = g
         planted[:, k] = pl & g
         thr.append({"plant_on": float(on), "plant_off": float(off), "sigma_v": float(sig_v[k]), "ground_on": float(g_on), "sigma_h": float(sig_h)})
+    if ev.get("boxes") is not None:
+        ev["clearance"] = flight_edges(grounded, planted, ev["boxes"], fps)
+        grounded[ev["clearance"] > 0] = False
     tracks, pts = None, []
     if ev.get("ball_uv") is not None:                                         # 개정 1 후속: 평평한 발의 접점은 화면에서 덜 움직인 쪽
         # 화소 → m 는 발마다 한 값(깊이의 중앙값 ÷ f)으로 바꾼다. 프레임마다의 깊이를 곱하면 깊이 잡음이 화면 자리(수백 px)에 곱해져 가만히 있는 점이 움직여 보인다
