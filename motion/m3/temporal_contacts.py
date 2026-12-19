@@ -8,10 +8,10 @@ import numpy as np
 from ..core import rot as R
 
 
-def smooth_track(values, radius):
+def smooth_track(values, radius, *, padding="edge"):
     half = max(1, int(np.ceil(3 * radius)))
     kernel = np.exp(-0.5 * (np.arange(-half, half + 1) / radius) ** 2)
-    padded = np.pad(values, [(half, half)] + [(0, 0)] * (values.ndim - 1), mode="edge")
+    padded = np.pad(values, [(half, half)] + [(0, 0)] * (values.ndim - 1), mode=padding)
     return sum(w * padded[i : i + len(values)] for i, w in enumerate(kernel / kernel.sum()))
 
 

@@ -63,6 +63,7 @@ def default_params() -> dict:
     """모든 단계의 출발값 묶음(`refined.json` 의 `solver` 칸에 그대로 적힌다)."""
     return {
         "continuity": True,
+        "temporal_finish": True,
         "swap": dict(SW.DEFAULTS),
         "outliers": dict(O.DEFAULTS),
         "smooth": SM.default_params(),
@@ -1472,6 +1473,15 @@ def solve_clip(draft, *, fps=None, k=None, R_0i=None, camera_mode: str = "static
                 T_wc[:, :2, 3] += smooth_track(correction, max(1.0, 0.06 * fps))
             else:
                 T_wc[pan, :2, 3] += root_final[pan, :2] - root_before_contacts[pan, :2]
+        if (p["temporal_finish"] and p["continuity"] and p["smooth"]["enabled"] and p["body_floor"]["enabled"]
+                and not body_rows and not res["sword"]["present"] and not np.any(res["two_hand"])
+                and not locked.any() and torso_observation is None
+                and not (overrides or {}).get("contacts") and not (overrides or {}).get("touched")):
+            rot_final, root_final, T_wc = continuity.finish_motion(
+                T, rot_final, root_final, T_wc, d.valid, np.asarray(res["locked"], bool),
+                _contacts_doc(ct, res["ik_log"]), fps, p["body_floor"]["clearance_m"],
+                image_joints=kp2d_fix[:, 5:17] if kp2d_fix is not None and obs12[[0, -1]].all() else None,
+            )
         log["steps"]["body_floor"] = {"contacts": len(body_rows), "stationary_camera_frames": int(pan.sum())}
         res["rot_w"], res["root_w"] = rot_final, root_final
     # 본문 5.9절의 점검(엔진 3D 를 투영한 값에서 얼마나 움직였나)은 값만 남긴다. 제약이 늘 조금은 움직이므로 경고로 쓰지 않는다(본문 식은 71/80 이 경고였다)

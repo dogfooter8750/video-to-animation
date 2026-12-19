@@ -75,6 +75,115 @@ def test_settle_only_damps_slow_unlocked_samples():
     np.testing.assert_array_equal(result, root)
 
 
+def _finish(target, q, root, locks, contacts=None, valid=None):
+    if valid is None:
+        valid = np.ones(len(root), bool)
+    views = np.tile(np.eye(4), (len(root), 1, 1))
+    views[:, :3, :3] = [[1, 0, 0], [0, 0, 1], [0, -1, 0]]
+    return continuity.finish_motion(target, q, root, views, valid, locks, contacts or {}, 30, -.018)[:2]
+
+
+def test_standing_depth_noise_keeps_visible_wave_and_quaternion_continuity():
+    t = sk.load_target()
+    n = 90
+    q, root = sk.rest_pose(t, (n,))
+    arm = t.i("LeftArm")
+    hand = t.i("LeftHand")
+    wave = .55 * np.sin(np.arange(n) * 2 * np.pi / n)
+    q[:, arm] = R.quat_mul(R.quat_from_axis_angle([0, 1, 0], wave), q[:, arm])
+    q[::2, arm] = R.quat_mul(R.quat_from_axis_angle([0, 0, 1], .08), q[::2, arm])
+    q[1::2] *= -1
+    before = sk.fk_heads(t, q, root)[:, hand]
+    out, position = _finish(t, q, root, np.ones((n, 2), bool))
+    after = sk.fk_heads(t, out, position)[:, hand]
+    assert np.ptp(after[:, 2]) > .9 * np.ptp(before[:, 2])
+    assert np.ptp(after[:, 1]) < .1 * np.ptp(before[:, 1])
+    assert np.all((out[1:] * out[:-1]).sum(axis=-1) >= 0)
+    np.testing.assert_allclose(np.linalg.norm(out, axis=-1), 1, atol=1e-8)
+
+
+def test_standing_filter_skips_clean_depth_motion_and_fast_gestures():
+    t = sk.load_target()
+    n = 60
+    q, root = sk.rest_pose(t, (n,))
+    locks = np.ones((n, 2), bool)
+    arm = t.i("RightArm")
+    axis = np.tile([0., 1., 0.], (n, 1))
+    for freq, scale in ((1, .5), (3, 1.6)):
+        angle = scale * np.sin(np.arange(n) * 2 * np.pi * freq / n)
+        q[:, arm] = R.quat_mul(R.quat_from_axis_angle([0, 0, 1], angle), sk.rest_rot(t)[arm])
+        assert not continuity._standing(t, sk.fk_heads(t, q, root), q, locks, axis, 30)
+
+
+def test_circular_padding_needs_matching_visible_endpoints_and_rotations():
+    t = sk.load_target()
+    q, _ = sk.rest_pose(t, (60,))
+    xy = np.zeros((60, 12, 2))
+    xy[:, -2:, 1] = 300
+    xy[-1, 4, 0] = 4
+    assert continuity._matching_ends(q, xy)
+    views = np.tile(np.eye(4), (60, 1, 1))
+    views[:, 2, 3] = np.linspace(1, 1.03, 60)
+    root = sk.rest_pose(t, (60,))[1]
+    _, _, fixed = continuity._steady_pose(t, q, root, views, 30, xy)
+    assert abs(fixed[0, 2, 3] - fixed[-1, 2, 3]) < .002
+    assert views[0, 2, 3] == 1
+    views[:, 0, 3] = np.linspace(0, 1, 60)
+    _, _, moving = continuity._steady_pose(t, q, root, views, 30, xy)
+    np.testing.assert_array_equal(moving, views)
+    assert not continuity._matching_ends(q, None)
+    xy[-1, 4, 0] = 50
+    assert not continuity._matching_ends(q, xy)
+    xy[-1, 4, 0] = 0
+    q[-1, t.i("LeftArm")] *= -1  # A full turn can end on the other hemisphere.
+    assert not continuity._matching_ends(q, xy)
+
+
+def test_free_foot_damping_reduces_an_impulse_and_preserves_support_height():
+    t = sk.load_target()
+    q, root = sk.rest_pose(t, (30,))
+    root[:, 2] -= .04
+    for name, angle in (("LeftUpLeg", .31), ("LeftLeg", -.31)):
+        idx = t.i(name)
+        q[:, idx] = R.quat_mul(R.quat_from_axis_angle([1, 0, 0], angle), q[:, idx])
+    root[14, 0] = .025
+    old = sk.fk_heads(t, q, root)
+    locks = np.zeros((30, 2), bool)
+    locks[:, 1] = True
+    continuity._ease_steps(t, q, old, locks)
+    new = sk.fk_heads(t, q, root)
+    toe = t.i("LeftToeBase")
+    assert np.ptp(new[:, toe, 0]) < np.ptp(old[:, toe, 0])
+    np.testing.assert_allclose(old[:, toe, 2], new[:, toe, 2], atol=1e-8)
+    np.testing.assert_allclose(old[:, t.i("RightToeBase")], new[:, t.i("RightToeBase")])
+
+
+def test_finish_joins_both_heel_edges_without_sliding_the_middle():
+    t = sk.load_target()
+    q, root = sk.rest_pose(t, (26,))
+    locks = np.zeros((26, 2), bool)
+    locks[6:20, 0] = True
+    root[6:20, 0] += .024
+    rows = {"L": [dict(start=6, end=19, point="heel", kind="planted", locked=True)]}
+    out, pos = _finish(t, q, root, locks, rows)
+    heel = sk.sole_points(t, out, sk.fk_heads(t, out, pos))["heel"][:, 0]
+    assert np.max(np.linalg.norm(np.diff(heel, axis=0)[[5, 19]], axis=1)) <= .005
+    np.testing.assert_array_equal(pos, root)
+    np.testing.assert_allclose(out[10:16], q[10:16], atol=1e-8)
+
+
+def test_finish_never_smooths_across_missing_observations():
+    t = sk.load_target()
+    q, root = sk.rest_pose(t, (24,))
+    valid, locks = np.ones(24, bool), np.zeros((24, 2), bool)
+    valid[12] = False
+    root[13:, 0] += .12
+    arm = t.i("LeftArm")
+    q[13:, arm] = R.quat_mul(R.quat_from_axis_angle([0, 1, 0], .8), q[13:, arm])
+    out, pos = _finish(t, q, root, locks, valid=valid)
+    np.testing.assert_allclose(sk.fk_heads(t, out, pos), sk.fk_heads(t, q, root), atol=1e-8)
+
+
 def test_jump_release_does_not_unpin_planted_feet_or_flat_shots():
     ground = np.ones((50, 2), bool)
     ground[15:35] = False
