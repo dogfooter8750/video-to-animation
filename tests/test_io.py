@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """T01 입출력 시험: 바꿔치기 쓰기 · 스키마 확인 · 입력 지문 · npz."""
 import hashlib
 import json

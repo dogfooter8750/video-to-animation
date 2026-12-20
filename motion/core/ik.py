@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """두 뼈 해석 IK (T03). 엔진 기술 설계 5.7절 — 의 계산을 numpy 로 옮겼다(Blender 의존 없이).
 
 엉덩이 관절 `S`(또는 어깨), 목표 `T`(발목 · 손목), 뼈 길이 `L1`(위) · `L2`(아래)에서 무릎(팔꿈치) 위치 `E` 를 푼다.

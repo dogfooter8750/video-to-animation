@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Loopback launcher and a narrow upload, job and download API."""
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ ASSETS = {
     "/NOTICE": ("NOTICE", "text/plain; charset=utf-8"),
     "/THIRD_PARTY_NOTICES.md": ("THIRD_PARTY_NOTICES.md", "text/plain; charset=utf-8"),
     "/LICENSES/GPL-3.0-or-later.txt": ("LICENSES/GPL-3.0-or-later.txt", "text/plain; charset=utf-8"),
+    "/LICENSES/Apache-2.0.txt": ("LICENSES/Apache-2.0.txt", "text/plain; charset=utf-8"),
 }
 
 

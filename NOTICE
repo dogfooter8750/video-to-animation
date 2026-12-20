@@ -24,3 +24,37 @@ The scripts in blender/ and assets/mannequin/make_mannequin.py are under
 GPL-3.0-or-later. See LICENSES/GPL-3.0-or-later.txt. The section 7(b)
 term above does not apply to these scripts or to third-party materials.
 For independently acquired models and packages see THIRD_PARTY_NOTICES.md.
+
+Additional permission under GNU AGPL version 3, section 7
+
+For project code whose copyright holders authorize this permission and
+whose file headers refer to this permission in NOTICE, you may link or
+combine that code at run time with the Meta components listed below
+that you have separately and lawfully obtained.
+
+* SAM 3D Body code at b5c765a0d89d789985e186d396315e7590887b94
+* facebook/sam-3d-body-dinov3 at 11aaa346c7204874a1cbafe3d39a979080b2c55a
+  including its assets/mhr_model.pt
+* DINOv3 code at 91ffb6803c74aeb6927209b82560142743763dd7
+
+This permission is limited to that run-time combination. It grants no
+rights in third-party material and no permission to convey the combined
+work or the Meta components. It does not apply to the GPL scripts above
+or to the Apache-2.0 data below.
+
+All other AGPL obligations remain, including applicable Corresponding
+Source obligations for modifications, adapters and build and installation
+scripts, section 13 for remote network interaction and the section 7(b)
+attribution term above. You may remove this permission as provided in
+section 7. Removing it does not remove the attribution term.
+
+MHR joint table (Apache-2.0)
+
+mappings/mhr_skeleton.txt
+Copyright (c) Meta Platforms, Inc. and affiliates.
+https://github.com/facebookresearch/MHR/tree/137525d1f27011afe65e475b9b3071518d43f954
+https://github.com/facebookresearch/MHR/releases/download/v1.2.2/mhr-assets-v1-common.zip
+Modified by dogfooter on 2026-12-20. Only the joint names and parent
+indices from rig.npz were retained and converted to plain text in their
+original order. See LICENSES/Apache-2.0.txt. This license applies to
+the table and does not relicense the separate SAM distribution.

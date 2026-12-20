@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Small synthetic artifacts. No model, login or Internet connection is needed."""
 import hashlib
 import io
@@ -181,6 +182,66 @@ def test_rig_preflight_refuses_unverified_file():
         build_rig.build()
     models.atomic_json(models.rig_file(), {"status": "ok"})
     assert models.rig_state() == "damaged"
+
+
+def test_published_skeleton_and_cached_rest_match(monkeypatch):
+    from contextlib import nullcontext
+    import sys
+    from types import SimpleNamespace
+    import numpy as np
+    from motion import build_rig, mhr_table, rig
+    from motion.backends import compat
+
+    names, parents = mhr_table.load()
+    assert len(names) == len(parents) == 127
+    rows = "".join(f"{n} {p}\n" for n, p in zip(names, parents, strict=True))
+    assert hashlib.sha256(rows.encode()).hexdigest() == "2627de1382478f0c0d81fcebb56025e3a3306549505f2d663eba826bb92d0b36"
+    pos = np.zeros((127, 3))
+    pos[names.index("l_wrist"), 0] = 1
+    pos[names.index("r_wrist"), 0] = -1
+    pos[names.index("c_head"), 1] = 1
+    # The model exposes no skeleton attributes. Only the rest output is needed.
+    model = SimpleNamespace(eval=lambda: object())
+    torch = SimpleNamespace(jit=SimpleNamespace(load=lambda *args, **kw: model))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setattr(compat, "torchscript", lambda _: nullcontext())
+    monkeypatch.setattr(build_rig, "state", lambda *args: "ready")
+    monkeypatch.setattr(rig, "zero_rest", lambda *args: (pos, np.tile(np.eye(3), (127, 1, 1))))
+    build_rig.build()
+    record = json.loads(models.rig_file().read_bytes())
+    assert record["names"] == names and record["parents"] == parents
+    assert models.rig_state() == "ready"
+    for field in ("names", "parents"):
+        altered = record[field].copy()
+        altered[1], altered[2] = altered[2], altered[1]
+        models.atomic_json(models.rig_file(), {**record, field: altered})
+        assert models.rig_state() == "damaged"
+
+
+@pytest.mark.parametrize("count", [126, 128])
+def test_mhr_output_count_must_match_table(count):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import numpy as np
+    from motion import mhr_table, rig
+
+    torch = SimpleNamespace(zeros=lambda *args, **kw: None, no_grad=nullcontext)
+    with pytest.raises(mhr_table.JointCountError, match=f"{count} joints, expected 127"):
+        rig.zero_rest(lambda *args: (None, np.zeros((1, count, 8))), torch, "cpu")
+    with pytest.raises(mhr_table.JointCountError, match="127 joints"):
+        rig.build_rig_record(np.zeros((127, 3)), np.zeros((count, 3, 3)), {})
+
+
+def test_count_mismatch_reaches_launcher(monkeypatch, capsys):
+    from types import SimpleNamespace
+    from motion import mhr_table
+
+    monkeypatch.setattr(models, "env_python", lambda group: Path(__file__))
+    monkeypatch.setattr(models.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=mhr_table.COUNT_ERROR_EXIT))
+    monkeypatch.setattr(models, "prepare", lambda **kw: models.generate_rig())
+    assert cli.main(["models"]) == 2
+    assert "관절 수" in capsys.readouterr().err
+    assert not models.rig_file().exists()
 
 
 def test_source_cache_is_outside_checkout(monkeypatch):

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """필터 (T05). 엔진 기술 설계 5.2 · 5.5 · 7.2절.
 
 - `one_euro_vec` — 를 옮긴 위치(벡터)용 One-Euro. 속도(미분)는 날것 값의 차로 잰다.

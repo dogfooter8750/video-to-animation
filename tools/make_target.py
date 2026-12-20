@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """`assets/mannequin/bones.txt` → `targets/mannequin26.json` (대상 리그 계약, 엔진 기술 설계 6.5절).
 
   python tools/make_target.py            # 계약 파일을 다시 만든다

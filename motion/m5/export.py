@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """M5 굽기 · 내보내기 (T23). 엔진 기술 설계 6.3 · 6.4 · 6.6절, 1.5절, 11절 T23.
 
 `refined`(표준 골격 · 세계 좌표 `W`)를 내보내기 좌표 `E` 로 옮기고(방위 정규화), 로컬 회전 · `Hips` 위치 채널을 numpy 로 미리 계산해

@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Local rig conventions and rest-pose validation. No weights are distributed."""
 import numpy as np
+
+from . import mhr_table
 
 F_MHR_TO_CAMERA = ((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0))
 
 A_MHR_TO_BLENDER = ((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0))
-
-MHR_JOINT_COUNT = 127
 
 RIG_NAME_CONTAINS = {76: "lowarm", 40: "lowarm", 78: "wrist", 42: "wrist"}
 
@@ -48,17 +49,16 @@ def quat_xyzw_to_mat(q) -> np.ndarray:
     return m
 
 
-def build_rig_record(names, parents, rest_pos_m, rest_rot, source: dict) -> dict:
-    """`mhr_rig.json` 에 쓸 사전을 만든다(순수 함수). 6.1절 3번 검증을 적용한다.
-
-    `names` 는 `None` 일 수 있다(이름을 못 읽은 경우 — `status = "names_unreadable"`, 위치 · 회전만 담는다).
-    `rest_pos_m[127,3]`(m, MHR 좌표) · `rest_rot[127,3,3]`(쉼 자세 관절 세계 회전).
-    돌려주는 `status`: `ok` | `names_unreadable` | `check_failed`. 검사 결과는 `checks` 에 하나씩.
-    """
+def build_rig_record(rest_pos_m, rest_rot, source: dict) -> dict:
+    """Combine the published MHR hierarchy with the private forward pass."""
+    names, parents = mhr_table.load()
     rest_pos_m = np.asarray(rest_pos_m, dtype=np.float64)
     rest_rot = np.asarray(rest_rot, dtype=np.float64)
-    parents_a = None if parents is None else np.asarray(parents, dtype=np.int64)
-    J = rest_pos_m.shape[0]
+    parents_a = np.asarray(parents, dtype=np.int64)
+    J = len(names)
+    if rest_pos_m.shape[:1] != (J,) or rest_rot.shape[:1] != (J,):
+        raise mhr_table.JointCountError(
+            f"MHR table has {J} joints, model returned positions {rest_pos_m.shape} and rotations {rest_rot.shape}")
     if rest_pos_m.shape != (J, 3) or rest_rot.shape != (J, 3, 3):
         raise BodyError("rig_shape", f"rest_pos_m {rest_pos_m.shape} · rest_rot {rest_rot.shape}")
     checks = []
@@ -66,39 +66,31 @@ def build_rig_record(names, parents, rest_pos_m, rest_rot, source: dict) -> dict
     def add(cid, ok, detail):
         checks.append({"id": cid, "ok": bool(ok), "detail": str(detail)})
 
-    add("joint_count", J == MHR_JOINT_COUNT, f"{J} (기대 {MHR_JOINT_COUNT})")
+    add("joint_count", J == mhr_table.JOINT_COUNT, f"{J} (기대 {mhr_table.JOINT_COUNT})")
     det = np.linalg.det(rest_rot)
     add("rest_rot_proper", bool(np.all(np.abs(det - 1.0) < 1e-3)), f"행렬식 범위 {det.min():.4f} ~ {det.max():.4f}")
-    if parents_a is not None:
-        add("parents_shape", parents_a.shape == (J,), f"{parents_a.shape}")
-        add("root_parent", int((parents_a < 0).sum()) >= 1, f"뿌리(부모 < 0) {int((parents_a < 0).sum())} 개")
-    status = "ok"
-    if names is None:
-        status = "names_unreadable"
-        add("names_readable", False, "관절 이름을 읽지 못했다")
-    else:
-        names = [str(n) for n in names]
-        add("names_count", len(names) == J, f"{len(names)} (위치 {J})")
-        index = {n: i for i, n in enumerate(names)}
-        for jid, sub in RIG_NAME_CONTAINS.items():
-            if jid < len(names):
-                add(f"name_{jid}_contains_{sub}", sub in names[jid].lower(), f"번호 {jid} = '{names[jid]}'")
-        for nm, axis, op, thr in RIG_POSITION_CHECKS:
-            if nm in index:
-                v = float(rest_pos_m[index[nm], "xyz".index(axis)])
-                add(f"{nm}.{axis}{op}{thr}", (v > thr) if op == ">" else (v < thr), f"{v:.4f} m")
-            else:
-                add(f"{nm}.{axis}{op}{thr}", False, f"이름 '{nm}' 이 없다")
-        if "c_head" in index and "l_upleg" in index:
-            dy = float(rest_pos_m[index["c_head"], 1] - rest_pos_m[index["l_upleg"], 1])
-            add("c_head.y>l_upleg.y+0.5", dy > 0.5, f"{dy:.4f} m")
+    add("parents_shape", parents_a.shape == (J,), f"{parents_a.shape}")
+    add("root_parent", int((parents_a < 0).sum()) == 1, f"뿌리(부모 < 0) {int((parents_a < 0).sum())} 개")
+    add("names_count", len(names) == J, f"{len(names)} (위치 {J})")
+    index = {n: i for i, n in enumerate(names)}
+    for jid, sub in RIG_NAME_CONTAINS.items():
+        if jid < len(names):
+            add(f"name_{jid}_contains_{sub}", sub in names[jid].lower(), f"번호 {jid} = '{names[jid]}'")
+    for nm, axis, op, thr in RIG_POSITION_CHECKS:
+        if nm in index:
+            v = float(rest_pos_m[index[nm], "xyz".index(axis)])
+            add(f"{nm}.{axis}{op}{thr}", (v > thr) if op == ">" else (v < thr), f"{v:.4f} m")
         else:
-            add("c_head.y>l_upleg.y+0.5", False, "이름 c_head · l_upleg 중 없는 것이 있다")
-    if status == "ok" and not all(c["ok"] for c in checks):
-        status = "check_failed"
+            add(f"{nm}.{axis}{op}{thr}", False, f"이름 '{nm}' 이 없다")
+    if "c_head" in index and "l_upleg" in index:
+        dy = float(rest_pos_m[index["c_head"], 1] - rest_pos_m[index["l_upleg"], 1])
+        add("c_head.y>l_upleg.y+0.5", dy > 0.5, f"{dy:.4f} m")
+    else:
+        add("c_head.y>l_upleg.y+0.5", False, "이름 c_head · l_upleg 중 없는 것이 있다")
+    status = "ok" if all(c["ok"] for c in checks) else "check_failed"
     return {
         "schema": "mhr-rig/1", "status": status, "n_joints": int(J),
-        "names": names, "parents": None if parents_a is None else [int(p) for p in parents_a],
+        "names": names, "parents": parents,
         "rest_pos_m": [[float(v) for v in row] for row in rest_pos_m],
         "rest_rot": [[[float(v) for v in row] for row in mat] for mat in rest_rot],
         "source": source, "checks": checks,
@@ -114,5 +106,10 @@ def zero_rest(mhr, torch, device: str) -> tuple[np.ndarray, np.ndarray]:
     expr = torch.zeros(1, 72, device=device)
     with torch.no_grad():
         _verts, skel_state = mhr(shape, model_params, expr)
+    if skel_state.ndim != 3 or skel_state.shape[0] != 1 or skel_state.shape[2] != 8:
+        raise BodyError("rig_shape", f"MHR state {tuple(skel_state.shape)}")
+    if skel_state.shape[1] != mhr_table.JOINT_COUNT:
+        raise mhr_table.JointCountError(
+            f"MHR returned {skel_state.shape[1]} joints, expected {mhr_table.JOINT_COUNT}")
     st = skel_state.detach().float().cpu().numpy()[0]
     return st[:, :3] / 100.0, quat_xyzw_to_mat(st[:, 3:7])

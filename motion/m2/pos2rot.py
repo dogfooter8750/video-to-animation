@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """위치 → 회전 (T10). 엔진 기술 설계 4.3절 4번 · 4.4절.
 
 관절 **위치**만 내는 엔진(MediaPipe 등)의 결과를 표준 골격(마네킹 26뼈)의 뼈 세계 회전으로 바꾼다.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """풀이 묶기 (T22). 엔진 기술 설계 5절 전체 · 2.5절(`refined.json` + `refined.npz`) · `m3/solve-log.json`.
 
 실행 차례(5절 첫머리): (가) 좌우 뒤바뀜 · 튀는 프레임 → (다) 카메라 → (나) 회전 평활 → (라) 바닥 1차 → (마) 접지 → (라) 바닥 2차 → (바) 이동 경로 →
@@ -31,6 +32,7 @@ from ..core import camera as cam
 from ..core import filters as F
 from ..core import rot as R
 from ..core import skeleton as sk
+from .. import mhr_table
 from ..io import inputs_hash, read_json, read_npz, write_json, write_npz
 from . import contacts as C
 from . import continuity
@@ -1690,7 +1692,7 @@ def solve(job, params=None, hooks: Hooks | None = None, write: bool = True) -> R
         raw = job.path("m2", "raw-sam3dbody.npz")
         if spans and raw.is_file():
             with np.load(raw, allow_pickle=False) as data:
-                names = list(data["joint_names"])
+                names, _ = mhr_table.load()
                 j = data["joint_pos_c"]
                 axis = j[:, [names.index(s+"_uparm") for s in "lr"]].mean(axis=1) - j[:, [names.index(s+"_upleg") for s in "lr"]].mean(axis=1)
                 torso = axis, spans

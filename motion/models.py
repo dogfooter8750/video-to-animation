@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Install pinned inputs into a user cache. Inventory never uses the network."""
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import mhr_table
 from .paths import PINS, ROOT, VERSION, child_env, env_python, model_root, remaining, replace_file, rig_file
 
 HF = "huggingface.co"
@@ -92,8 +94,8 @@ def rig_state() -> str:
         data = json.loads(rig_file().read_text(encoding="utf-8"))
         if (data["status"] == "ok" and data["schema"] == "mhr-rig/1"
                 and data["source"]["mhr_model_sha256"] == PINS["files"][MHR]["sha256"]
-                and data["n_joints"] == len(data["names"]) == len(data["parents"]) == 127
-                and len(data["rest_pos_m"]) == len(data["rest_rot"]) == 127
+                and (data["names"], data["parents"]) == mhr_table.load()
+                and data["n_joints"] == len(data["rest_pos_m"]) == len(data["rest_rot"]) == mhr_table.JOINT_COUNT
                 and data["checks"] and all(c["ok"] is True for c in data["checks"])):
             return "ready"
     except (OSError, ValueError, KeyError, TypeError):
@@ -279,6 +281,8 @@ def generate_rig() -> None:
         raise PreparationError("setup")
     result = subprocess.run([str(python), "-B", "-m", "motion.build_rig"], cwd=ROOT,
                             env=child_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
+    if result.returncode == mhr_table.COUNT_ERROR_EXIT:
+        raise PreparationError("rig_count")
     if result.returncode or rig_state() != "ready":
         raise PreparationError("rig")
 

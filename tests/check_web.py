@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Run with Python, pytest, Playwright, Chromium and FFmpeg already available.
 
 Only loopback, an isolated temporary workspace, a generated test pattern and
@@ -143,6 +144,11 @@ def open_page(browser, url, width, browser_lang):
     })""")
     assert page.locator("footer a[href='/source.zip']").is_visible()
     assert page.locator("footer a[href^='https://github.com/']").is_visible()
+    for name in ("NOTICE", "LICENSES/Apache-2.0.txt"):
+        link = page.locator(f"footer a[href='/{name}']")
+        assert link.is_visible()
+        response = context.request.get(link.evaluate("a => a.href"))
+        assert response.status == 200 and response.body() == (paths.ROOT / name).read_bytes()
     return context, page, errors, elapsed
 
 
@@ -256,6 +262,8 @@ def workflow(browser, url, movie, backend, width):
         calls = len(backend.calls)
         press(page, "#render")
         wait(page, "#side")
+        # The view can appear while the preview is still loading and input is busy.
+        wait(page, "#kind:enabled")
         assert backend.calls[calls:] == ["preview"]
         assert page.locator("#render").is_hidden()
         all_languages(page, "#results")

@@ -91,6 +91,8 @@ Before running `models`, ask the user to do the following **personally**. If alr
 
 Never bypass approval or terms, use another account or get weights from mirrors. Use only the official [pinned sources](models/manifest.json) through the launcher. Keep weights, source caches, `mhr_rig.json` and other joint dumps local. Never commit or upload them. Never upload someone else's video.
 
+The [Apache-2.0 joint table](mappings/mhr_skeleton.txt) ships with this checkout. It supplies only names and parent indices. The launcher computes the rest pose locally from the separately obtained SAM distribution. See [NOTICE](NOTICE) for the limited run-time permission.
+
 ## 4. Prepare, diagnose and launch
 
 Run these **one at a time** after the human checkpoint. Inspect each result before continuing. Tell the user **before doctor** that the full offline diagnostic runs GPU probes. Start the server in a persistent terminal you can leave running.

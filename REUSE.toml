@@ -5,6 +5,8 @@ version = 1
 
 # Project materials distributed in this tree. See NOTICE for section 7(b).
 # This does not license the external models referenced by the manifest.
+# mappings/mhr_skeleton.txt carries its own Apache-2.0 header.
+# https://github.com/facebookresearch/MHR/tree/137525d1f27011afe65e475b9b3071518d43f954
 [[annotations]]
 path = [
     "assets/mannequin/bones.txt",

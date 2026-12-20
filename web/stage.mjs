@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 dogfooter and contributors
 // AGPL section 7(b) attribution applies. See NOTICE.
+// AGPL section 7 additional permission for specified Meta components. See NOTICE.
 export const phases = ["prepare", "track", "convert", "smooth", "verify", "preview"];
 export const active = job => ["queued", "running", "canceling"].includes(job?.state);
 export const modes = ["ko", "en", "ja", "zh-Hant"];

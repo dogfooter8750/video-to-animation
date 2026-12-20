@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 import hashlib
 import io
 import tomllib
@@ -68,7 +69,7 @@ def test_allowlist_change_and_zip_boundary(tmp_path):
 
 def test_project_license_coverage():
     names = set(gate.manifest()) | {gate.RECORD}
-    names -= {"LICENSE", "LICENSES/GPL-3.0-or-later.txt", "NOTICE"}
+    names -= {"LICENSE", "LICENSES/GPL-3.0-or-later.txt", "LICENSES/Apache-2.0.txt", "NOTICE"}
     with (gate.ROOT / "REUSE.toml").open("rb") as file:
         annotation, = tomllib.load(file)["annotations"]
     assert annotation["SPDX-License-Identifier"] == "AGPL-3.0-or-later"
@@ -77,10 +78,36 @@ def test_project_license_coverage():
     assert external_headers == {name for name in names if name.endswith(".json")} | set(gate.BINARY) | {
         "assets/mannequin/bones.txt"
     }
+    permission = "AGPL section 7 additional permission for specified Meta components. See NOTICE."
     for name in names - external_headers:
         head = gate.listed_file(gate.ROOT, name)[:400].decode("utf-8", "ignore")
+        if name == "mappings/mhr_skeleton.txt":
+            assert "SPDX-License-Identifier: Apache-2.0" in head
+            assert "Meta Platforms, Inc. and affiliates" in head
+            assert "AGPL" not in head
+            continue
         blender = name.startswith("blender/") or name == "assets/mannequin/make_mannequin.py"
         license_id = "GPL-3.0-or-later" if blender else "AGPL-3.0-or-later"
         assert f"SPDX-License-Identifier: {license_id}" in head, name
+        code = name.endswith((".py", ".sh", ".ps1", ".js", ".mjs", ".css", ".html"))
+        assert (permission in head) == (code and not blender), name
         if not blender:
-            assert "NOTICE" in head, name
+            assert "AGPL section 7(b) attribution applies. See NOTICE." in head, name
+
+
+def test_notice_matches_pins_and_ships_the_table_license():
+    from motion.models import MHR, PINS
+
+    notice = (gate.ROOT / "NOTICE").read_text(encoding="utf-8")
+    term, permission = notice.split("Additional permission under GNU AGPL version 3, section 7")
+    assert "video-to-animation by dogfooter\nhttps://github.com/dogfooter8750/video-to-animation" in term
+    for key in ("sam-3d-body", "dinov3"):
+        assert PINS["sources"][key]["commit"] in permission
+    assert PINS["files"][MHR]["revision"] in permission
+    assert "section 13" in permission and "section 7(b)" in permission
+    with zipfile.ZipFile(io.BytesIO(gate.archive())) as archive:
+        license_text = archive.read("LICENSES/Apache-2.0.txt")
+        assert hashlib.sha256(license_text).hexdigest() == "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        revision = "137525d1f27011afe65e475b9b3071518d43f954"
+        for path in ("NOTICE", "THIRD_PARTY_NOTICES.md", "REUSE.toml", "mappings/mhr_skeleton.txt"):
+            assert revision in archive.read(path).decode("utf-8")

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """좌우 뒤바뀜 (T13). 엔진 기술 설계 5.1절 ① · ② (③ 튀는 프레임은 `outliers.py`).
 
 한 장씩 추정하는 엔진의 좌우 뒤바뀜은 두 꼴이다.

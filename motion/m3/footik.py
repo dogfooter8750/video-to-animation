@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """발 고정 IK · 무릎 방향 (T20). 엔진 기술 설계 5.7절.
 
 `Hips` 경로가 풀린 뒤 발마다 · 프레임마다:

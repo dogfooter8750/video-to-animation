@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """T03 두 뼈 IK 시험: 뼈 길이 불변 · 닿으면 목표에 닿음 · 못 닿으면 reached=False · 무릎 방향."""
 import numpy as np
 import pytest

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Run the separately installed body model with explicit boxes, masks and intrinsics."""
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from zipfile import BadZipFile
 import cv2
 import numpy as np
 
-from .. import models
+from .. import mhr_table, models
 from ..core.camera import default_K
 from ..io import canonical_json, read_json, read_npz, write_json, write_npz
 from ..m0_input import iter_frames, read_clip
@@ -21,7 +22,8 @@ from .tracking import unpack_masks
 from .worker import check_file, checked_sources
 
 CHUNK = 20
-SHAPES = {"joint_pos_c": (127, 3), "joint_rot_c": (127, 3, 3), "kp70_c": (70, 3), "kp70_2d": (70, 2)}
+SHAPES = {"joint_pos_c": (mhr_table.JOINT_COUNT, 3), "joint_rot_c": (mhr_table.JOINT_COUNT, 3, 3),
+          "kp70_c": (70, 3), "kp70_2d": (70, 2)}
 OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 3}
 
 
@@ -226,6 +228,8 @@ def run(job, request, progress, torch, dtype):
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             values = infer_frame(bundle, torch, rgb, boxes[index], masks[index], K)
             for name, a in values.items():
+                if name in ("joint_pos_c", "joint_rot_c") and a.shape[:1] != (mhr_table.JOINT_COUNT,):
+                    raise mhr_table.JointCountError(f"{name} shape {a.shape}, expected {mhr_table.JOINT_COUNT} joints")
                 if a.shape != SHAPES[name] or not np.isfinite(a).all():
                     raise FloatingPointError(name)
                 data[name][index - start] = a

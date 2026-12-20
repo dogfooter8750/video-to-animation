@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """T05 필터 시험: 계단 · 정현 입력의 지연 0 · 이력 구간 · pchip 넘침 없음 · 독립 구현과 같은 값."""
 import numpy as np
 import pytest

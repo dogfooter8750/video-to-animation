@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Contact constraints in the exported rig's world space (metres, Z up).
 
 The unilateral constraint uses the mannequin's skin pieces. A reviewed contact

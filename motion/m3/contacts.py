@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """접지 판정 (T18). 엔진 기술 설계 5.5절.
 
 임시 세계 좌표(`Hips` = 엔진의 프레임별 위치를 `W` 로 옮긴 값 `p̂_i`)에서 발 `f` 마다:

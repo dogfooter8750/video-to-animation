@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """파일 입출력 공통 (T01). 엔진 기술 설계 2절 '공통 규칙'.
 
 - JSON: UTF-8 · BOM 없음 · `allow_nan=False`. 임시 파일에 쓴 뒤 바꿔치기(`os.replace`)한다.

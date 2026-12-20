@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """시간 풀이 (아) 손 · 무기 — 몸에 적용하는 쪽 (T21). 엔진 기술 설계 5.8절 ④ 적용 · ⑤ 두 손 쥠.
 
 `blade.py` 가 칼 방향(`dir_w`, `conf`)을 구하고, 이 파일이 그것을 오른 손목 회전에 싣고(`apply_sword`) 두 손 쥠 구간의 왼팔을 칼자루 뒤쪽에 맞춘다(`two_hand`).

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """바닥 · 위 방향 (T17). 엔진 기술 설계 5.4절.
 
 출력: 0번 카메라 좌표(`y` 아래)의 바닥 평면 `y = a·x + b·z + c`, 위쪽 단위 법선 `n = normalize(a, −1, b)`, 평면 위 높이는 `n·X − d`

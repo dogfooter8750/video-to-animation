@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """T03 표준 골격 시험: 쉼 자세 FK = bones.txt 머리 값 · 거울(쉼) = 쉼 · 로컬↔세계 왕복 · 뼈 길이 불변 · 계약 파일 = bones.txt."""
 import json
 from pathlib import Path

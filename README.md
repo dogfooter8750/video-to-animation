@@ -92,6 +92,11 @@ sh run.sh doctor
 
 누구나 이 도구의 자체 코드를 무료로 쓰고 상업적으로도 이용할 수 있습니다. [GNU AGPL 3.0 이상](LICENSE)을 적용합니다. 보증은 제공하지 않습니다.
 
+[NOTICE](NOTICE) grants an AGPLv3 section 7 permission to combine marked project code at run time with the listed Meta components you obtain separately and lawfully.
+It does not authorize joint distribution or waive source or attribution obligations.
+
+[제7조 추가 허가와 관절표 이용 조건](THIRD_PARTY_NOTICES.md#실행-중-결합에-대한-추가-허가)을 확인하세요. 별도로 받은 SAM 3D Body와 DINOv3를 실행 중에 함께 쓰는 경우에만 이 허가가 적용됩니다.
+
 - 고친 판을 배포할 때는 그 판의 전체 대응 소스를 받는 사람에게 AGPL 조건으로 공개해야 합니다. 고친 판을 웹 서비스로 제공할 때도 모든 원격 이용자가 실제로 사용하는 판의 전체 대응 소스를 무료로 받을 수 있게 눈에 잘 보이는 링크를 두세요. 원본 저장소 주소만으로는 수정한 부분을 제공할 수 없습니다.
 - [NOTICE](NOTICE)의 AGPL 제7조 (b) 추가 조건에 따라 아래 저작자 표기를 해당 자료에 보존하세요. 법적 고지를 표시하는 경우에는 고지 화면이나 라이선스 페이지에 남겨 주세요. 새 화면이나 광고 표시는 요구하지 않습니다.
 

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """튀는 프레임 (T14). 엔진 기술 설계 5.1절 ③.
 
 뼈마다 로컬 회전 `q_i` 의 잔차 `r_i = ang(q_i, slerp(q_{i−1}, q_{i+1}, 0.5))` 가 **`max(0.6 rad, 4·1.4826·MAD(r))` 보다 크고 앞뒤가 서로 맞을 때**

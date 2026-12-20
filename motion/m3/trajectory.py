@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """세계 이동 경로 (T19). 엔진 기술 설계 5.6절.
 
 **선형 가중 최소제곱 한 번**으로 `Hips` 의 세계 위치 `r_i`(i = 0..N−1)와 공중 구간마다의 중력 `g_s` 를 푼다. `dt = 1/fps`.

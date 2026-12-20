@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """시간 풀이 (아) 손 · 무기 — 칼 방향 구하기 (T21). 엔진 기술 설계 5.8절 ① ~ ④.
 
 곧은 무기 하나(오른손 기준 — 두 손 쥠 포함)의 방향을 그림 · 손 · 손목에서 모아 한 줄로 합친다. 활 · 쌍검은 이번 범위가 아니다.

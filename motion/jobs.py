@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """작업 상태 · 재개 · 잠금 (T01). 엔진 기술 설계 2.8절 · 8절.
 
 작업 하나 = 폴더 하나 `work/jobs/<job_id>/`, 상태는 그 안의 `job.json`(스키마 `job/1`).

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 dogfooter and contributors
 // AGPL section 7(b) attribution applies. See NOTICE.
+// AGPL section 7 additional permission for specified Meta components. See NOTICE.
 import {active, canSave, modes, phases, preferred, rangeInfo, screenFor, shorterRange} from "./stage.mjs";
 import {createJob, download, jobs, jobPath, json, proxy} from "./intake.js";
 import {Player} from "./player.js";

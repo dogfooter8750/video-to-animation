@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Small standard-library launcher usable before the environments exist."""
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ MESSAGES = {
     "setup": "자세 추정 환경이 없어요. setup 명령을 실행해 주세요.",
     "gles": "MediaPipe에 필요한 libGLESv2.so.2를 불러올 수 없어요. Ubuntu에서는 libgles2를 설치한 뒤 다시 실행해 주세요.",
     "rig": "인체 골격을 읽지 못했어요. doctor 명령으로 설치 상태를 확인해 주세요.",
+    "rig_count": "모델 출력과 관절표의 관절 수가 맞지 않아요. 모델과 관절표가 모두 관절 127개를 쓰는 버전인지 확인해 주세요.",
     "uv": "uv를 설치한 뒤 다시 실행해 주세요.",
     "platform": "Windows 11 x64 또는 Linux x86-64에서 실행해 주세요.",
     "home": "VTA_HOME을 저장소 밖의 개인 폴더로 지정해 주세요.",

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """채점용 2D (T08). 엔진 기술 설계 2.3절 `kp2d.json` · 4.3절 · 8.2절 `m2.kp2d`.
 
 MediaPipe Pose Landmarker(heavy) + Hand Landmarker 를 이 PC(GPU 없이)에서 프레임마다 돌려 COCO 17점 · MediaPipe 33점 · 손 21점을 낸다.

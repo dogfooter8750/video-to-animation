@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """누른 점을 품은 사람을 이 PC 의 MediaPipe 로 찾아, SAM 2 에 줄 점 여럿 + 상자를 만든다 (구현 13차 1.1절).
 
 점 하나가 옷 한 조각만 칠하는 것을 누를 때 막는다. 사람의 관절이 몸 전체에 퍼져 있으므로 관절 몇 점을

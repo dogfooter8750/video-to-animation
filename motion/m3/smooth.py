@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """회전 평활 (T15). 엔진 기술 설계 5.2절.
 
 - 대상: `Hips` 는 **0번 카메라 좌표로 옮긴 세계 회전**(`R_0i · Rw_C[Hips]` — 카메라 흔들림을 뺀 뒤에 평활한다), 나머지 뼈는 **로컬 회전**.

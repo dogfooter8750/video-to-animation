@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """시간 풀이 (다) 카메라 (T16). 엔진 기술 설계 5.3절.
 
 카메라가 움직이는 영상에서 **회전만** 구한다(이동은 5.6절이 푼다). OpenCV · numpy 만 쓴다(COLMAP · 깊이 모델 없음).

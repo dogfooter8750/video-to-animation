@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """회전 수학 (T02). 엔진 기술 설계 1.2절.
 
 - 쿼터니언은 단위 `[w, x, y, z]` (Blender `mathutils` 순서). MHR · roma 의 `[x, y, z, w]` 는 어댑터에서 바꾼다.

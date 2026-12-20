@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """MHR 골격 → 표준 골격(마네킹 26뼈) 대응표와 크기 맞춤 (T09, 엔진 기술 설계 6.1절 · 6.2절).
 
 설계 4.2절 · 6.1절: 주 엔진은 프레임마다 MHR 127관절의 **세계 회전**을 낸다. 이 파일은
@@ -28,6 +29,7 @@ from ..core import rot as R
 from ..core import skeleton as sk
 from ..io import canonical_json, read_json
 from .. import rig as S3
+from .. import mhr_table
 from ..paths import rig_file
 
 TOOL_DIR = Path(__file__).resolve().parents[2]
@@ -58,7 +60,7 @@ class MappingError(Exception):
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Rig:
-    """`dump_rig` 가 읽은 MHR 쉼 자세. `names` · `parents` 는 못 읽었으면 `None`."""
+    """MHR 쉼 자세와 관절표."""
 
     names: tuple | None
     parents: np.ndarray | None
@@ -84,11 +86,9 @@ class Rig:
 
     @classmethod
     def from_raw(cls, raw: dict) -> "Rig":
-        """`raw-sam3dbody.npz` 가 한 번만 싣는 `rest_pos_m` · `rest_rot_m`(+ 읽혔다면 `joint_names` · `joint_parents`)에서."""
-        names = raw.get("joint_names")
-        parents = raw.get("joint_parents")
-        return cls(names=None if names is None or len(names) == 0 else tuple(str(n) for n in names),
-                   parents=None if parents is None or len(parents) == 0 else np.asarray(parents, dtype=np.int64),
+        """이전 캐시의 쉼 자세에 공개 MHR 관절표를 적용한다."""
+        names, parents = mhr_table.load()
+        return cls(names=tuple(names), parents=np.asarray(parents, dtype=np.int64),
                    rest_pos_m=np.asarray(raw["rest_pos_m"], dtype=np.float64), rest_rot=np.asarray(raw["rest_rot_m"], dtype=np.float64),
                    source={"from": "raw"})
 
