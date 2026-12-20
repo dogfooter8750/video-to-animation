@@ -231,7 +231,12 @@ def orient_feet(T, q, root, original_q, original_root, contacts, limit, body_row
                 candidate = anchored_z(
                     R.mat_from_quat(R.slerp(foot_q, fq, t)), R.mat_from_quat(R.slerp(toe_q, tq, t))
                 )
-                lo, hi = np.where(candidate < limit, t, lo), np.where(candidate < limit, hi, t)
+                # A pinned sole point can sit exactly at the limit throughout
+                # the search. Treat roundoff there as contact, or one bit can
+                # discard half the rotation range. This margin (metres) is
+                # 1,000 times smaller than the threshold for starting a turn.
+                below = candidate < limit - 1e-10
+                lo, hi = np.where(below, t, lo), np.where(below, hi, t)
             u = np.where(use, hi, 0.0)
             if not np.all(locked):
                 # When an orientation cannot solve the collision, avoid a

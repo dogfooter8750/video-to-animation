@@ -1590,11 +1590,12 @@ def _stage_inputs(job, p: dict) -> str:
     raw = job.path("m2", "raw-sam3dbody.npz")
     if options.get("torso_observation_ranges") and raw.is_file():
         paths.append(raw)
+    # Persisted jobs project the feet even without temporal body contacts.
+    paths.append(Path(BF.__file__))
     if options.get("continuous_body_contacts") or any(
         r.get("temporal_fit") for r in options.get("body_contacts") or ()
     ):
-        # Optional contact fits are cached by the implementation as well as the annotations.
-        paths.extend([Path(BF.__file__), Path(BF.__file__).with_name("temporal_contacts.py")])
+        paths.append(Path(BF.__file__).with_name("temporal_contacts.py"))
     reference = _contact_reference(job)
     if reference:
         paths.extend([reference, Path(BF.__file__).with_name("contact_quality.py")])
