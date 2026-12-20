@@ -24,6 +24,10 @@
 
 Windows 11 x64와 Linux x86-64가 시험 대상입니다. 같은 PC에서 Windows 네이티브와 WSL2의 Ubuntu 24.04로 설치하고 3초짜리 마네킹 영상을 변환했습니다. Windows RTX와 별도 Linux 데스크톱 PC는 아직 검증하지 않았습니다. Windows에서는 PowerShell로 시작할 수 있습니다.
 
+한 Windows PC에서 같은 자세 추정값을 CPU 1·2·4·8·12스레드로 보정한 결과, 영상 7편 모두 FBX 관절 위치와 회전이 일치했습니다. 다른 CPU와 MKL은 확인하지 않았습니다.
+
+On one Windows PC, processing the same pose estimates with 1, 2, 4, 8 or 12 CPU threads produced identical FBX joint positions and rotations for all seven clips. We have not tested other CPUs or MKL.
+
 2026-12-19에 Linux 컨테이너(Modal NVIDIA L4, 네이티브 BF16)에서 기본 설정으로 같은 영상 90장을 변환하고 두 FBX의 재반입을 확인했습니다. 업로드부터 미리보기 완료까지 280.37초가 걸렸습니다.
 
 1. [uv](https://docs.astral.sh/uv/getting-started/installation/)를 설치합니다. 먼저 소스 폴더에서 터미널을 엽니다.
