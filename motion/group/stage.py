@@ -29,10 +29,32 @@ def to_ref(S, points):
     return v[..., :2] / v[..., 2:3]
 
 
+ODD_ONE = .25         # a person predicted this badly (share of their height) by the others' line is left out of the fit (a bad mask)
+
+
+def _line(x, y):
+    """Least squares line `y = k x + c` with two rounds of dropping far points. `(k, c, kept mask)` or None."""
+    A = np.c_[x, np.ones(len(x))]
+    keep = np.ones(len(x), bool)
+    coef = None
+    for _ in range(3):
+        coef, *_ = np.linalg.lstsq(A[keep], y[keep], rcond=None)
+        resid = y - A @ coef
+        spread = resid[keep].std()
+        keep = np.abs(resid) < max(2 * spread, 1.)
+        if keep.sum() < 8:
+            return None
+    return float(coef[0]), float(coef[1]), keep
+
+
 def fit_horizon(S, box, foot, seen, frame_height):
-    """`(k, horizon_y, frames_used)` or None when the people stand at one depth."""
+    """`(k, horizon_y, frames_used)` or None when the people stand at one depth.
+
+    A person whose mask covers only part of the body looks short at a far floor line and drags the line with it, so with at
+    least three people each one is left out in turn and an odd one out, whom the others' line predicts far worse than
+    anybody else, is dropped before the line is fitted again."""
     n, p = seen.shape
-    xs, ys = [], []
+    xs, ys, who = [], [], []
     for k in range(p):
         ok = seen[:, k]
         if ok.sum() < 5:
@@ -45,25 +67,40 @@ def fit_horizon(S, box, foot, seen, frame_height):
         keep = (tall > STANDING[0] * np.median(tall)) & (tall < STANDING[1] * np.median(tall)) & (width < NARROW * height)
         xs.append(floor[keep])
         ys.append(tall[keep])
+        who.append(np.full(int(keep.sum()), k))
     if not xs:
         return None
-    x, y = np.concatenate(xs), np.concatenate(ys)
-    if len(x) < 12 or np.ptp(x) < MIN_SPREAD * frame_height:
-        return None
-    A = np.c_[x, np.ones(len(x))]
-    keep = np.ones(len(x), bool)
-    coef = None
-    for _ in range(3):
-        coef, *_ = np.linalg.lstsq(A[keep], y[keep], rcond=None)
-        resid = y - A @ coef
-        spread = resid[keep].std()
-        keep = np.abs(resid) < max(2 * spread, 1.)
-        if keep.sum() < 8:
+    x, y, who = np.concatenate(xs), np.concatenate(ys), np.concatenate(who)
+
+    def fit(mask):
+        if mask.sum() < 12 or np.ptp(x[mask]) < MIN_SPREAD * frame_height:
             return None
-    k = float(coef[0])
-    if k <= 1e-3:
+        got = _line(x[mask], y[mask])
+        if got is None or got[0] <= 1e-3:
+            return None
+        return got
+
+    mask = np.ones(len(x), bool)
+    first = fit(mask)
+    people = sorted(set(who.tolist()))
+    if first is not None and len(people) >= 3:
+        # Leave one person out and ask how well the others' line predicts that person's height. The odd one out is
+        # predicted far worse than anybody else (a line fitted through it follows it, so its own residual says nothing).
+        miss = {}
+        for w in people:
+            rest = fit(who != w)
+            if rest is not None:
+                k, c, _ = rest
+                guess = float(np.median(k * x[who == w] + c))
+                miss[w] = abs(float(np.median(y[who == w])) - guess) / max(guess, 1.)
+        ranked = sorted(miss.items(), key=lambda item: -item[1])
+        if len(ranked) >= 2 and ranked[0][1] > ODD_ONE and ranked[0][1] > 1.5 * ranked[1][1]:
+            mask = who != ranked[0][0]
+            first = fit(mask)
+    if first is None:
         return None
-    return k, float(-coef[1] / k), int(keep.sum())
+    k, c, kept = first
+    return k, float(-c / k), int(kept.sum())
 
 
 def pixel_to_floor(uv, f, cx, cy, height, pitch):

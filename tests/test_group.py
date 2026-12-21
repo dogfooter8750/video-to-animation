@@ -395,3 +395,33 @@ def test_a_shirt_under_an_open_jacket_still_grows_to_the_whole_body_but_a_crowd_
     masks[1] = False
     masks[1, 100:200, 20:580] = True                # a wall of people: wider than tall
     assert seed.whole_person(masks, [0.78, 0.2, 0.75], [(120, 115)], [1]) != 1
+
+
+def test_one_person_with_a_shirt_only_mask_does_not_ruin_the_camera_fit():
+    W, H = 1280, 720
+    f, cx, cy = stage.FOCAL_PER_WIDTH * W, W / 2, H / 2
+    eye, pitch = 1.1, .12
+    ground = np.array([[-2.0, 4.0], [0.2, 4.6], [2.2, 5.2]])
+    n = 40
+    box, foot, seen = np.zeros((n, 3, 4)), np.zeros((n, 3, 2)), np.ones((n, 3), bool)
+    for k, (x, y) in enumerate(ground):
+        feet = stage.floor_to_pixel(np.array([x, y]), f, cx, cy, eye, pitch)
+        head = stage.floor_to_pixel(np.array([x, y]), f, cx, cy, eye, pitch, z=1.7)
+        left = stage.floor_to_pixel(np.array([x - .22, y]), f, cx, cy, eye, pitch)
+        right = stage.floor_to_pixel(np.array([x + .22, y]), f, cx, cy, eye, pitch)
+        box[:, k] = (left[0], head[1], right[0], feet[1])
+        foot[:, k] = feet
+    S = np.repeat(np.eye(3)[None], n, 0)
+    good = stage.geometry(S, box, foot, seen, W, H, 1.7)
+    # person 2 is only the shirt: the box is the top quarter of the body and the "foot" sits at its bottom edge
+    bad_box, bad_foot = box.copy(), foot.copy()
+    cut = box[:, 1, 1] + .3 * (box[:, 1, 3] - box[:, 1, 1])
+    bad_box[:, 1, 3] = cut
+    bad_foot[:, 1, 1] = cut
+    middle = (box[:, 1, 0] + box[:, 1, 2]) / 2
+    half = .2 * (cut - box[:, 1, 1])                 # narrow enough to pass for a person standing with arms down
+    bad_box[:, 1, 0], bad_box[:, 1, 2] = middle - half, middle + half
+    bad = stage.geometry(S, bad_box, bad_foot, seen, W, H, 1.7)
+    assert not good["fallback"] and not bad["fallback"]
+    assert abs(good["eye"] - eye) < .15
+    assert abs(bad["eye"] - good["eye"]) < .15 and abs(bad["pitch_deg"] - good["pitch_deg"]) < 1.5
