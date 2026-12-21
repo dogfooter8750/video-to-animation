@@ -384,3 +384,14 @@ def test_a_candidate_that_is_most_of_the_frame_or_does_not_contain_the_best_one_
     masks[2, 60:110, 80:120] = True                 # elsewhere: does not hold the click
     masks[1] = False
     assert seed.whole_person(masks, [0.89, 0.3, 0.2], [(50, 30)], [1]) == 0
+
+
+def test_a_shirt_under_an_open_jacket_still_grows_to_the_whole_body_but_a_crowd_does_not():
+    masks = np.zeros((3, 400, 600), bool)
+    masks[0, 100:160, 100:160] = True               # the shirt, SAM 2's confident answer
+    masks[2, 100:170, 100:160] = True
+    masks[1, 40:340, 80:200] = True                 # the whole body: ten times the shirt in area, but one person tall
+    assert seed.whole_person(masks, [0.78, 0.2, 0.75], [(120, 115)], [1]) == 1
+    masks[1] = False
+    masks[1, 100:200, 20:580] = True                # a wall of people: wider than tall
+    assert seed.whole_person(masks, [0.78, 0.2, 0.75], [(120, 115)], [1]) != 1

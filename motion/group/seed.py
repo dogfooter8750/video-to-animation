@@ -8,15 +8,18 @@ A click on a torso gives three nested candidates: the torso, the torso with part
 SAM 2's own confidence is highest for the torso and can be tiny for the whole body when the person is blurred or half
 hidden, so the single person path takes the largest one that is still confident. For a dancer who is not found by
 the pose detector that cuts off the legs, and the legs are what the stage needs. Here the largest candidate wins when
-it still contains the best one, holds the click, holds no other picked person and is not much larger than the best.
+it still contains the best one, holds the click, holds no other picked person, stays one person shaped and is not
+absurdly larger than the best. (A click on a T-shirt under an open jacket has a confident candidate that is only the
+shirt, and the whole body is about ten times its area.)
 """
 from __future__ import annotations
 
 import numpy as np
 
-MAX_SHARE = 0.40        # a candidate larger than this share of the frame is the background
-GROWTH = 3.0            # the whole body is at most this many times the area of the confident candidate
+MAX_SHARE = 0.25        # a candidate larger than this share of the frame is the background or a crowd
+GROWTH = 14.0           # the whole body is at most this many times the area of the confident candidate
 NESTED = 0.9            # share of the best candidate that has to lie inside the larger one
+WIDEST = 1.0            # a candidate wider than it is tall is a group or a wall, not one person
 
 
 def whole_person(masks, ious, points, labels):
@@ -39,6 +42,9 @@ def whole_person(masks, ious, points, labels):
         if not mask[click[1], click[0]] or any(mask[y, x] for x, y in others):
             continue
         if areas[i] > GROWTH * core_area or areas[i] > MAX_SHARE * width * height:
+            continue
+        rows, cols = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
+        if (cols[-1] - cols[0] + 1) > WIDEST * (rows[-1] - rows[0] + 1):
             continue
         if (mask & core).sum() < NESTED * core_area:
             continue
