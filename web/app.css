@@ -215,3 +215,43 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   footer { padding:15px }
   dialog { padding-inline:14px }
 }
+
+/* Several people: numbered pins, search boxes, chips, per-person rows and the result table. */
+.pin.num { display:grid; place-items:center; width:30px; height:30px; background:var(--c); color:#111; font:800 15px/1 system-ui }
+#target { overflow:hidden }
+.box { position:absolute; border:3px solid var(--c); border-radius:6px; background:#ffffff0d; box-shadow:0 0 0 1px #000a; pointer-events:none }
+.box.off { --c:#cfd3da; border-width:2px; border-style:dashed; background:none }
+.box em { position:absolute; left:-3px; top:-3px; background:var(--c); color:#111; font:800 13px/1 system-ui; padding:3px 7px; border-radius:5px 0 6px 0 }
+.box.off em { background:#555; color:#fff }
+#find-row,#chips { flex-basis:100%; justify-content:flex-end; flex-wrap:wrap }
+#find-note { flex:1 1 250px; text-align:right }
+#chips { gap:6px }
+.chip { display:inline-flex; gap:6px; min-height:34px; border-radius:999px; padding:3px 11px 3px 8px }
+.chip s,#group-table s { display:inline-block; width:12px; height:12px; border-radius:50%; background:var(--c); flex:none }
+.chip i { font-style:normal; color:var(--muted); font-size:12px }
+.people { list-style:none; padding:0; width:100%; display:grid; gap:5px }
+.person { display:grid; grid-template-columns:14px 24px 20px minmax(0,1fr); gap:8px; align-items:center; padding:7px 10px;
+  border:1px solid var(--line); border-radius:7px; background:var(--paper); font-size:13.5px }
+.person s { width:12px; height:12px; border-radius:50%; background:var(--c) }
+.person progress { grid-column:1/-1; width:100% }
+.person.running { border-color:var(--accent); background:var(--soft) }
+.person.done>span:not(.note) { color:var(--good) }
+.person.failed { border-color:#d4664a; background:#2f1d1a }
+.person.failed>span:not(.note) { color:#ff805d }
+.person.waiting { opacity:.7 }
+#people-alert { width:100%; display:grid; gap:3px }
+#group-table { width:100%; border-collapse:collapse; font-size:13.5px }
+#group-table td { padding:6px; border-top:1px solid var(--line); vertical-align:middle }
+#group-table b { font-weight:800; margin-left:6px }
+#group-table .bad { color:#ff805d }
+.saves { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end }
+@media(max-width:760px) {
+  #find-row,#chips { justify-content:flex-start }
+  #find-note { text-align:left }
+  #group-table,#group-table tbody { display:block }
+  #group-table tr { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 10px; border-top:1px solid var(--line); padding:7px 0 }
+  #group-table td { border:0; padding:0 }
+  #group-table td:last-child { grid-column:1/-1 }
+  .saves { justify-content:flex-start }
+  .saves button { flex:1 }
+}

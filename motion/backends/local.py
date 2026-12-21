@@ -20,9 +20,11 @@ from ..paths import ROOT, child_env, env_python, home
 from ..sessions import TrackingIssue, acquire, owned_directory
 from ..transfer import Problem
 
-GROUPS = {"prompt": "ui", "track": "track", "keypoints": "ui", "body": "body", "finish": "ui", "preview": "ui"}
+GROUPS = {"prompt": "ui", "track": "track", "keypoints": "ui", "body": "body", "finish": "ui", "preview": "ui",
+          "find": "ui", "gprompt": "ui", "gtrack": "track", "gscene": "ui", "gstage": "ui"}
 # Budgets include initial imports, model verification, and cold CUDA startup.
-TIMEOUTS = {"prompt": 240, "track": 2400, "keypoints": 900, "body": 3600, "finish": 2400, "preview": 2100}
+TIMEOUTS = {"prompt": 240, "track": 2400, "keypoints": 900, "body": 3600, "finish": 2400, "preview": 2100,
+            "find": 300, "gprompt": 600, "gtrack": 3600, "gscene": 1800, "gstage": 7200}
 
 
 def read_status(path):
@@ -96,7 +98,8 @@ class LocalBackend:
 
     def process(self, stage, folder, run, selection, progress, cancel):
         steps = {"track": ("prompt", "track"), "convert": ("keypoints", "body", "finish"),
-                 "preview": ("preview",)}[stage]
+                 "preview": ("preview",), "people": ("gprompt", "gtrack", "gscene"), "stage": ("gstage",),
+                 "find": ("find",)}[stage]
         stats_file = folder / "timings.json"
         stats = read_status(stats_file)
         if stats.get("run") != run:
@@ -106,7 +109,7 @@ class LocalBackend:
                 return
             request = {"folder": str(folder), "stage": name, "run": run, "selection": selection}
             begin = time.monotonic()
-            if name in ("track", "body"):
+            if name in ("track", "body", "gtrack"):
                 # Launchers sharing a data directory cannot run the two models concurrently.
                 try:
                     lease = acquire(owned_directory(home() / "gpu"))

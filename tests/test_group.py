@@ -1,0 +1,386 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
+"""Several people: numbering doubts, crops, the stage floor and placing each person back."""
+from fractions import Fraction
+import json
+import subprocess
+
+import numpy as np
+import pytest
+
+from motion import paths
+from motion.core import rot as R
+from motion.core import skeleton as sk
+from motion.group import MAX_PEOPLE, compose, crops, seed, stage, tracks, util
+from motion.paths import group_job_bytes, job_bytes, person_bytes
+from motion.tool_paths import find_media_tool
+
+
+def facts_for(frames, people):
+    return tracks.Facts.empty(frames, people)
+
+
+def put(f, i, k, x0, y0, x1, y1, hist):
+    f.box[i, k] = (x0, y0, x1, y1)
+    f.foot[i, k] = ((x0 + x1) / 2, y1)
+    f.area[i, k] = int((x1 - x0) * (y1 - y0) * .6)
+    f.seen[i, k] = True
+    f.hist[i, k] = hist
+
+
+def colour(channel):
+    h = np.zeros((3, tracks.BINS), np.float32)
+    h[:, channel] = 1.
+    return h
+
+
+def kinds(rows, kind, person):
+    return [(r["start"], r["end"]) for r in rows if r["kind"] == kind and r["person"] == person]
+
+
+def test_two_people_who_cross_are_reported_even_when_their_numbers_stay_right():
+    f = facts_for(40, 2)
+    red, blue = colour(1), colour(9)
+    for i in range(40):
+        put(f, i, 0, 20 + 5 * i, 100, 70 + 5 * i, 300, red)
+        put(f, i, 1, 220 - 5 * i, 100, 270 - 5 * i, 300, blue)
+    rows = tracks.audit(f)
+    assert kinds(rows, "cross", 1) and kinds(rows, "cross", 2)
+    a, b = kinds(rows, "cross", 1)[0]
+    assert 12 <= a <= 18 and 21 <= b <= 27
+    assert not any(r["kind"] == "swap" for r in rows) and not any(r["kind"] == "lost" for r in rows)
+
+
+def test_numbers_that_traded_clothes_after_a_crossing_are_called_a_swap():
+    f = facts_for(40, 2)
+    red, blue = colour(1), colour(9)
+    for i in range(40):
+        after = i >= 28            # from here the tracker follows the other body under each number
+        put(f, i, 0, 20 + 5 * i, 100, 70 + 5 * i, 300, blue if after else red)
+        put(f, i, 1, 220 - 5 * i, 100, 270 - 5 * i, 300, red if after else blue)
+    rows = tracks.audit(f)
+    assert kinds(rows, "swap", 1) == [(28, 39)] and kinds(rows, "swap", 2) == [(28, 39)]
+
+
+def test_a_person_who_jumps_across_the_screen_in_one_frame_is_flagged():
+    f = facts_for(20, 2)
+    for i in range(20):
+        put(f, i, 0, 20, 100, 70, 300, colour(1))
+        x = 400 if i >= 10 else 150
+        put(f, i, 1, x, 100, x + 50, 300, colour(9))
+    rows = tracks.audit(f)
+    assert kinds(rows, "swap", 2) and not kinds(rows, "swap", 1)
+    assert kinds(rows, "swap", 2)[0][0] in (9, 10)
+
+
+def test_missing_stretches_are_listed_per_person_and_one_dropout_frame_still_counts():
+    f = facts_for(30, 3)
+    for k in range(3):
+        for i in range(30):
+            put(f, i, k, 60 * k + 10, 100, 60 * k + 50, 300, colour(k))
+    f.seen[5:9, 1] = False
+    f.seen[20, 2] = False
+    rows = tracks.audit(f)
+    assert kinds(rows, "lost", 2) == [(5, 8)] and kinds(rows, "lost", 3) == [(20, 20)]
+    assert not kinds(rows, "lost", 1)
+
+
+def test_masks_survive_compression_and_the_describe_facts_are_exact():
+    h, w = 90, 120
+    mask = np.zeros((h, w), bool)
+    mask[20:80, 40:70] = True
+    image = np.zeros((h, w, 3), np.uint8)
+    image[..., 2] = 200
+    store = tracks.MaskStore(3, 2, h, w)
+    store.put(1, 2, mask)
+    assert (store.get(1, 2) == mask).all() and not store.get(0, 0).any()
+    box, foot, area, hist = tracks.describe(image, mask)
+    assert box == (40, 20, 70, 80) and area == 60 * 30 and foot[1] == 80 and 40 <= foot[0] <= 70
+    assert hist[2].argmax() == 200 * tracks.BINS // 256 and abs(hist[2].sum() - 1) < 1e-5
+
+
+def test_mask_store_round_trips_through_a_file(tmp_path):
+    store = tracks.MaskStore(4, 2, 30, 40)
+    rng = np.random.default_rng(1)
+    expect = {}
+    for person in range(2):
+        for frame in range(4):
+            mask = rng.random((30, 40)) > .5
+            expect[person, frame] = mask
+            store.put(person, frame, mask)
+    store.save(tmp_path / "masks.npz")
+    loaded = tracks.MaskStore.load(tmp_path / "masks.npz")
+    assert all((loaded.get(p, f) == m).all() for (p, f), m in expect.items())
+
+
+def test_a_mask_too_small_to_be_a_person_is_not_recorded():
+    f = facts_for(2, 1)
+    mask = np.zeros((50, 50), bool)
+    mask[10:12, 10:12] = True
+    assert not tracks.record(f, 0, 0, np.zeros((50, 50, 3), np.uint8), mask, 100)
+    assert not f.seen.any()
+
+
+def test_crop_window_follows_the_person_and_keeps_even_sizes():
+    box = np.zeros((30, 4))
+    for i in range(30):
+        box[i] = (100 + 4 * i, 50, 140 + 4 * i, 250)
+    origins, size, scale, out = crops.window(box, np.ones(30, bool))
+    assert size[0] % 8 == 0 and size[1] % 8 == 0 and out[0] % 8 == 0 and out[1] % 8 == 0
+    assert 2.5 < scale < 3.5            # a 200 px person grows to about 600 px
+    centres = origins[:, 0] + size[0] / 2
+    assert abs(centres[15] - (box[15, 0] + box[15, 2]) / 2) < 6
+    assert (np.diff(centres) > 0).all()
+
+
+def test_neighbours_outside_the_person_mask_turn_grey():
+    image = np.full((100, 100, 3), 30, np.uint8)
+    mask = np.zeros((100, 100), bool)
+    mask[30:70, 40:60] = True
+    out = crops.isolate(image, mask, (20, 10), (64, 88), (64, 88), 3)
+    assert abs(int(out[40, 30, 0]) - 30) <= 2                 # inside the person: untouched
+    assert abs(int(out[2, 2, 0]) - crops.GREY) <= 2 and abs(int(out[80, 60, 0]) - crops.GREY) <= 2
+    inner = crops.interior(mask)
+    assert 40 <= inner[0] <= 60 and 30 <= inner[1] <= 70
+
+
+@pytest.fixture(scope="module")
+def tiny_clip(tmp_path_factory):
+    try:
+        ffmpeg = find_media_tool("ffmpeg")
+    except FileNotFoundError:
+        pytest.skip("FFmpeg is needed")
+    path = tmp_path_factory.mktemp("crop") / "clip.mp4"
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=192x108:r=30:d=0.4", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", str(path)], env=paths.child_env(), check=True, timeout=30)
+    return path
+
+
+def test_one_clip_per_person_has_the_same_frame_count_and_a_click_inside_the_person(tiny_clip, tmp_path):
+    n, h, w = 12, 108, 192
+    f = facts_for(n, 2)
+    store = tracks.MaskStore(n, 2, h, w)
+    for i in range(n):
+        for k, x in ((0, 30), (1, 120)):
+            mask = np.zeros((h, w), bool)
+            mask[20:100, x + i:x + i + 24] = True
+            store.put(k, i, mask)
+            put(f, i, k, x + i, 20, x + i + 24, 100, colour(k))
+    info = {"width": w, "height": h, "frames": n, "rate": "30"}
+    calls = []
+    specs = crops.build(tiny_clip, info, f, store, [0, 1], {0: tmp_path / "p1.mp4", 1: tmp_path / "p2.mp4"}, 3,
+                        advance=lambda done, total: calls.append((done, total)))
+    assert calls[-1] == (n, n)
+    for k in (0, 1):
+        spec = specs[k]
+        probe = subprocess.run([find_media_tool("ffprobe"), "-v", "error", "-count_frames", "-select_streams", "v:0",
+                                "-show_entries", "stream=nb_read_frames,width,height", "-of", "json", str(tmp_path / f"p{k + 1}.mp4")],
+                               capture_output=True, env=paths.child_env(), check=True, timeout=30)
+        stream = json.loads(probe.stdout)["streams"][0]
+        assert int(stream["nb_read_frames"]) == n and stream["width"] == spec["width"] and stream["height"] == spec["height"]
+        assert 0 < spec["click"][0] < 1 and 0 < spec["click"][1] < 1
+        assert spec["held"] == 0
+
+
+def test_a_hidden_person_keeps_the_last_mask_for_a_while_then_goes_grey(tiny_clip, tmp_path):
+    n, h, w = 12, 108, 192
+    f = facts_for(n, 1)
+    store = tracks.MaskStore(n, 1, h, w)
+    for i in range(n):
+        if i < 4:
+            mask = np.zeros((h, w), bool)
+            mask[20:100, 60:90] = True
+            store.put(0, i, mask)
+            put(f, i, 0, 60, 20, 90, 100, colour(1))
+    info = {"width": w, "height": h, "frames": n, "rate": "30"}
+    specs = crops.build(tiny_clip, info, f, store, [0], {0: tmp_path / "p1.mp4"}, 0)
+    assert specs[0]["held"] == n - 4
+
+
+def camera_world(f, cx, cy, eye, pitch):
+    return dict(f=f, cx=cx, cy=cy, eye=eye, pitch_deg=np.degrees(pitch))
+
+
+def test_floor_and_pixel_agree_in_both_directions():
+    f, cx, cy, eye, pitch = 914., 640., 360., 1.5, .12
+    xy = np.array([[0., 4.], [-2., 7.], [3., 11.]])
+    uv = stage.floor_to_pixel(xy, f, cx, cy, eye, pitch)
+    assert np.allclose(stage.pixel_to_floor(uv, f, cx, cy, eye, pitch), xy, atol=1e-9)
+
+
+def test_the_stage_recovers_camera_height_tilt_and_where_people_stand():
+    W, H = 1280, 720
+    f, cx, cy = stage.FOCAL_PER_WIDTH * W, W / 2, H / 2
+    eye, pitch = 1.55, .10
+    ground = np.array([[-2.5, 4.5], [0., 6.5], [2.2, 8.5], [-1., 10.5]])
+    n = 40
+    box = np.zeros((n, 4, 4))
+    foot = np.zeros((n, 4, 2))
+    seen = np.ones((n, 4), bool)
+    for k, (x, y) in enumerate(ground):
+        feet = stage.floor_to_pixel(np.array([x, y]), f, cx, cy, eye, pitch)
+        head = stage.floor_to_pixel(np.array([x, y]), f, cx, cy, eye, pitch, z=1.7)
+        left = stage.floor_to_pixel(np.array([x - .22, y]), f, cx, cy, eye, pitch)
+        right = stage.floor_to_pixel(np.array([x + .22, y]), f, cx, cy, eye, pitch)
+        box[:, k] = (left[0], head[1], right[0], feet[1])
+        foot[:, k] = feet
+    S = np.repeat(np.eye(3)[None], n, 0)
+    info = stage.geometry(S, box, foot, seen, W, H, 1.7)
+    assert not info["fallback"]
+    assert abs(info["eye"] - eye) < .08 and abs(info["pitch_deg"] - np.degrees(pitch)) < 1.2
+    where = stage.positions(S, foot, info)
+    assert np.abs(where[0] - ground).max() < .25
+
+
+def test_people_at_one_depth_fall_back_to_a_stated_guess_instead_of_a_wild_fit():
+    W, H = 1280, 720
+    n = 30
+    box = np.zeros((n, 3, 4))
+    foot = np.zeros((n, 3, 2))
+    for k in range(3):
+        box[:, k] = (100 + 300 * k, 200, 160 + 300 * k, 600)
+        foot[:, k] = (130 + 300 * k, 600)
+    S = np.repeat(np.eye(3)[None], n, 0)
+    info = stage.geometry(S, box, foot, np.ones((n, 3), bool), W, H, 1.7)
+    assert info["fallback"] and info["eye"] == stage.FALLBACK_HEIGHT and info["pitch_deg"] == 0
+    assert np.isfinite(stage.positions(S, foot, info)).all()
+
+
+def test_camera_motion_is_taken_out_of_the_floor_points():
+    S = np.array([np.eye(3), [[1, 0, 10], [0, 1, 0], [0, 0, 1]]], float)
+    where = stage.to_ref(S[:, None], np.array([[[100., 300.]], [[110., 300.]]]))
+    assert np.allclose(where[0], where[1]) or np.allclose(where[1], [[120., 300.]])
+
+
+def standing(T, n):
+    """World rotations of the rest pose for n frames and the hips at rest height."""
+    rot = R.quat_from_mat(T.rest_R)
+    root = np.tile(T.rest_head[0], (n, 1))
+    return np.tile(rot, (n, 1, 1)), root
+
+
+def refined_for(T, n, planted=None):
+    rot, root = standing(T, n)
+    cam = np.tile(np.eye(4), (n, 1, 1))
+    cam[:, :3, :3] = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)      # looks along +Y
+    return {"rot_w": rot, "root_w": root, "T_wc": cam, "conf": np.ones(n),
+            "planted": np.zeros((n, 2), bool) if planted is None else planted}
+
+
+def test_a_person_without_planted_feet_is_placed_exactly_on_every_frame():
+    T = sk.load_target("mannequin26")
+    n = 30
+    base = np.c_[np.linspace(0, 3, n), np.linspace(5, 6, n)]
+    got, report = compose.place(T, refined_for(T, n), base, np.ones(n, bool), np.zeros(n))
+    assert got["q_local"].shape == (n, 26, 4) and got["hips_loc"].shape == (n, 3)
+    assert np.allclose(got["root"][:, :2], base)                      # frame i stands where frame i was seen
+    assert report["filled_frames"] == 0 and report["unseen_frames"] == 0
+
+
+def test_the_body_turns_by_the_difference_of_the_two_views():
+    T = sk.load_target("mannequin26")
+    n = 20
+    base = np.tile([2., 5.], (n, 1))
+    _, report = compose.place(T, refined_for(T, n), base, np.ones(n, bool), np.zeros(n))
+    want = np.degrees(np.arctan2(5, 2) - np.pi / 2)
+    assert abs(report["turn_deg"][0] - want) < .6 and abs(report["turn_deg"][1] - want) < .6
+
+
+def test_planted_feet_stop_sliding_when_the_seen_floor_point_wobbles():
+    T = sk.load_target("mannequin26")
+    n = 30
+    rng = np.random.default_rng(3)
+    base = np.tile([1., 6.], (n, 1)) + rng.normal(0, .03, (n, 2))
+    planted = np.zeros((n, 2), bool)
+    planted[5:25] = True
+    got, report = compose.place(T, refined_for(T, n, planted), base, np.ones(n, bool), np.zeros(n))
+    assert report["slid_over_1cm_before"] > 5
+    assert report["slid_over_1cm"] == 0 and report["worst_slide_m"] < .01
+    assert got["root"][:, 2].min() >= T.rest_head[0][2] - .2
+
+
+def test_frames_where_the_person_is_hidden_and_doubtful_are_filled_from_good_ones():
+    T = sk.load_target("mannequin26")
+    n = 30
+    refined = refined_for(T, n)
+    refined["conf"][10:14] = .1
+    hidden = np.zeros(n)
+    hidden[9:16] = .8
+    base = np.tile([0., 6.], (n, 1))
+    _, report = compose.place(T, refined, base, np.ones(n, bool), hidden)
+    assert report["filled"] == [[10, 13]] and report["hidden_frames"] == 7
+    _, again = compose.place(T, refined_for(T, n), base, np.ones(n, bool), hidden)
+    assert again["filled"] == []                    # hidden but well converted: kept as is
+
+
+def test_unseen_frames_are_always_filled_and_listed():
+    T = sk.load_target("mannequin26")
+    n = 20
+    seen = np.ones(n, bool)
+    seen[8:11] = False
+    _, report = compose.place(T, refined_for(T, n), np.tile([0., 6.], (n, 1)), seen, np.ones(n))
+    assert report["filled"] == [[8, 10]] and report["unseen_frames"] == 3
+
+
+def test_someone_nearer_covers_the_person_behind():
+    box = np.zeros((1, 2, 4))
+    box[0, 0] = (100, 100, 200, 300)          # behind (foot line 300)
+    box[0, 1] = (150, 150, 250, 400)          # nearer (foot line 400)
+    seen = np.ones((1, 2), bool)
+    assert abs(compose.covered(box, seen, 0)[0] - .5 * 150 / 200) < 1e-9
+    assert compose.covered(box, seen, 1)[0] == 0
+    seen[0, 1] = False
+    assert compose.covered(box, seen, 1)[0] == 1          # not seen counts as fully hidden
+
+
+def test_smoothing_helpers_keep_straight_lines_and_bridge_gaps():
+    x = np.linspace(0, 10, 40)
+    assert np.allclose(util.gauss(x, 3)[15:25], x[15:25], atol=1e-6)
+    ok = np.ones(10, bool)
+    ok[3:6] = False
+    assert np.allclose(util.fill(np.arange(10.), ok), np.arange(10.))
+    assert util.spans([0, 1, 1, 0, 1]) == [[1, 2], [4, 4]]
+
+
+def test_storage_grows_by_what_each_finished_person_keeps_not_by_a_full_job():
+    frames = 300
+    assert group_job_bytes(frames, 1) == job_bytes(frames)
+    assert group_job_bytes(frames, 5) - group_job_bytes(frames, 4) == person_bytes(frames)
+    extra = group_job_bytes(frames, 9) - job_bytes(frames)
+    assert extra == 8 * person_bytes(frames) and extra < job_bytes(frames) / 10      # not nine full jobs
+    assert MAX_PEOPLE == 9
+
+
+def _candidates():
+    """A person 40 wide and 100 tall at x 30..70, y 10..110: torso only, torso and thighs, whole body."""
+    masks = np.zeros((3, 120, 200), bool)
+    masks[0, 10:50, 30:70] = True
+    masks[1, 10:110, 30:70] = True
+    masks[2, 10:80, 30:70] = True
+    return masks
+
+
+def test_the_whole_body_candidate_wins_over_the_confident_torso_when_it_holds_the_click_and_nobody_else():
+    masks = _candidates()
+    ious = [0.89, 0.08, 0.82]                       # SAM 2 is least sure of the whole body (blur, partly hidden)
+    assert seed.whole_person(masks, ious, [(50, 30), (150, 60)], [1, 0]) == 1
+
+
+def test_a_candidate_that_swallows_another_picked_person_is_not_the_whole_person():
+    masks = _candidates()
+    masks[1, 10:110, 30:170] = True                 # the large candidate also covers the neighbour at x=150
+    assert seed.whole_person(masks, [0.89, 0.08, 0.82], [(50, 30), (150, 60)], [1, 0]) == 2
+
+
+def test_a_candidate_that_is_most_of_the_frame_or_does_not_contain_the_best_one_is_ignored():
+    masks = _candidates()
+    masks[1] = False
+    masks[1, 0:110, 0:200] = True                   # the background
+    assert seed.whole_person(masks, [0.89, 0.5, 0.2], [(50, 30)], [1]) == 2      # not the background, the next best
+    masks = _candidates()
+    masks[2] = False
+    masks[2, 60:110, 80:120] = True                 # elsewhere: does not hold the click
+    masks[1] = False
+    assert seed.whole_person(masks, [0.89, 0.3, 0.2], [(50, 30)], [1]) == 0

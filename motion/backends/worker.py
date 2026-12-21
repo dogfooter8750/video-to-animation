@@ -15,6 +15,9 @@ from ..probe import offline
 from . import FrameIssue
 
 
+GROUP_STAGES = ("find", "gprompt", "gtrack", "gscene", "gstage")
+
+
 def checked_sources(*names):
     for name in names:
         if models.source_state(models.source_dir(name), PINS["sources"][name]) != "ready":
@@ -50,9 +53,33 @@ def peak_mib():
 
 
 def run(request, progress, report):
-    from ..jobs import Job
     folder = Path(request["folder"])
     stage = request["stage"]
+    if stage in GROUP_STAGES:
+        # Several people: these steps work on the job folder itself, not on one pipeline job.
+        from . import people
+        if stage == "gtrack":
+            import torch
+            from .compat import torchscript
+            dtype = precision(torch, "track")
+            torch.backends.cudnn.fp32_precision = "ieee"
+            torch.cuda.reset_peak_memory_stats()
+            report.update(precision=str(dtype), torch=str(torch.__version__))
+            try:
+                started = time.monotonic()
+                with torchscript(torch):
+                    report.update(people.track(request, progress, torch, dtype))
+                torch.cuda.synchronize()
+                report["compute_s"] = round(time.monotonic() - started, 3)
+            except torch.cuda.OutOfMemoryError:
+                report["error"] = "memory"
+            finally:
+                report.update(allocated_mib=round(torch.cuda.max_memory_allocated() / 2**20, 2),
+                              reserved_mib=round(torch.cuda.max_memory_reserved() / 2**20, 2))
+        else:
+            report.update(people.STEPS[stage](request, progress))
+        return
+    from ..jobs import Job
     base = folder / "pipeline"
     names = Job.list_ids(base)
     if not names and stage == "prompt":

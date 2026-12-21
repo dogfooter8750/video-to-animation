@@ -1,0 +1,368 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+# AGPL section 7 additional permission for specified Meta components. See NOTICE.
+"""A job with several people: one at a time, one failure at a time, one stage at the end."""
+import io
+import shutil
+import threading
+import time
+import zipfile
+
+import pytest
+
+from motion import paths, sessions
+from motion.group import MAX_PEOPLE, layout
+from motion.models import atomic_json, digest
+from motion.paths import group_job_bytes
+from test_sessions import RIGHTS, movie, running  # noqa: F401  (movie is a fixture)
+
+POINTS = [[.2, .4], [.5, .4], [.8, .4]]
+GROUP = {"frame": 0, "points": POINTS}
+
+
+@pytest.fixture(autouse=True)
+def disk(monkeypatch, tmp_path):
+    monkeypatch.setenv("VTA_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(sessions, "remaining", lambda _: 30 * paths.GIB)
+
+
+class FakeGroup:
+    """Writes what the real worker steps write, so the job logic is tested without a GPU."""
+
+    def __init__(self):
+        self.calls = []
+        self.fail = {}                  # person number -> exception for the convert step
+        self.lost = set()               # people the people step cannot crop
+        self.running = 0
+        self.overlap = False
+        self.hold = None                # (person number, Event): block that person's convert
+        self.entered = threading.Event()
+        self.selections = []
+        self.found = [{"box": [.1, .1, .3, .9], "point": [.2, .4], "score": .9}]
+
+    def number(self, folder):
+        return int(folder.name[1:]) if folder.name.startswith("p") and folder.name[1:].isdigit() else 0
+
+    def process(self, stage, folder, run, selection, progress, cancel):
+        who = self.number(folder)
+        self.calls.append((stage, who))
+        if stage in ("track", "convert"):
+            self.selections.append((who, dict(selection)))
+        if self.running:
+            self.overlap = True
+        self.running += 1
+        try:
+            getattr(self, "do_" + stage)(folder, run, selection, progress, cancel, who)
+        finally:
+            self.running -= 1
+
+    def do_find(self, folder, run, selection, progress, cancel, who):
+        atomic_json(folder / "find.json", {"frame": selection["frame"], "clip": digest(folder / "clip.mp4"),
+                                           "people": self.found})
+
+    def do_people(self, folder, run, selection, progress, cancel, who):
+        group = folder / "group"
+        group.mkdir(exist_ok=True)
+        progress(1, 2, "people")
+        people = {}
+        for k in range(len(selection["points"])):
+            if k + 1 in self.lost:
+                people[str(k + 1)] = {"state": "failed", "error": "lost", "frame": selection["frame"]}
+                continue
+            child = layout.person_dir(folder, k)
+            child.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(folder / "clip.mp4", child / "clip.mp4")
+            atomic_json(child / "clip.json", {"sha256": digest(child / "clip.mp4"), "width": 192, "height": 108,
+                                              "frames": 24, "rate": "30", "fps": 30.0, "seconds": .8})
+            people[str(k + 1)] = {"state": "ok", "click": [.5, .5], "width": 192, "height": 108}
+        atomic_json(group / "scene.json", {"anchor": 0, "people": people, "stage": {}})
+        atomic_json(group / "track.json", {"warnings": [{"kind": "cross", "person": 1, "start": 3, "end": 8},
+                                                         {"kind": "swap", "person": 2, "start": 9, "end": 12},
+                                                         {"kind": "other", "person": 2, "start": 0, "end": 1}]})
+        progress(2, 2, "people")
+
+    def do_track(self, folder, run, selection, progress, cancel, who):
+        progress(1, 2)
+
+    def do_convert(self, folder, run, selection, progress, cancel, who):
+        if self.hold and self.hold[0] == who:
+            self.entered.set()
+            while not self.hold[1].is_set():
+                if cancel.wait(.02):
+                    return
+        progress(1, 2)
+        if who in self.fail:
+            raise self.fail[who]
+        runs = folder / "pipeline" / run
+        for name in ("m1/mask/00000.png", "m2/raw-sam3dbody.npz", "m2/parts/a.bin", "m5/motion.fbx", "m1/masks.npz"):
+            (runs / name).parent.mkdir(parents=True, exist_ok=True)
+            (runs / name).write_bytes(b"x" * 64)
+        (runs / "m3").mkdir(parents=True, exist_ok=True)
+        (runs / "m3" / "refined.json").write_bytes(b"{}")
+        (runs / "m3" / "refined.npz").write_bytes(b"npz")
+        (runs / "m3" / "notes.txt").write_bytes(b"gone")
+        shutil.copyfile(paths.ROOT / "assets/mannequin/mannequin.fbx", folder / "motion.fbx")
+        (folder / "inplace.fbx").write_bytes((folder / "motion.fbx").read_bytes() + bytes([who]))
+        (folder / "contacts.json").write_bytes(b"[]")
+        (folder / "terms.txt").write_bytes(b"Test data only")
+        (folder / "scratch.bin").write_bytes(b"y" * 32)
+        atomic_json(folder / "draft.json", {"engine": {"commercial_ok": True, "license_snapshot": "terms.txt"}})
+        atomic_json(folder / "verified.json", {
+            "run": run, "ok": True, "clip": digest(folder / "clip.mp4"), "terms": digest(folder / "terms.txt"),
+            "draft": digest(folder / "draft.json"), "preview": "missing",
+            "files": {"motion": digest(folder / "motion.fbx"), "inplace": digest(folder / "inplace.fbx"),
+                      "contacts": digest(folder / "contacts.json")}})
+        progress(2, 2)
+
+    def do_stage(self, folder, run, selection, progress, cancel, who):
+        progress(1, 2, "stage")
+        shutil.copyfile(paths.ROOT / "assets/mannequin/mannequin.fbx", folder / "stage.fbx")
+        shutil.copyfile(folder / "clip.mp4", folder / "compare.mp4")
+        atomic_json(folder / "group" / "stage.json", {
+            "preview": "rendered", "verify": {"max_head_err_m": 1e-5, "bone_len_dev_m": 0, "key_count": 24},
+            "people": {"1": {"filled": [[4, 6]]}, "2": {"filled": []}}})
+        self.stage_people = selection["done"]
+        progress(2, 2, "export")
+
+
+def start(api, movie, rights=True):
+    key = api.create(movie)
+    prefix = "jobs/" + key + "/"
+    if rights:
+        api.call(prefix + "rights", RIGHTS)
+    return key, prefix, api.app.sessions.jobs / key
+
+
+def test_people_are_converted_one_after_another_and_published_with_one_stage(tmp_path, movie):
+    fake = FakeGroup()
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        view = api.call(prefix + "select", GROUP)
+        assert view["group"]["count"] == 3 and view["group"]["points"] == POINTS and view["group"]["frame"] == 0
+        done = api.wait(key, "done")
+        assert fake.calls == [("people", 0), ("track", 1), ("convert", 1), ("track", 2), ("convert", 2),
+                              ("track", 3), ("convert", 3), ("stage", 0)]
+        assert not fake.overlap and fake.stage_people == [0, 1, 2]
+        group = done["group"]
+        assert group["step"] == "done" and group["current"] is None and group["failed"] == []
+        assert [p["state"] for p in group["people"]] == ["done"] * 3
+        assert all(sorted(p["files"]) == ["contacts", "inplace", "motion"] for p in group["people"])
+        # swap and crossing doubts from numbering, a stretch filled in by the stage step, nothing unknown
+        kinds = sorted((w["kind"], w["person"], w["start"], w["end"]) for w in group["warnings"])
+        assert kinds == [("cross", 1, 3, 8), ("filled", 1, 4, 6), ("swap", 2, 9, 12)]
+        names = set(done["files"])
+        assert names == {"stage", "all", "compare"} | {f"p{n}-{k}" for n in (1, 2, 3) for k in ("motion", "inplace", "contacts")}
+        assert done["views"] == ["compare"]
+        for n in (1, 2, 3):
+            body = api.call(prefix + f"files/p{n}-inplace")
+            assert body == (layout.person_dir(root, n - 1) / "inplace.fbx").read_bytes()
+        assert api.call(prefix + "files/stage").startswith(b"Kaydara")
+        with zipfile.ZipFile(io.BytesIO(api.call(prefix + "files/all"))) as bundle:
+            assert sorted(bundle.namelist()) == sorted(["stage.fbx"] + [f"p{n}-{f}" for n in (1, 2, 3)
+                                                                          for f in ("motion.fbx", "inplace.fbx", "contacts.json")])
+            assert bundle.read("p2-inplace.fbx") == (layout.person_dir(root, 1) / "inplace.fbx").read_bytes()
+        # each finished person's selection is the ordinary single person one, on their own crop
+        for who, selection in fake.selections:
+            assert selection == {"frame": 0, "point": [.5, .5], "exclude": [], "preview": False}
+
+
+def test_a_finished_person_keeps_only_the_files_that_matter(tmp_path, movie):
+    with running(tmp_path, FakeGroup()) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        api.wait(key, "done")
+        child = layout.person_dir(root, 0)
+        assert sorted(p.name for p in child.iterdir()) == sorted(
+            ["clip.mp4", "clip.json", "motion.fbx", "inplace.fbx", "contacts.json", "verified.json", "draft.json",
+             "terms.txt", "pipeline"])
+        run = layout.run_dir(child)
+        assert sorted(p.name for p in run.iterdir()) == ["m3"]
+        assert sorted(p.name for p in (run / "m3").iterdir()) == ["refined.json", "refined.npz"]
+
+
+def test_one_person_failing_is_reported_at_once_and_the_others_go_on(tmp_path, movie):
+    fake = FakeGroup()
+    fake.fail[2] = sessions.TrackingIssue("occluded", 7)
+    gate = threading.Event()
+    fake.hold = (3, gate)
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        assert fake.entered.wait(8)
+        middle = api.call("jobs/" + key)                     # person 3 is converting; person 2 failed a moment ago
+        assert middle["state"] == "running" and middle["group"]["current"] == 3
+        assert [(p["state"], p["error"], p["frame"]) for p in middle["group"]["people"]] == [
+            ("done", None, None), ("failed", "occluded", 7), ("running", None, None)]
+        assert middle["group"]["failed"] == [2]
+        gate.set()
+        done = api.wait(key, "done")
+        assert fake.stage_people == [0, 2]
+        assert done["group"]["failed"] == [2] and done["group"]["retryable"] == [2]
+        assert set(done["files"]) == {"stage", "all", "compare"} | {f"p{n}-{k}" for n in (1, 3) for k in ("motion", "inplace", "contacts")}
+        api.call(prefix + "files/p2-motion", status=403)
+        with zipfile.ZipFile(io.BytesIO(api.call(prefix + "files/all"))) as bundle:
+            assert not any(name.startswith("p2-") for name in bundle.namelist())
+
+
+def test_retry_converts_only_the_failed_people_and_makes_a_new_stage(tmp_path, movie):
+    fake = FakeGroup()
+    fake.fail[2] = RuntimeError("private diagnostic")
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        first = api.wait(key, "done")
+        assert first["group"]["people"][1]["error"] == "processing" and "private diagnostic" not in str(first)
+        fake.fail.clear()
+        fake.calls.clear()
+        api.call(prefix + "retry", {})
+        second = api.wait(key, "done")
+        assert fake.calls == [("track", 2), ("convert", 2), ("stage", 0)] and fake.stage_people == [0, 1, 2]
+        assert second["group"]["failed"] == [] and len(second["files"]) == 3 + 9
+        api.call(prefix + "retry", {}, 409)                  # nothing left to retry
+
+
+def test_a_person_who_cannot_be_cropped_is_reported_and_cannot_be_retried(tmp_path, movie):
+    fake = FakeGroup()
+    fake.lost.add(2)
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        done = api.wait(key, "done")
+        assert done["group"]["people"][1]["state"] == "failed" and done["group"]["people"][1]["error"] == "lost"
+        assert done["group"]["failed"] == [2] and done["group"]["retryable"] == []
+        assert ("convert", 2) not in fake.calls and fake.stage_people == [0, 2]
+        api.call(prefix + "retry", {}, 409)
+
+
+def test_when_everyone_fails_the_job_fails_with_the_first_reason(tmp_path, movie):
+    fake = FakeGroup()
+    for n in (1, 2, 3):
+        fake.fail[n] = sessions.TrackingIssue("lost", 4)
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        failed = api.wait(key, "failed")
+        assert failed["error"] == "lost" and failed["group"]["failed"] == [1, 2, 3]
+        assert ("stage", 0) not in fake.calls and failed["files"] == []
+
+
+def test_canceled_job_resumes_without_redoing_finished_people(tmp_path, movie):
+    fake = FakeGroup()
+    gate = threading.Event()
+    fake.hold = (2, gate)
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        assert fake.entered.wait(8)
+        api.call(prefix + "cancel", {})
+        api.wait(key, "canceled")
+        states = [p["state"] for p in api.call("jobs/" + key)["group"]["people"]]
+        assert states == ["done", "running", "waiting"]
+        fake.hold = None
+        fake.calls.clear()
+        api.call(prefix + "resume", {})
+        api.wait(key, "done")
+        assert fake.calls == [("track", 2), ("convert", 2), ("track", 3), ("convert", 3), ("stage", 0)]
+
+
+def test_a_new_selection_starts_over_and_a_single_person_selection_leaves_the_group(tmp_path, movie):
+    fake = FakeGroup()
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        api.wait(key, "done")
+        old = layout.person_dir(root, 2)
+        assert old.is_dir()
+        api.call(prefix + "select", {"frame": 0, "points": POINTS[:2]})
+        api.wait(key, "done")
+        assert not old.exists()
+        assert api.call("jobs/" + key)["group"]["count"] == 2
+
+
+def test_picked_points_are_checked(tmp_path, movie):
+    with running(tmp_path, FakeGroup()) as api:
+        key, prefix, root = start(api, movie)
+        for bad in ({"frame": 0, "points": [[.5, .5]]},                             # one person is the ordinary request
+                    {"frame": 0, "points": [[.1 * i + .05, .5] for i in range(MAX_PEOPLE + 1)]},
+                    {"frame": 0, "points": [[.5, .5], [.51, .51]]},                   # the same person clicked twice
+                    {"frame": 0, "points": [[.5, .5], [2, .5]]},
+                    {"frame": 0, "points": [[.5, .5], [True, .5]]},
+                    {"frame": 24, "points": POINTS},
+                    {"frame": 0, "points": POINTS, "exclude": []},
+                    {"frame": 0, "points": POINTS, "trial": True},
+                    {"frame": 0, "points": "all"}):
+            api.call(prefix + "select", bad, 400)
+        nine = {"frame": 0, "points": [[.1 * i + .05, .5] for i in range(MAX_PEOPLE)]}
+        api.call(prefix + "select", nine)
+        assert api.wait(key, "done")["group"]["count"] == MAX_PEOPLE
+
+
+def test_the_find_button_suggests_people_without_changing_the_job(tmp_path, movie):
+    fake = FakeGroup()
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        before = api.call("jobs/" + key)
+        found = api.call(prefix + "find", {"frame": 3})
+        assert found == {"frame": 3, "people": fake.found}
+        assert fake.calls == [("find", 0)] and api.call("jobs/" + key) == before
+        api.call(prefix + "find", {"frame": 99}, 400)
+        api.call(prefix + "find", {"frame": 3, "extra": 1}, 400)
+        fake.found = [{"box": [0, 0, 2, 1], "point": [.5, .5], "score": .5}]
+        api.call(prefix + "find", {"frame": 3}, 403)
+
+
+def test_find_needs_the_local_backend(tmp_path, movie):
+    with running(tmp_path, None) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "find", {"frame": 0}, 503)
+        api.call(prefix + "select", GROUP, 503)
+
+
+def test_the_space_a_group_needs_grows_by_what_each_person_keeps(tmp_path, movie, monkeypatch):
+    with running(tmp_path, FakeGroup()) as api:
+        key, prefix, root = start(api, movie)
+        space = api.call("jobs/" + key)["space"]
+        assert group_job_bytes(24, 5) == space["need"] + 4 * space["per_person"]
+        monkeypatch.setattr(sessions, "remaining", lambda _: group_job_bytes(24, 2) + 1)
+        api.call(prefix + "select", GROUP)
+        failed = api.wait(key, "failed")
+        assert failed["error"] == "disk" and failed["group"]["current"] is None
+
+
+def test_a_job_that_is_still_running_cannot_be_reselected_or_deleted(tmp_path, movie):
+    fake = FakeGroup()
+    gate = threading.Event()
+    fake.hold = (1, gate)
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        assert fake.entered.wait(8)
+        api.call(prefix + "select", GROUP, 409)
+        api.call(prefix + "delete", {"confirm": True}, 409)
+        gate.set()
+        api.wait(key, "done")
+
+
+def test_downloads_follow_the_rights_gate_and_reject_changed_files(tmp_path, movie):
+    with running(tmp_path, FakeGroup()) as api:
+        key, prefix, root = start(api, movie, rights=False)
+        api.call(prefix + "select", GROUP)
+        done = api.wait(key, "done")
+        assert done["files"] == []
+        api.call(prefix + "files/all", status=403)
+        api.call(prefix + "rights", RIGHTS)
+        assert api.call(prefix + "files/p1-motion").startswith(b"Kaydara")
+        path = layout.person_dir(root, 0) / "motion.fbx"
+        previous = path.read_bytes()
+        path.write_bytes(b"changed")
+        api.call(prefix + "files/p1-motion", status=403)
+        assert "p1-motion" not in api.call("jobs/" + key)["files"]
+        path.write_bytes(previous)
+        zipped = root / "all.zip"
+        zipped.write_bytes(b"changed")
+        api.call(prefix + "files/all", status=403)
+        for name in ("p0-motion", "p10-motion", "p1-draft"):
+            api.call(prefix + "files/" + name, status=403)                  # a name that is not a person's file
+        for name in ("P1-motion", "p1-motion.fbx"):
+            api.call(prefix + "files/" + name, status=404)

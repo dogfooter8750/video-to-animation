@@ -3,7 +3,7 @@
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
 import {example} from "./sample.js";
-import {clamp, fit, move, sampleFrames} from "./stage.mjs";
+import {clamp, fit, move, palette, sampleFrames} from "./stage.mjs";
 
 const $ = id => document.getElementById(id);
 const position = (el, point) => {
@@ -74,6 +74,11 @@ export class Player {
     this.video.onended = () => this.pause();
     this.video.onpause = () => {if (this.playing && !this.demo) this.pause()};
     $("target").onkeydown = e => {
+      if (["Backspace","Delete"].includes(e.key) && this.dropped) {
+        e.preventDefault();
+        this.dropped();
+        return;
+      }
       if (!arrowKeys.includes(e.key)) return;
       e.preventDefault();
       this.pause();
@@ -90,6 +95,11 @@ export class Player {
       this.chosen(this.frame, this.pointer.slice());
       if (!e.detail) $("target").focus();
     };
+  }
+
+  // Displayed size of the picture, so pins can be hit by distance in pixels.
+  size() {
+    return [$("target").clientWidth || 1,$("target").clientHeight || 1];
   }
 
   fit() {
@@ -115,6 +125,7 @@ export class Player {
     this.pointer = [.5,.5];
     position($("cursor"), this.pointer);
     this.pins(null);
+    this.boxes(null);
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = null;
     for (const media of [this.video,this.scanner]) {
@@ -208,13 +219,45 @@ export class Player {
     this.selection = selection;
     $("pins").replaceChildren();
     if (!selection) return;
-    [selection.point,...selection.exclude].forEach((point,i) => {
+    selection.points.forEach((point,i) => {
       const pin = document.createElement("span");
-      pin.className = i ? "pin negative" : "pin";
+      pin.className = "pin num";
+      pin.style.setProperty("--c",palette[i % palette.length]);
+      pin.textContent = String(i + 1);
+      position(pin,point);
+      $("pins").append(pin);
+    });
+    selection.exclude.forEach(point => {
+      const pin = document.createElement("span");
+      pin.className = "pin negative";
       position(pin,point);
       $("pins").append(pin);
     });
     $("pins").hidden = this.frame !== selection.frame;
+  }
+
+  // Boxes from the automatic search. A box is "on" while a pick lies inside it.
+  boxes(found, selection) {
+    this.found = found;
+    $("boxes").replaceChildren();
+    if (!found) return;
+    for (const {box,point} of found.people) {
+      const el = document.createElement("span");
+      const at = selection ? selection.points.findIndex(p =>
+        p[0] >= box[0] && p[0] <= box[2] && p[1] >= box[1] && p[1] <= box[3]) : -1;
+      el.className = at < 0 ? "box off" : "box";
+      el.dataset.on = String(at >= 0);
+      if (at >= 0) el.style.setProperty("--c",palette[at % palette.length]);
+      const badge = document.createElement("em");
+      badge.textContent = at < 0 ? "+" : String(at + 1);
+      el.append(badge);
+      el.style.left = box[0] * 100 + "%";
+      el.style.top = box[1] * 100 + "%";
+      el.style.width = (box[2] - box[0]) * 100 + "%";
+      el.style.height = (box[3] - box[1]) * 100 + "%";
+      $("boxes").append(el);
+    }
+    $("boxes").hidden = this.frame !== found.frame;
   }
 
   draw(seconds) {
@@ -225,6 +268,7 @@ export class Player {
     $("seek").setAttribute("aria-valuetext",this.t("frame",{n:this.frame+1}));
     $("now").textContent = clock(seconds);
     $("pins").hidden = this.frame !== this.selection?.frame;
+    $("boxes").hidden = this.frame !== this.found?.frame;
     const slots = [...$("frames").children];
     const nearest = Math.round(this.frame * (slots.length-1) / Math.max(1,this.frames-1));
     slots.forEach((el,i) => {

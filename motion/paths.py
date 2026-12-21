@@ -50,6 +50,22 @@ def job_bytes(frames: int) -> int:
     return 15 * GIB + 60 * 1024 * 1024 + frames * FRAME_BYTES
 
 
+# Several people are converted one after another and each finished person's working files are deleted, so the peak is
+# one person's working set (`job_bytes`) plus what every finished person keeps: two FBX files, the contacts record, the
+# solved motion for the stage, and a cropped clip of the person.
+PERSON_FIXED_BYTES = 32 * 1024 * 1024
+PERSON_FRAME_BYTES = 192 * 1024
+
+
+def person_bytes(frames: int) -> int:
+    """What each person beyond the first adds to the space a job needs."""
+    return PERSON_FIXED_BYTES + frames * PERSON_FRAME_BYTES
+
+
+def group_job_bytes(frames: int, people: int) -> int:
+    return job_bytes(frames) + max(0, people - 1) * person_bytes(frames)
+
+
 def env_python(group: str) -> Path:
     return home() / "env" / group / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 

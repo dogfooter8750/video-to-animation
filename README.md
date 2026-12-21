@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later | Copyright 2026 dogfooter and contributors | AGPL section 7(b) attribution applies. See NOTICE. -->
 # Video to Animation
 
-한 사람의 동작을 영상에서 읽어 휴머노이드 FBX로 만드는 로컬 도구입니다. **현재 개발판**은 PC에서 인물을 추적하고 3D 자세를 추정한 뒤, 이동 포함·제자리 FBX를 만듭니다. 모델이 없어도 **예제 열기**로 두 동작을 함께 재생하고 기본 마네킹을 받을 수 있습니다.
+영상 속 한 사람 또는 여러 사람(최대 9명)의 동작을 읽어 휴머노이드 FBX로 만드는 로컬 도구입니다. **현재 개발판**은 PC에서 인물을 추적하고 3D 자세를 추정한 뒤, 이동 포함·제자리 FBX를 사람마다 만듭니다. 여러 명이면 원래 대형대로 한 무대에 모은 FBX도 함께 만듭니다. 모델이 없어도 **예제 열기**로 두 동작을 함께 재생하고 기본 마네킹을 받을 수 있습니다.
+
+A local tool that reads the motion of one person, or of several people in the same clip (up to 9), and turns it into humanoid FBX files: one pair per person, plus one stage FBX that keeps their original formation.
 
 ## 영상 준비와 저장 위치
 
 **파일 선택**으로 영상을 열거나 화면에 끌어 놓으면 이 PC의 작업 폴더에 사본을 저장합니다. **주소로 받기**를 누르면 해당 사이트와 이동한 대상에 이 PC에서 직접 요청합니다. 다운로드와 이용이 허용된 영상만 사용하세요. 사이트 주소, 재생목록, 로그인이 필요한 페이지는 지원하지 않습니다.
 
-시작과 끝을 바꿨다면 **구간 적용**을 누르세요. 미리보기에서 따라갈 사람을 클릭하세요. 키보드로는 Tab으로 영상에 들어가 방향키로 표시를 옮기고 Enter로 고릅니다. Shift와 방향키를 함께 누르면 크게 움직입니다. 다른 사람이 겹친다면 **다른 사람 제외**를 누르고 같은 장면에서 그 사람을 고르세요.
+시작과 끝을 바꿨다면 **구간 적용**을 누르세요. 미리보기에서 따라갈 사람을 클릭하세요. 키보드로는 Tab으로 영상에 들어가 방향키로 표시를 옮기고 Enter로 고릅니다. Shift와 방향키를 함께 누르면 크게 움직입니다. 다른 사람이 겹친다면 **다른 사람 제외**를 누르고 같은 장면에서 그 사람을 고르세요. 여러 명을 한 번에 변환하려면 아래 [여러 사람 변환](#여러-사람-변환--several-people)을 보세요.
 
 - 공인 IP로 연결되는 HTTPS(443) 영상 직링크만 받습니다. 자동 이동은 최대 3회, 이동을 포함해 분당 12회까지 허용합니다. 주소, 인증 정보와 원래 파일 이름을 작업 기록에 저장하지 않습니다.
 - 영상은 최대 512 MiB, 5분, 긴 쪽 4096픽셀, 전체 4096 × 2160픽셀까지 받습니다. MP4·MOV·WebM·Matroska의 일반 영상 트랙을 FFmpeg로 확인합니다. 전송 120초, 검사 45초, 구간 준비 120초 제한이 있어 큰 파일은 먼저 잘라 주세요.
@@ -19,6 +21,22 @@
 완료 후에는 원본과 동작을 나란히 재생해 확인하세요. 영상의 출처와 이용 권한을 확인하면 FBX 두 개와 접지·이동 경로 등을 담은 JSON을 저장할 수 있습니다. Blender로 두 FBX를 다시 읽어 프레임 수, 재생 속도, 뼈 위치 오차 1 mm 이내를 확인합니다. 실제 자세 추정에는 오류가 있을 수 있으니 특히 가려진 팔과 발, 빠른 회전을 확인하세요. 요청 형식과 파일 제공 조건은 [로컬 API](docs/local-api.md)에 정리했습니다.
 
 **보정 확인 구간**을 펼치고 항목을 선택하면 해당 구간의 첫 장으로 이동합니다. 마네킹 렌더링에 실패하면 가능한 경우 뼈대 비교 영상을 보여 줍니다. 검증이 끝난 FBX와 JSON은 저장할 수 있습니다. Blender와 그래픽 환경을 확인한 뒤 **미리보기만 다시 만들기**를 누르면 추적과 자세 추정, FBX 내보내기를 건너뜁니다.
+
+## 여러 사람 변환 / Several people
+
+**고르기** 첫 장면(또는 원하는 프레임)에서 변환할 사람을 차례로 누르면 번호 핀이 붙습니다(1번, 2번, …). 이미 놓은 핀이나 칩의 ✕를 누르거나 Backspace를 누르면 빠집니다. 키보드로는 영상에서 방향키로 움직이고 Enter로 넣습니다. 최대 9명이며 화면에 현재 인원이 보입니다. **자동으로 사람 찾기**는 그 장면에서 사람을 찾아 상자로 보여 주고, 상자를 누르면 넣고 뺍니다. 두 방법은 같은 선택 목록을 씁니다. 한 명만 고르면 이전과 똑같이 한 사람 변환입니다.
+
+**변환** 사람마다 번호를 끝까지 이어 붙입니다. 같은 영상에서 SAM 2가 모든 사람을 함께 따라가고, 사람끼리 지나가거나 가려져도 번호가 서로 바뀌지 않았는지 따로 검사합니다. 의심스러운 구간은 작업 기록과 결과 화면에 **확인 구간**으로 남습니다. 그다음 사람마다 그 사람만 남긴 잘린 영상(나머지는 회색)을 만들어, 한 사람 변환을 **차례로** 실행합니다. 동시에 돌리지 않으므로 GPU 메모리는 한 사람 몫이면 됩니다. 진행 표시는 "3명 중 2번째"처럼 나오고, 한 사람이 실패해도 나머지는 계속 처리합니다. 실패한 사람과 이유는 바로 화면에 알리고, 모두 끝난 뒤 **실패한 사람만 다시**를 누르면 그 사람들만 다시 돌립니다.
+
+**무대에 모으기** 사람마다 원래 영상의 위치·방향·시간(원본 프레임 번호 기준)대로 한 무대에 놓습니다. 카메라가 움직였다면 배경 움직임으로 추정해 보정하고, 바닥은 평평하며 렌즈 화각은 가로 폭의 0.714배 초점거리라고 가정합니다. 사람마다 발 접지를 따로 고정합니다. 완전히 가려진 구간은 앞뒤 자세를 이어 채우고 결과 화면에 표시합니다.
+
+**결과** 사람마다 이동 포함·제자리 FBX와 접지 JSON, 모두가 한 파일에 든 `stage.fbx`(사람마다 `Person<번호>` 뼈대, Z축 위, X축 오른쪽, Y축 카메라 반대쪽, 미터), 원본과 마네킹 무대를 나란히 보여 주는 비교 영상, **모두 받기 (ZIP)** 한 개가 나옵니다. 권리 확인과 검증은 한 사람 변환과 같습니다. Blender로 각 FBX를 다시 읽어 1 mm 이내를 확인합니다.
+
+**저장 공간** 한 사람이 끝나면 그 사람의 중간 파일을 곧바로 지우고 FBX와 접지 기록, 풀어 낸 동작, 잘린 영상만 남깁니다. 그래서 필요한 공간은 사람 수에 비례하지 않고 "한 사람 몫 + (인원 − 1) × (약 32 MiB + 프레임당 192 KiB)"입니다. 시작하기 전에 화면에 필요한 공간을 보여 주고, 부족하면 시작하지 않습니다. 시간은 한 사람 변환에 걸리는 시간이 사람 수만큼 더해집니다. 먼저 3~5초 구간으로 시험하세요.
+
+**한계** 사람이 오래 가려지거나 서로 크게 겹치면 해당 구간은 놓치거나 앞뒤 자세로 채웁니다. 옷과 체형이 비슷한 사람이 지나가면 번호가 바뀔 수 있으니 확인 구간을 꼭 보세요. 장면이 바뀌면(컷) 이어 붙이지 못합니다. 화면 밖으로 나가는 사람, 앉거나 눕는 사람, 카메라가 크게 흔들리거나 확대되는 영상은 바닥 위치가 부정확합니다. 한 번에 최대 9명이며, 사람 모두 같은 장면에서 골라야 합니다. 결과는 추정이므로 가려진 팔과 발을 직접 확인하세요.
+
+**English.** Click each person on the preview to pin them (numbered 1, 2, …); click a pin, its chip ✕ or press Backspace to remove one, and use **find people** to get boxes for everyone on that frame. Up to 9 people. One pick works exactly as before. All picked people are tracked together with SAM 2 and the tool audits the track numbers for swaps when people cross or hide each other; doubtful spans appear in the job record and on the results page. Each person is then cropped (everyone else greyed out) and converted one after another, never at the same time, with progress like "2 of 3". One failed person does not stop the others; you can re-run only the failed ones afterwards. People are placed on one stage by their original position, heading and frame number (camera motion is estimated from the background; the floor is assumed flat and the focal length is assumed to be 0.714 × the frame width), with planted feet locked per person. You get per-person root-motion and in-place FBX plus contact JSON, one `stage.fbx` with every person (armature `Person<n>`; Z up, X right, Y away from the camera, metres), a side-by-side preview video, and one ZIP with everything. Finished people delete their intermediate files at once, so disk need is one person's working set plus about 32 MiB + 192 KiB per frame for each extra person. Limits: long occlusions, heavy overlap, similar clothing, cuts, people leaving the frame, and large camera motion reduce accuracy; check the marked spans. See [local API](docs/local-api.md) for requests.
 
 ## 시작하기
 

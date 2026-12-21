@@ -5,6 +5,9 @@
 export const phases = ["prepare", "track", "convert", "smooth", "verify", "preview"];
 export const active = job => ["queued", "running", "canceling"].includes(job?.state);
 export const modes = ["ko", "en", "ja", "zh-Hant"];
+export const maxPeople = 9;
+export const palette = ["#e04d52", "#57b866", "#f5d147", "#9e70db", "#47c2db", "#f58fc2", "#9aa0a6", "#f0933b", "#a3b341"];
+export const groupPhases = ["people", "persons", "stage", "export"];
 
 export function preferred(languages) {
   for (const code of languages) {
@@ -62,4 +65,79 @@ export function sampleFrames(count, slots) {
 
 export function canSave(job, name) {
   return job?.state === "done" && job.confirmed === true && job.files.includes(name);
+}
+
+// Several people. A single pick keeps the original request, so older servers and tests see no change.
+export const groupOf = job => (job?.group && job.group.count > 1 ? job.group : null);
+
+export function request(selection, trial = false) {
+  const {frame, points, exclude} = selection;
+  if (points.length > 1) return {frame, points};
+  const single = {frame, point: points[0], exclude};
+  return trial ? {...single, trial: true} : single;
+}
+
+// Distance in screen pixels, so a pin is as easy to hit on a phone as on a desktop.
+export function nearest(points, point, size, radius = 18) {
+  let best = -1, close = radius * radius;
+  points.forEach((p, i) => {
+    const d = ((p[0] - point[0]) * size[0]) ** 2 + ((p[1] - point[1]) * size[1]) ** 2;
+    if (d <= close) [best, close] = [i, d];
+  });
+  return best;
+}
+
+export const inBox = (box, point) => point[0] >= box[0] && point[0] <= box[2] && point[1] >= box[1] && point[1] <= box[3];
+
+// The smallest box wins where boxes overlap, so a person in front stays reachable.
+export function boxHit(people, point) {
+  let best = -1, area = Infinity;
+  people.forEach(({box}, i) => {
+    const size = (box[2] - box[0]) * (box[3] - box[1]);
+    if (inBox(box, point) && size < area) [best, area] = [i, size];
+  });
+  return best;
+}
+
+export function picks(points, point, {size, people = [], max = maxPeople}) {
+  const pin = nearest(points, point, size);
+  if (pin >= 0) return {points: points.filter((_, i) => i !== pin), change: "remove"};
+  const box = boxHit(people, point);
+  if (box >= 0) {
+    const inside = points.findIndex(p => inBox(people[box].box, p));
+    if (inside >= 0) return {points: points.filter((_, i) => i !== inside), change: "remove"};
+    point = people[box].point;
+  }
+  return points.length >= max ? {points, change: "full"} : {points: [...points, point], change: "add"};
+}
+
+export function foundPeople(data, frame) {
+  const unit = n => Number.isFinite(n) ? clamp(n) : null;
+  const people = (Array.isArray(data?.people) ? data.people : []).slice(0, 24).flatMap(row => {
+    const box = Array.isArray(row?.box) ? row.box.map(unit) : [];
+    const point = Array.isArray(row?.point) ? row.point.map(unit) : [];
+    return box.length === 4 && point.length === 2 && !box.includes(null) && !point.includes(null) &&
+      box[2] > box[0] && box[3] > box[1] ? [{box, point}] : [];
+  });
+  return {frame: Number.isInteger(data?.frame) ? data.frame : frame, people};
+}
+
+// Free space is compared with the first person's need plus a smaller amount for each extra one.
+export const groupNeed = (space, count) => space.need + Math.max(0, count - 1) * (space.per_person || 0);
+export const groupShort = (space, count) => !!space && groupNeed(space, count) > space.free;
+
+export function groupStep(group) {
+  const at = groupPhases.indexOf(group?.step);
+  return at < 0 ? groupPhases.length : at;
+}
+
+export const personFiles = (job, n) => ["motion", "inplace", "contacts"].map(name => `p${n}-${name}`)
+  .filter(name => job.files.includes(name));
+
+export function personWarnings(group, n) {
+  return (group.warnings || []).filter(row => row.person === n);
+}
+
+export function downloadName(name) {
+  return name === "all" ? "people.zip" : name.endsWith("contacts") ? name + ".json" : name + ".fbx";
 }

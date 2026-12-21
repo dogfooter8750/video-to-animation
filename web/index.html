@@ -71,6 +71,7 @@
             <div id="demo" class="duo" hidden></div>
             <button id="target" hidden data-label="keyboard" aria-describedby="selection-hint">
               <span id="cursor" aria-hidden="true"></span>
+              <span id="boxes" aria-hidden="true" hidden></span>
               <span id="pins" aria-hidden="true"></span>
             </button>
             <span id="left-tag" class="tag"></span>
@@ -112,6 +113,12 @@
               <button class="small" id="measure" data-t="measure"></button>
               <button class="small" id="trial" data-t="trial"></button>
             </div>
+            <div class="row" id="find-row" hidden>
+              <button class="small" id="find" data-t="find"></button>
+              <button class="small ghost" id="hide-boxes" data-t="hideBoxes" hidden></button>
+              <small id="find-note" role="status"></small>
+            </div>
+            <div class="row" id="chips" hidden></div>
             <div class="row actions">
               <span id="picked" role="status"></span>
               <button id="undo" class="ghost small" data-t="undo"></button>
@@ -136,11 +143,14 @@
             </div>
             <small id="usage" role="status" hidden></small>
             <small id="slow" class="alert" role="alert" data-t="slow" hidden></small>
+            <div class="alert" id="people-alert" role="alert" hidden></div>
+            <ol id="people-list" class="people" hidden></ol>
             <small data-t="stopInfo" id="stop-info"></small>
             <ol id="phases"></ol>
           </div>
           <div id="recover" class="control" hidden>
             <div class="alert" id="issue" hidden></div>
+            <ol id="people-fail" class="people" hidden></ol>
             <div class="row actions">
               <button id="resume" class="primary" data-t="resume"></button>
               <button id="shorten" data-t="shorten"></button>
@@ -174,6 +184,12 @@
               <label><input type="checkbox" id="confirmed"><span data-t="confirm"></span></label>
             </div>
             <small id="save-help" role="status"></small>
+            <table id="group-table" hidden><tbody></tbody></table>
+            <div class="row actions" id="group-downloads" hidden>
+              <button id="download-all" class="primary" data-t="downloadAll"></button>
+              <button id="download-stage"></button>
+              <button id="retry-people" hidden></button>
+            </div>
             <div class="row actions" id="downloads">
               <button id="motion" class="primary" data-t="motion"></button>
               <button id="inplace" data-t="inplace"></button>

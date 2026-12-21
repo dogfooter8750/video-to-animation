@@ -5,6 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {preferred, screenFor, rangeInfo, shorterRange, fit, move, sampleFrames, canSave} from "../web/stage.mjs";
+import {boxHit, downloadName, foundPeople, groupNeed, groupOf, groupShort, groupStep, inBox, maxPeople, nearest,
+  palette, personFiles, personWarnings, picks, request} from "../web/stage.mjs";
 
 test("language matching covers Taiwan and simplified browser preferences", () => {
   for (const code of ["zh-CN","zh-Hans","zh-TW","zh-Hant-HK"]) assert.equal(preferred([code]),"zh-Hant");
@@ -94,5 +96,120 @@ test("all languages include the same scene, memory and warning tokens", async ()
     const list = tokens(JSON.parse(await readFile(file,"utf8")));
     reference ??= list;
     assert.deepEqual(list,reference);
+  }
+});
+
+const size = [800, 450];
+
+test("one person keeps the original request and several people send their points", () => {
+  const one = {frame:3, points:[[.4,.5]], exclude:[[.41,.5]]};
+  assert.deepEqual(request(one), {frame:3, point:[.4,.5], exclude:[[.41,.5]]});
+  assert.deepEqual(request(one, true), {frame:3, point:[.4,.5], exclude:[[.41,.5]], trial:true});
+  const many = {frame:3, points:[[.2,.5],[.6,.5],[.8,.5]], exclude:[]};
+  assert.deepEqual(request(many), {frame:3, points:[[.2,.5],[.6,.5],[.8,.5]]});
+  assert.equal(maxPeople, 9);
+  assert.equal(palette.length, maxPeople);
+});
+
+test("a click adds a person, a click on a pin removes it, and the limit is nine", () => {
+  let points = [];
+  let result = picks(points, [.2,.5], {size});
+  assert.deepEqual(result, {points:[[.2,.5]], change:"add"});
+  points = result.points;
+  // 10 px away on a 800 px picture still hits the pin. 40 px away is a new person.
+  assert.equal(nearest(points, [.2125,.5], size), 0);
+  assert.equal(nearest(points, [.25,.5], size), -1);
+  result = picks(points, [.2125,.5], {size});
+  assert.deepEqual(result, {points:[], change:"remove"});
+  points = result.points;
+  for (let i = 0; i < 9; i++) points = picks(points, [+(.05 + i * .1).toFixed(2),.5], {size}).points;
+  assert.equal(points.length, 9);
+  assert.equal(picks(points, [.97,.1], {size}).change, "full");
+  assert.equal(picks(points, [.97,.1], {size}).points.length, 9);
+  // Removing frees a slot, and the order of the remaining people is kept.
+  const less = picks(points, [.05,.5], {size});
+  assert.equal(less.points.length, 8);
+  assert.deepEqual(less.points[0], [.15,.5]);
+});
+
+test("boxes from the search toggle the same list, and the smaller box wins", () => {
+  const people = [{box:[.1,.1,.5,.9], point:[.3,.5]}, {box:[.2,.3,.4,.7], point:[.3,.55]}];
+  assert.equal(boxHit(people, [.3,.5]), 1);
+  assert.equal(boxHit(people, [.12,.2]), 0);
+  assert.equal(boxHit(people, [.9,.9]), -1);
+  assert(inBox([0,0,1,1], [1,1]));
+  // A click in a box adds that box's own point.
+  let result = picks([], [.22,.32], {size, people});
+  assert.deepEqual(result, {points:[[.3,.55]], change:"add"});
+  // The same box again removes the pick that lies inside it, even when the click is elsewhere in the box.
+  result = picks(result.points, [.39,.68], {size, people});
+  assert.deepEqual(result, {points:[], change:"remove"});
+  // Picks made by hand count as "on" for the box that contains them, so the box click removes them.
+  assert.deepEqual(picks([[.15,.2]], [.3,.8], {size, people}), {points:[], change:"remove"});
+  // A box without a pick inside adds its point next to the existing ones.
+  assert.deepEqual(picks([[.9,.5]], [.3,.8], {size, people}), {points:[[.9,.5],[.3,.5]], change:"add"});
+});
+
+test("found people are sanitized and capped", () => {
+  const data = {frame:2, people:[{box:[.1,.1,.4,.9], point:[.2,.5], score:.9}, {box:[.5,.5,.4,.4], point:[.5,.5]},
+    {box:[.1,.1], point:[0,0]}, {box:[-1,0,2,1], point:[.5,.5]}, null, {box:["a",0,1,1], point:[0,0]}]};
+  const clean = foundPeople(data, 0);
+  assert.equal(clean.frame, 2);
+  assert.deepEqual(clean.people.map(p => p.box), [[.1,.1,.4,.9], [0,0,1,1]]);
+  assert.deepEqual(foundPeople({}, 5), {frame:5, people:[]});
+  const many = foundPeople({people:Array.from({length:40}, () => ({box:[0,0,1,1], point:[.5,.5]}))}, 0);
+  assert.equal(many.people.length, 24);
+});
+
+test("space for several people adds the smaller per-person need", () => {
+  const space = {need:16 * 1024 ** 3, per_person:512 * 1024 ** 2, free:17 * 1024 ** 3};
+  assert.equal(groupNeed(space, 1), space.need);
+  assert.equal(groupNeed(space, 5), space.need + 4 * space.per_person);
+  assert.equal(groupShort(space, 2), false);
+  assert.equal(groupShort(space, 4), true);
+  assert.equal(groupNeed({need:10, free:99}, 9), 10);
+  assert.equal(groupShort(null, 3), false);
+});
+
+test("group progress, files, warnings and download names", () => {
+  assert.equal(groupOf({group:{count:1}}), null);
+  assert.equal(groupOf({group:null}), null);
+  const group = {count:3, step:"persons", warnings:[{kind:"swap", person:2, start:1, end:4}, {kind:"filled", person:3, start:5, end:6}]};
+  assert.equal(groupOf({group}), group);
+  assert.equal(groupStep(group), 1);
+  assert.equal(groupStep({step:"people"}), 0);
+  assert.equal(groupStep({step:"done"}), 4);
+  assert.deepEqual(personWarnings(group, 2).map(row => row.kind), ["swap"]);
+  assert.deepEqual(personFiles({files:["p1-motion", "p1-contacts", "p2-inplace", "all"]}, 1), ["p1-motion", "p1-contacts"]);
+  assert.equal(downloadName("all"), "people.zip");
+  assert.equal(downloadName("stage"), "stage.fbx");
+  assert.equal(downloadName("p3-contacts"), "p3-contacts.json");
+  assert.equal(downloadName("contacts"), "contacts.json");
+  assert.equal(downloadName("motion"), "motion.fbx");
+});
+
+test("a group job with some failed people still opens the results, and none done opens recovery", () => {
+  assert.equal(screenFor({state:"done", group:{count:3, failed:[2]}}), "results");
+  assert.equal(screenFor({state:"failed", group:{count:3, failed:[1,2,3]}}), "recover");
+  const job = {state:"done", confirmed:true, files:["all", "stage", "p1-motion"]};
+  assert(canSave(job, "all") && canSave(job, "p1-motion") && !canSave(job, "p2-motion"));
+});
+
+test("people strings share tokens in every language", async () => {
+  const {readFile} = await import("node:fs/promises");
+  const keys = ["pickedPeople", "peopleSet", "convertPeople", "removePerson", "findDone", "groupSpace", "groupLowSpace",
+    "groupProgress", "groupFinding", "personRun", "personFailed", "personFailAlert", "personTag", "personFrame",
+    "groupPartial", "groupPartialHelp", "stageTag", "peopleWarn", "downloadStage", "retryFailed"];
+  const all = {};
+  for (const code of ["ko", "en", "ja", "zh-Hant"]) {
+    all[code] = JSON.parse(await readFile(new URL("../web/locales/" + code + ".json", import.meta.url), "utf8"));
+  }
+  for (const key of keys) {
+    const tokens = code => (all[code][key].match(/\{\w+\}/g) || []).sort();
+    for (const code of ["en", "ja", "zh-Hant"]) assert.deepEqual(tokens(code), tokens("ko"), key + " " + code);
+    assert.ok(tokens("ko").length > 0, key);
+  }
+  for (const code of Object.keys(all)) {
+    for (const key of ["peopleMax", "rangeHelp"]) assert.match(all[code][key], /9/, key + " " + code);
   }
 });

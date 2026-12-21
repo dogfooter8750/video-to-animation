@@ -215,4 +215,7 @@ def finish(job, request, progress):
         report["warning"] = {"kind": "occluded", "frame": lost[0]["start"]}
     # Commit FBX verification first. A renderer failure must not invalidate the bake.
     models.atomic_json(root / "verified.json", report)
+    if request["selection"].get("preview") is False:
+        # One person of several: the stage step draws everyone together, so a preview of this person alone is skipped.
+        return {**info, "preview": "missing"}
     return {**info, **publish_preview(job, request, progress, report, n)}

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import base64
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -503,6 +504,291 @@ def check_drop(browser, url, movie):
     print("Drop, pointer selection and missing backend", flush=True)
 
 
+GIB = 1024 ** 3
+POINTS = [[.2, .5], [.5, .5], [.8, .5]]
+WARNINGS = [{"kind": "swap", "person": 1, "start": 1, "end": 4}, {"kind": "filled", "person": 3, "start": 5, "end": 8}]
+FOUND = [{"box": [.05, .15, .3, .9], "point": [.17, .5], "score": .9},
+         {"box": [.4, .2, .6, .85], "point": [.5, .5], "score": .8},
+         {"box": [.7, .1, .95, .95], "point": [.82, .5], "score": .7}]
+
+
+def crowd(states=("done", "running", "waiting"), step="persons", current=2, warnings=()):
+    people = [{"n": i, "state": state, "error": "occluded" if state == "failed" else None,
+               "frame": 11 if state == "failed" else None,
+               "files": [f"p{i}-{kind}" for kind in ("motion", "inplace", "contacts")] if state == "done" else []}
+              for i, state in enumerate(states, 1)]
+    return {"count": len(people), "step": step, "current": current, "points": POINTS[:len(people)], "frame": 0,
+            "people": people, "warnings": list(warnings), "failed": [p["n"] for p in people if p["state"] == "failed"]}
+
+
+def crowd_view(group, **changes):
+    state = changes.pop("state", "running")
+    files = [name for person in group["people"] for name in person["files"]]
+    if state == "done":
+        files += ["stage", "all"]
+    return {"state": state, "stage": "convert", "phase": "convert", "done": 5, "total": 12, "error": None, "issue": None,
+            "files": files if state == "done" else [], "views": ["compare"] if state == "done" else [],
+            "group": group, "warnings": [], **changes}
+
+
+class FakePeople:
+    """The multi-person calls as the contract describes them. Everything else passes to the real server."""
+
+    def __init__(self, job_id, origin):
+        self.id, self.origin = job_id, origin
+        self.override, self.after_select, self.after_retry = None, None, None
+        self.calls, self.found = [], FOUND
+
+    def real(self, route):
+        return route.fetch(url=f"{self.origin}api/jobs/{self.id}", method="GET").json()
+
+    def merged(self, route):
+        return {**self.real(route), **(self.override or {})}
+
+    def handle(self, route, request):
+        tail = request.url.split(self.id, 1)[1].split("?")[0].lstrip("/")
+        body = request.post_data_json if request.method == "POST" else None
+        if request.method == "GET" and tail == "":
+            return route.fulfill(json=self.merged(route)) if self.override else route.fallback()
+        if tail.startswith("files/"):
+            name = tail[6:]
+            self.calls.append(("file", name))
+            data = b"PK-zip" if name == "all" else b"[]" if name.endswith("contacts") else b"Kaydara FBX Binary " + name.encode()
+            return route.fulfill(body=data, content_type="application/octet-stream")
+        if tail == "preview":
+            if body["view"] == "clip":
+                return route.fallback()
+            headers = {**request.headers, "origin": self.origin.rstrip("/"), "x-vta-request": "1"}
+            return route.fulfill(response=route.fetch(post_data='{"view":"clip"}', headers=headers))
+        self.calls.append((tail, body))
+        if tail == "select" and "points" in body:
+            self.override = self.after_select
+        elif tail == "retry":
+            self.override = self.after_retry
+        elif tail == "rights":
+            self.override = {**(self.override or {}), "confirmed": body["confirmed"], "kind": body["kind"]}
+        elif tail == "find":
+            return route.fulfill(json={"frame": body["frame"], "people": self.found})
+        return route.fulfill(json=self.merged(route))
+
+
+def spot(page, x, y):
+    target = page.locator("#target")
+    # The picture is resized when the chips or notes below it change. Measure after the layout settles.
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    box = target.bounding_box()
+    target.click(position={"x": x * box["width"], "y": y * box["height"]})
+
+
+def pins(page):
+    return page.locator("#pins .pin.num").all_inner_texts()
+
+
+def check_people(browser, url, movie, width):
+    """Pick, search, convert, fail one, finish, retry and reopen, with the screen contract only."""
+    ko = width > 700
+    context, page, errors, _ = open_page(browser, url, width, "ko-KR" if ko else "en-US")
+    try:
+        pick_file(page, movie)
+        job_id = context.request.get(url + "api/jobs").json()["jobs"][0]["id"]
+        fake = FakePeople(job_id, url)
+        page.route(re.compile(rf".*/api/jobs/{job_id}(/.*)?$"), fake.handle)
+        start_label = page.locator("#convert").inner_text()
+
+        # Numbered pins. A second click on a pin removes it. Chips remove too, and so do the keys.
+        for x in (.2, .5, .8):
+            spot(page, x, .5)
+        assert pins(page) == ["1", "2", "3"]
+        expect(page.locator("#chips button")).to_have_count(3)
+        expect(page.locator("#convert")).to_have_text("3명 변환 시작" if ko else "Convert 3 people")
+        expect(page.locator("#trial")).to_be_hidden()
+        expect(page.locator("#exclude")).to_be_disabled()
+        spot(page, .5, .5)
+        assert pins(page) == ["1", "2"]
+        page.locator("#chips button").first.click()
+        assert pins(page) == ["1"]
+        expect(page.locator("#target")).to_be_focused()
+        expect(page.locator("#convert")).to_have_text(start_label)
+        expect(page.locator("#trial")).to_be_visible()
+        expect(page.locator("#exclude")).to_be_enabled()
+        page.keyboard.press("Enter")
+        assert len(pins(page)) == 2
+        page.keyboard.press("Enter")
+        assert len(pins(page)) == 1
+        page.keyboard.press("Enter")
+        page.keyboard.press("Backspace")
+        assert len(pins(page)) == 1
+        page.keyboard.press("Backspace")
+        assert not pins(page)
+        expect(page.locator("#chips")).to_be_hidden()
+
+        # Nine at most. The tenth click says so and changes nothing.
+        grid = [(x, y) for y in (.2, .5, .8) for x in (.15, .5, .85)]
+        for x, y in grid:
+            spot(page, x, y)
+        assert pins(page) == [str(i) for i in range(1, 10)]
+        spot(page, .32, .35)
+        expect(page.locator("#error")).to_contain_text("9")
+        assert len(pins(page)) == 9
+        all_languages(page, "#selection")
+        page.click("#undo")
+        assert not pins(page)
+        expect(page.locator("#picked")).to_have_text("")
+
+        # The search shares the same list. Boxes toggle people, and a click elsewhere still adds one.
+        page.click("#find")
+        expect(page.locator("#boxes .box")).to_have_count(3)
+        assert fake.calls[-1] == ("find", {"frame": 0})
+        expect(page.locator("#find-note")).to_contain_text("3")
+        spot(page, .5, .3)
+        assert pins(page) == ["1"]
+        expect(page.locator("#boxes .box[data-on=true]")).to_have_count(1)
+        assert page.evaluate("document.querySelector('#pins .pin').style.left") == "50%"
+        spot(page, .58, .8)
+        assert not pins(page)
+        spot(page, .17, .5)
+        spot(page, .35, .85)
+        assert len(pins(page)) == 2
+        all_languages(page, "#selection")
+        page.click("#hide-boxes")
+        expect(page.locator("#boxes .box")).to_have_count(0)
+        page.click("#undo")
+
+        # Space grows by a small amount for every extra person and blocks the start when it is not there.
+        fake.override = {"space": {"need": 16 * GIB, "per_person": GIB // 2, "free": 17 * GIB, "temp_need": GIB,
+                                   "temp_free": 20 * GIB, "max_frames": 600}}
+        for x in (.15, .5):
+            spot(page, x, .5)
+        page.click("#space-check")
+        for x, y in ((.85, .5), (.3, .85)):
+            spot(page, x, y)
+        expect(page.locator("#space")).to_contain_text("GiB")
+        expect(page.locator("#convert")).to_be_disabled()
+        all_languages(page, "#selection")
+        page.locator("#chips button").last.click()
+        expect(page.locator("#space-row")).to_be_visible()
+        expect(page.locator("#convert")).to_be_enabled()
+        fake.override = None
+        page.click("#space-check")
+        expect(page.locator("#convert")).to_be_enabled()
+        page.click("#undo")
+
+        # One person still sends the old request. Several send their points, in order.
+        spot(page, .3, .5)
+        page.click("#convert")
+        wait(page, "#picked")
+        name, body = fake.calls[-1]
+        assert name == "select" and set(body) == {"frame", "point", "exclude"} and body["exclude"] == [], body
+        assert abs(body["point"][0] - .3) < .02 and abs(body["point"][1] - .5) < .02
+        spot(page, .7, .5)
+        fake.after_select = crowd_view(crowd())
+        page.click("#convert")
+        wait(page, "#people-list")
+        name, body = fake.calls[-1]
+        assert name == "select" and set(body) == {"frame", "points"} and len(body["points"]) == 2, body
+
+        # Progress: "3 of 5" style heading, one row per person, and the step list.
+        fake.override = crowd_view(crowd(("done", "running", "waiting")))
+        expect(page.locator("#title")).to_have_text("3명 중 2번째를 변환하고 있어요" if ko else "Converting person 2 of 3")
+        expect(page.locator("#people-list li")).to_have_count(3)
+        expect(page.locator("#people-list li.running progress")).to_have_js_property("value", 5)
+        expect(page.locator("#people-list li.done")).to_have_count(1)
+        expect(page.locator("#people-alert")).to_be_hidden()
+        expect(page.locator("#phases li[aria-current]")).to_have_text("한 명씩 변환" if ko else "Convert one by one")
+        assert page.locator("#phases li").count() == 4
+        all_languages(page, "#progress")
+
+        # One person fails: the alert names the person and the reason at once while the others go on.
+        fake.override = crowd_view(crowd(("done", "failed", "running"), current=3))
+        wait(page, "#people-alert")
+        expect(page.locator("#people-alert")).to_contain_text("2")
+        expect(page.locator("#people-alert")).to_contain_text("12" if ko else "Frame 12")
+        expect(page.locator("#people-list li.failed")).to_have_count(1)
+        expect(page.locator("#title")).to_have_text("3명 중 3번째를 변환하고 있어요" if ko else "Converting person 3 of 3")
+        assert page.locator("#stop").is_enabled()
+        all_languages(page, "#progress")
+
+        # Done with one failure: table, review list, stage tag, downloads behind the rights check.
+        group = crowd(("done", "failed", "done"), step="done", current=None, warnings=WARNINGS)
+        fake.override = crowd_view(group, state="done")
+        wait(page, "#group-table")
+        expect(page.locator("#group-table tbody tr")).to_have_count(3)
+        expect(page.locator("#group-table tr .bad")).to_have_count(1)
+        expect(page.locator("#title")).to_have_text("3명 중 2명을 변환했어요" if ko else "Converted 2 of 3 people")
+        expect(page.locator("#right-tag")).to_have_text("무대 · 마네킹 2명" if ko else "Stage · 2 mannequins")
+        expect(page.locator("#retry-people")).to_be_visible()
+        expect(page.locator("#download-all")).to_be_disabled()
+        assert page.locator("#downloads").is_hidden()
+        assert page.locator("#review-list button").count() == 2
+        page.locator("#review-list button").first.dispatch_event("click")
+        assert page.input_value("#seek") == "1"
+        all_languages(page, "#results")
+        page.select_option("#kind", "self_shot")
+        wait(page, "#confirmed:enabled")
+        page.check("#confirmed")
+        wait(page, "#download-all:enabled")
+        for name, shown in (("all", "people.zip"), ("stage", "stage.fbx")):
+            with page.expect_download() as event:
+                page.click(f"#download-{name}")
+            assert event.value.suggested_filename == shown
+            event.value.delete()
+        with page.expect_download() as event:
+            press(page, "button[data-file='p1-motion']")
+        assert event.value.suggested_filename == "p1-motion.fbx"
+        assert event.value.path().read_bytes().startswith(b"Kaydara")
+        event.value.delete()
+        with page.expect_download() as event:
+            page.click("button[data-file='p3-contacts']")
+        assert event.value.suggested_filename == "p3-contacts.json"
+        event.value.delete()
+        assert page.locator("button[data-file^='p2-']").count() == 0
+        assert [c for c in fake.calls if c[0] == "file"] == [("file", "all"), ("file", "stage"), ("file", "p1-motion"),
+                                                              ("file", "p3-contacts")]
+
+        # Only the failed person runs again, and the screen comes back to a finished set.
+        fake.after_retry = {**crowd_view(crowd(("done", "running", "done"), current=2)), "confirmed": True}
+        page.click("#retry-people")
+        assert fake.calls[-1] == ("retry", {})
+        expect(page.locator("#title")).to_have_text("3명 중 2번째를 변환하고 있어요" if ko else "Converting person 2 of 3")
+        fake.override = {**crowd_view(crowd(("done", "done", "done"), step="done", current=None, warnings=WARNINGS),
+                                      state="done"), "confirmed": True, "kind": "self_shot"}
+        wait(page, "#group-table")
+        expect(page.locator("#title")).to_have_text("3명 변환이 끝났어요" if ko else "Converted 3 people")
+        expect(page.locator("#retry-people")).to_be_hidden()
+        expect(page.locator("#download-all")).to_be_enabled()
+        all_languages(page, "#results")
+
+        # The page can be reopened from the job view alone, including after a total failure.
+        page.reload()
+        wait(page, "#opening")
+        press(page, "#recent")
+        wait(page, "#jobs .row button")
+        press(page, "#jobs .row button:first-child")
+        wait(page, "#group-table")
+        expect(page.locator("#group-table tbody tr")).to_have_count(3)
+        expect(page.locator("#download-stage")).to_contain_text("3")
+        fake.override = {**crowd_view(crowd(("failed", "failed", "failed"), step="persons", current=None),
+                                      state="failed"), "error": "processing"}
+        page.reload()
+        wait(page, "#opening")
+        press(page, "#recent")
+        press(page, "#jobs .row button:first-child")
+        wait(page, "#people-fail")
+        expect(page.locator("#people-fail li")).to_have_count(3)
+        all_languages(page, "#recover")
+        press(page, "#reselect")
+        wait(page, "#target")
+        assert pins(page) == ["1", "2", "3"]
+        expect(page.locator("#convert")).to_have_text("3명 변환 시작" if ko else "Convert 3 people")
+        assert not errors, errors
+        print("People: pins, search, progress, failure, results, retry, reopen", width, flush=True)
+    except Exception:
+        print("At failure", width, page.locator("body").inner_text()[:900], errors, flush=True)
+        raise
+    finally:
+        context.close()
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="stage-") as name, \
             patch.dict(os.environ, dict(TEMP=name, TMP=name, VTA_HOME=name, VTA_JOBS_DIR=name)):
@@ -527,6 +813,9 @@ def main():
                     for width in (1440, 390):
                         check_locales(browser, url, width)
                         workflow(browser, url, movie, backend, width)
+                with local_server(root / "people", movie, ScreenBackend()) as url:
+                    for width in (1440, 390):
+                        check_people(browser, url, movie, width)
                 with local_server(root / "local", movie, None) as url:
                     check_drop(browser, url, movie)
             finally:

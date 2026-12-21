@@ -18,7 +18,8 @@ import time
 from typing import Protocol
 
 from .models import atomic_json, digest
-from .paths import FRAME_BYTES, ROOT, job_bytes, remaining, work_root
+from .group import MAX_PEOPLE
+from .paths import FRAME_BYTES, ROOT, job_bytes, person_bytes, remaining, work_root
 from .transfer import Downloader, Limits, Problem, transfer
 from .web_media import inspect_video, interval, number, prepare, preview_video, read, regular
 
@@ -37,6 +38,14 @@ OUTPUTS = {
     "contacts": ("contacts.json", "application/json"),
     "compare": ("compare.mp4", "video/mp4"),
 }
+# Several people: one FBX with everyone, and one ZIP of every file. A one person job never has these.
+STAGE_OUTPUTS = {
+    "stage": ("stage.fbx", "application/octet-stream"),
+    "all": ("all.zip", "application/zip"),
+}
+KNOWN = {**OUTPUTS, **STAGE_OUTPUTS}
+PERSON_FILE = re.compile(r"p([1-9])-(motion|inplace|contacts)")
+MIN_GAP = 0.02   # picked points closer than this (share of the frame) are one person clicked twice
 ACTIVE = {"queued", "running", "canceling"}
 ISSUES = {"cut", "occluded", "lost"}
 WARNING_GROUPS = {
@@ -55,7 +64,7 @@ def space(root, frames):
     free, temp = remaining(root), remaining(Path(tempfile.gettempdir()))
     fit = min((free - job_bytes(0)) // FRAME_BYTES, temp // FRAME_BYTES)
     return {"need": job_bytes(frames), "free": free, "temp_need": frames * FRAME_BYTES, "temp_free": temp,
-            "max_frames": max(0, min(600, fit))}
+            "max_frames": max(0, min(600, fit)), "per_person": person_bytes(frames)}
 
 
 def review_ranges(rows, n):
@@ -82,7 +91,7 @@ def review_ranges(rows, n):
 def output_name(root, name):
     if name == "compare" and read(root, "verified.json").get("preview") == "sticks":
         return "sticks.mp4"
-    return OUTPUTS[name][0]
+    return KNOWN[name][0]
 
 
 class TrackingIssue(Problem):
@@ -185,7 +194,7 @@ def verified(root, doc):
             and export_gate(draft, root)[0]):
         raise Problem("unverified", 403)
     files = report["files"]
-    if not isinstance(files, dict) or not files or not files.keys() <= OUTPUTS.keys():
+    if not isinstance(files, dict) or not files or not files.keys() <= KNOWN.keys():
         raise Problem("unverified", 403)
     return files
 
@@ -215,6 +224,8 @@ class Sessions:
         self.lock = threading.RLock()
         self.receiving = set()
         self.previewing = set()
+        self.finding = set()
+        self.digests = {}
         self.stop = threading.Event()
         self.pending = queue.Queue()
         self.active = {}
@@ -343,7 +354,10 @@ class Sessions:
             safe["available"] = self.backend is not None
             if safe["frames"]:
                 safe["space"] = space(root, safe["frames"])
-            safe.update(files=[], warnings=[], preview=None)
+            safe.update(files=[], warnings=[], preview=None, group=None)
+            group = data.get("group")
+            if group:
+                safe["group"] = self.group_view(root, data, group)
             if data["state"] == "done":
                 try:
                     files = verified(root, data)
@@ -360,10 +374,46 @@ class Sessions:
                         safe["issue"] = issue(warning.get("kind"), warning.get("frame"), data["frames"])
                     if safe["confirmed"]:
                         safe["files"] = [name for name, sha in files.items()
-                                         if digest(regular(root, output_name(root, name))) == sha]
+                                         if self.hashed(regular(root, output_name(root, name))) == sha]
+                        if group and isinstance(report.get("group"), dict):
+                            names = self.person_files(root, report["group"])
+                            safe["files"] += [f"p{n}-{key}" for n, key in names]
+                            for row in safe["group"]["people"]:
+                                row["files"] = [key for n, key in names if n == row["n"]]
                 except (OSError, ValueError, TypeError, KeyError, Problem):
                     pass
             return safe
+
+    def hashed(self, path):
+        """A file's digest, reused while its size and modification time are unchanged (a ZIP is hashed on every poll otherwise)."""
+        info = path.stat()
+        mark = (str(path), info.st_size, info.st_mtime_ns)
+        if mark not in self.digests:
+            if len(self.digests) > 256:
+                self.digests.clear()
+            self.digests[mark] = digest(path)
+        return self.digests[mark]
+
+    def person_files(self, root, report):
+        """`(person number, kind)` of every per-person file that still matches the record that was verified."""
+        from .group import layout
+        found = []
+        for number, row in report["people"].items():
+            for key, name in (("motion", "motion.fbx"), ("inplace", "inplace.fbx"), ("contacts", "contacts.json")):
+                folder = layout.person_dir(root, int(number) - 1)
+                if self.hashed(regular(folder, name)) == row[key]:
+                    found.append((int(number), key))
+        return found
+
+    def group_view(self, root, data, group):
+        from .group import flow
+        return {"count": group["count"], "step": group["step"], "current": group["current"], "points": group["points"],
+                "frame": data["selection"]["frame"],
+                "people": [{"n": p["n"], "state": p["state"], "error": p["error"], "frame": p["frame"], "files": []}
+                           for p in group["people"]],
+                "warnings": group.get("warnings", [])[:64],
+                "failed": [p["n"] for p in group["people"] if p["state"] == "failed"],
+                "retryable": flow.retryable(root, group)}
 
     def recent(self):
         items = []
@@ -394,7 +444,7 @@ class Sessions:
                 fields(payload, ("confirm",))
                 if payload["confirm"] is not True:
                     raise Problem("confirm")
-                if state in ACTIVE or key in self.active or key in self.previewing:
+                if state in ACTIVE or key in self.active or key in self.previewing or key in self.finding:
                     raise Problem("busy", 409)
                 # folder() and get() verified the local directory, ID and session record.
                 if root.parent != self.jobs or root.resolve() != root or root.is_symlink():
@@ -403,10 +453,10 @@ class Sessions:
                 return {"deleted": True}
             if name == "range":
                 fields(payload, ("start", "end"))
-                if state in ACTIVE or key in self.active or key in self.previewing:
+                if state in ACTIVE or key in self.active or key in self.previewing or key in self.finding:
                     raise Problem("busy", 409)
                 span = interval(read(root, "upload.json"), **payload)
-                for field in ("selection", "frames", "fps", "width", "height", "clip_hash", "trial", "trial_pending"):
+                for field in ("selection", "group", "frames", "fps", "width", "height", "clip_hash", "trial", "trial_pending"):
                     doc.pop(field, None)
                 doc["range"] = span
                 (root / "rights.json").unlink(missing_ok=True)
@@ -419,6 +469,9 @@ class Sessions:
                     raise Problem("rights")
                 atomic_json(root / "rights.json", payload)
             elif name == "select":
+                if isinstance(payload, dict) and "points" in payload:
+                    self.select_group(key, doc, root, state, payload)
+                    return self.view(key)
                 fields(payload, ("frame", "point"), ("exclude", "trial"))
                 if type(payload.get("trial", False)) is not bool:
                     raise Problem("fields")
@@ -427,6 +480,7 @@ class Sessions:
                 n, excluded = payload["frame"], payload.get("exclude", [])
                 if type(n) is not int or not 0 <= n < doc["frames"] or not isinstance(excluded, list) or len(excluded) > 8:
                     raise Problem("point")
+                doc.pop("group", None)
                 doc["selection"] = {"point": coordinates(payload["point"]), "frame": n,
                                     "exclude": [coordinates(x) for x in excluded]}
                 stage = "track"
@@ -463,6 +517,17 @@ class Sessions:
                     del self.active[key]
                 stopped = "done" if doc["stage"] == "preview" else "canceled"
                 self.save(key, doc, state=stopped if state == "queued" else "canceling")
+            elif name == "retry":
+                fields(payload, ())
+                from .group import flow
+                group = doc.get("group")
+                again = flow.retryable(root, group) if group else []
+                if state not in ("done", "failed") or not again or key in self.active:
+                    raise Problem("state", 409)
+                for p in group["people"]:
+                    if p["n"] in again:
+                        p.update(state="waiting", error=None, frame=None)
+                self.enqueue(key, doc, "track")
             elif name == "resume":
                 fields(payload, ())
                 if state not in ("failed", "canceled", "interrupted"):
@@ -471,6 +536,64 @@ class Sessions:
             else:
                 raise Problem("missing", 404)
             return self.view(key)
+
+    def select_group(self, key, doc, root, state, payload):
+        """Several people on one frame: `{"frame": n, "points": [[x, y], ...]}`, two to MAX_PEOPLE points."""
+        from .group import flow
+        fields(payload, ("frame", "points"))
+        points, n = payload["points"], payload["frame"]
+        if state not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
+            raise Problem("state", 409)
+        if type(n) is not int or not 0 <= n < doc["frames"] or not isinstance(points, list) \
+                or not 2 <= len(points) <= MAX_PEOPLE:
+            raise Problem("point")
+        points = [coordinates(point) for point in points]
+        for i, a in enumerate(points):
+            if any(max(abs(a[0] - b[0]), abs(a[1] - b[1])) < MIN_GAP for b in points[:i]):
+                raise Problem("point")
+        if self.backend is None:
+            raise Problem("backend_unavailable", 503)
+        if key in self.active or key in self.previewing or key in self.finding:
+            raise Problem("busy", 409)
+        flow.reset(root)
+        doc["selection"] = {"frame": n, "points": points}
+        doc["group"] = flow.new_state(doc["selection"])
+        self.enqueue(key, doc, "track")
+
+    def find(self, key, payload):
+        """Suggest the people on one frame (boxes and a click point each), for the find button. Nothing is stored in the job."""
+        fields(payload, ("frame",))
+        with self.lock:
+            doc, root = self.get(key), folder(self.jobs, key)
+            n = payload["frame"]
+            if self.backend is None:
+                raise Problem("backend_unavailable", 503)
+            if doc["state"] not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
+                raise Problem("state", 409)
+            if type(n) is not int or not 0 <= n < doc["frames"]:
+                raise Problem("point")
+            if key in self.active or key in self.finding or len(self.finding) >= 1 or self.stop.is_set():
+                raise Problem("busy", 409)
+            if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:
+                raise Problem("clip_changed", 409)
+            self.finding.add(key)
+        try:
+            (root / "find.json").unlink(missing_ok=True)
+            self.backend.process("find", root, doc.get("run") or "find", {"frame": n}, lambda *args, **kwargs: None,
+                                 threading.Event())
+            data = read(root, "find.json")
+            if data.get("frame") != n or data.get("clip") != doc["clip_hash"] or not isinstance(data.get("people"), list):
+                raise Problem("unverified", 403)
+            people = []
+            for row in data["people"][:2 * MAX_PEOPLE]:
+                box, point = row["box"], coordinates(row["point"])
+                if len(box) != 4 or not all(0 <= number(v) <= 1 for v in box):
+                    raise Problem("unverified", 403)
+                people.append({"box": box, "point": point, "score": number(row["score"])})
+            return {"frame": n, "people": people}
+        finally:
+            with self.lock:
+                self.finding.discard(key)
 
     def _work(self):
         while (item := self.pending.get()) is not None:
@@ -530,13 +653,17 @@ class Sessions:
                     doc["memory"] = memory
                 self.save(key, doc, phase=phase or stage, done=done, total=total, slow=doc.get("slow", False) or slow)
 
-        stages = ("preview",) if doc["stage"] == "preview" else ("track", "convert")
-        for stage in stages:
-            with self.lock:
-                if cancel.is_set():
-                    return {}
-                self.save(key, doc, stage=stage, phase=stage, done=0, total=doc["frames"])
-            self.backend.process(stage, root, doc["run"], doc["selection"], progress, cancel)
+        if doc.get("group") and doc["stage"] != "preview":
+            from .group.flow import Flow
+            Flow(self, key, doc, cancel).run()
+        else:
+            stages = ("preview",) if doc["stage"] == "preview" else ("track", "convert")
+            for stage in stages:
+                with self.lock:
+                    if cancel.is_set():
+                        return {}
+                    self.save(key, doc, stage=stage, phase=stage, done=0, total=doc["frames"])
+                self.backend.process(stage, root, doc["run"], doc["selection"], progress, cancel)
         if cancel.is_set():
             return {}
         files = verified(root, doc)
@@ -587,18 +714,28 @@ class Sessions:
             root, doc = folder(self.jobs, key), self.get(key)
             if not rights_ok(root):
                 raise Problem("rights", 403)
+            shown = base = None
             try:
                 if name == "clip" and "clip_hash" in doc:
                     filename, mime = "clip.mp4", "video/mp4"
                     wanted = doc["clip_hash"]
                     if read(root, "clip.json")["sha256"] != wanted:
                         raise Problem("unverified", 403)
-                elif name in OUTPUTS and doc["state"] == "done":
-                    filename, mime = output_name(root, name), OUTPUTS[name][1]
+                elif name in KNOWN and doc["state"] == "done":
+                    filename, mime = output_name(root, name), KNOWN[name][1]
                     wanted = verified(root, doc)[name]
+                elif (found := PERSON_FILE.fullmatch(name)) and doc["state"] == "done" and doc.get("group"):
+                    from .group import layout
+                    verified(root, doc)
+                    number, kind = int(found[1]), found[2]
+                    wanted = read(root, "verified.json")["group"]["people"][str(number)][kind]
+                    filename = {"motion": "motion.fbx", "inplace": "inplace.fbx", "contacts": "contacts.json"}[kind]
+                    mime = "application/json" if kind == "contacts" else "application/octet-stream"
+                    base = layout.person_dir(root, number - 1)
+                    shown = f"person-{number}-{filename}"
                 else:
                     raise Problem("missing", 404)
-                stream = regular(root, filename).open("rb")
+                stream = regular(base or root, filename).open("rb")
             except (KeyError, TypeError, ValueError, OSError, Problem):
                 raise Problem("unavailable", 403) from None
         with stream:
@@ -611,4 +748,4 @@ class Sessions:
                     raise Problem("unavailable", 403)
             size = stream.seek(0, 2)
             stream.seek(0)
-            yield stream, size, mime, OUTPUTS[name][0] if name in OUTPUTS else filename
+            yield stream, size, mime, shown or (KNOWN[name][0] if name in KNOWN else filename)
