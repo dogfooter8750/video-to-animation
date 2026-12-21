@@ -278,6 +278,18 @@ def test_a_new_selection_starts_over_and_a_single_person_selection_leaves_the_gr
         api.wait(key, "done")
         assert not old.exists()
         assert api.call("jobs/" + key)["group"]["count"] == 2
+        # one person afterwards: the people folders, the stage file and the ZIP go, and the job reads as a one person job
+        api.call(prefix + "select", {"frame": 0, "point": [.5, .5]})
+        api.wait(key, "done")
+        for name in ("people", "group", "stage.fbx", "all.zip"):
+            assert not (root / name).exists(), name
+        view = api.call("jobs/" + key)
+        assert view["group"] is None and set(view["files"]) == {"motion", "inplace", "contacts"}
+        # several people again: the one person result is not left behind
+        api.call(prefix + "select", GROUP)
+        api.wait(key, "done")
+        assert not (root / "motion.fbx").exists() and not (root / "contacts.json").exists()
+        assert "p1-motion" in api.call("jobs/" + key)["files"]
 
 
 def test_picked_points_are_checked(tmp_path, movie):

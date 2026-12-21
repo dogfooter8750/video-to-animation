@@ -68,10 +68,11 @@ def tidy(child: Path):
 
 
 def reset(root: Path):
-    """Forget everything a previous selection left (these are the tool's own working folders)."""
-    for name in ("people", "group"):
+    """Forget everything a previous selection left, several people's or one person's (the tool's own files)."""
+    for name in ("people", "group", "pipeline"):
         remove(root / name)
-    for name in ("stage.fbx", "all.zip", "compare.mp4", "find.json", "verified.json", "draft.json", "terms.txt"):
+    for name in ("stage.fbx", "all.zip", "compare.mp4", "side.mp4", "motion.fbx", "inplace.fbx", "contacts.json",
+                 "timings.json", "find.json", "verified.json", "draft.json", "terms.txt"):
         (root / name).unlink(missing_ok=True)
 
 

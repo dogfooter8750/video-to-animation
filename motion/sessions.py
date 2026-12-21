@@ -456,6 +456,9 @@ class Sessions:
                 if state in ACTIVE or key in self.active or key in self.previewing or key in self.finding:
                     raise Problem("busy", 409)
                 span = interval(read(root, "upload.json"), **payload)
+                if doc.get("group"):
+                    from .group import flow
+                    flow.reset(root)
                 for field in ("selection", "group", "frames", "fps", "width", "height", "clip_hash", "trial", "trial_pending"):
                     doc.pop(field, None)
                 doc["range"] = span
@@ -480,7 +483,9 @@ class Sessions:
                 n, excluded = payload["frame"], payload.get("exclude", [])
                 if type(n) is not int or not 0 <= n < doc["frames"] or not isinstance(excluded, list) or len(excluded) > 8:
                     raise Problem("point")
-                doc.pop("group", None)
+                if doc.pop("group", None) is not None:
+                    from .group import flow
+                    flow.reset(root)          # the people folders, the stage file and the ZIP are no longer this job's result
                 doc["selection"] = {"point": coordinates(payload["point"]), "frame": n,
                                     "exclude": [coordinates(x) for x in excluded]}
                 stage = "track"
