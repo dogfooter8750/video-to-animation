@@ -489,6 +489,236 @@ def test_without_the_floor_information_or_the_contact_record_nothing_is_lowered(
     assert np.allclose(bare["root"], plain["root"]) and report["air"] == [] and report["lowered_frames"] == 0
 
 
+STAGE = {"f": 914., "cx": 640., "cy": 360., "eye": .6, "pitch_deg": 9.}
+
+
+def locked_for(T, n, run, wobble=0., seed=3):
+    """A standing person whose conversion keeps both feet locked over `run` (first, last), and a floor point that wobbles."""
+    planted = np.zeros((n, 2), bool)
+    planted[run[0]:run[1] + 1] = True
+    refined = refined_for(T, n, planted)
+    refined["locked"] = planted.copy()
+    base = np.tile([1., 6.], (n, 1)) + np.random.default_rng(seed).normal(0, wobble, (n, 2))
+    return refined, base
+
+
+def test_lock_blocks_join_close_runs_and_drop_short_ones():
+    locked = np.zeros((40, 2), bool)
+    locked[3:10, 0] = True
+    locked[12:20, 1] = True                    # two frames after the first run: one block
+    locked[25:27] = True                       # two frames only: dropped
+    locked[32:38, 0] = True
+    assert compose.lock_blocks(locked) == [[3, 19], [32, 37]]
+    assert compose.lock_blocks(np.zeros((10, 2), bool)) == []
+
+
+def test_block_const_is_the_mean_inside_a_block_straight_between_blocks_and_held_at_the_ends():
+    v = np.arange(30, dtype=float)
+    got = compose.block_const([[5, 9], [20, 24]], v, 30, v)
+    assert np.allclose(got[5:10], 7.) and np.allclose(got[20:25], 22.) and np.allclose(got[:5], 7.) and np.allclose(got[25:], 22.)
+    assert np.allclose(np.diff(got[9:21]), 15 / 11)                   # one straight line from block to block
+    assert np.array_equal(compose.block_const([], v, 30, v), v)
+
+
+def test_a_foot_the_conversion_locked_does_not_move_on_the_stage_even_when_the_seen_floor_point_wobbles():
+    T = sk.load_target("mannequin26")
+    n = 40
+    refined, base = locked_for(T, n, (8, 27), wobble=.04)
+    got, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n))
+    assert report["lock_blocks"] == [[8, 27]]
+    assert report["slid_over_1cm_before"] > 5
+    assert report["locked"]["frames"] == 40 and report["locked"]["slid_over_1cm"] == 0
+    assert report["locked"]["worst_m"] < .002 and report["not_locked"]["frames"] == 0
+    assert np.ptp(got["root"][8:28, :2], axis=0).max() < 1e-6          # nothing moves while the feet are locked
+    assert np.linalg.norm(got["root"][8:28, :2].mean(axis=0) - base[8:28].mean(axis=0)) < .05      # and it stays where the video put them
+
+
+def test_between_two_locked_blocks_the_body_goes_straight_without_a_step_at_the_block_edges():
+    T = sk.load_target("mannequin26")
+    n = 50
+    refined = refined_for(T, n)
+    refined["locked"] = np.zeros((n, 2), bool)
+    refined["locked"][4:15] = True
+    refined["locked"][35:46] = True
+    base = np.c_[np.r_[np.full(25, 1.), np.full(25, 1.6)], np.full(n, 6.)]       # the video moved the feet 60 cm
+    got, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n))
+    assert report["lock_blocks"] == [[4, 14], [35, 45]]
+    x = got["root"][:, 0]
+    assert np.ptp(x[4:15]) < 1e-6 and np.ptp(x[35:46]) < 1e-6
+    step = np.abs(np.diff(x))
+    assert step.max() < .6 / 15                                       # 60 cm over the 21 frames between the blocks, never more at an edge
+    assert step[13:16].max() < .6 / 15 and step[34:36].max() < .6 / 15
+
+
+def test_the_movement_the_conversion_made_after_the_locked_blocks_is_kept_and_turned_to_the_stage():
+    T = sk.load_target("mannequin26")
+    n = 50
+    refined = refined_for(T, n)
+    refined["locked"] = np.zeros((n, 2), bool)
+    refined["locked"][:10] = True
+    refined["root_w"][:, 0] += np.clip(np.arange(n) - 20, 0, None) * .02       # the tool's body walks 2 cm a frame after frame 20
+    base = np.tile([2., 5.], (n, 1))                                  # the video sees no movement at all
+    got, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n))
+    step = np.diff(got["root"][25:45, :2], axis=0)
+    assert np.allclose(np.linalg.norm(step, axis=1), .02, atol=1e-6)    # the tool's own step, the video says none
+    want = np.arctan2(5, 2) - np.pi / 2                                # and turned like the body is
+    assert np.allclose(np.arctan2(step[:, 1], step[:, 0]), want, atol=.02)
+
+
+def test_a_person_without_any_locked_foot_is_placed_the_way_it_always_was():
+    T = sk.load_target("mannequin26")
+    n = 30
+    planted = np.zeros((n, 2), bool)
+    planted[5:25] = True
+    refined = refined_for(T, n, planted)
+    base = np.tile([1., 6.], (n, 1)) + np.random.default_rng(3).normal(0, .03, (n, 2))
+    plain, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n))
+    refined["locked"] = np.zeros((n, 2), bool)
+    zeros, again = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n))
+    assert report["lock_blocks"] == [] and again["lock_blocks"] == [] and report["locked"]["frames"] == 0
+    assert np.array_equal(plain["root"], zeros["root"]) and np.array_equal(plain["rot_w"], zeros["rot_w"])
+    assert report["slid_over_1cm"] == 0 and report["not_locked"]["frames"] == 40       # both feet over 20 frames: the planted frames are still held still
+    free = np.zeros((n, 2), bool)
+    exact, _ = compose.place(T, refined_for(T, n, free), base, np.ones(n, bool), np.zeros(n))
+    assert np.allclose(exact["root"][:, :2], base)                     # and a person with no planted foot follows every frame
+
+
+def test_the_slide_is_measured_at_the_point_the_conversion_pinned_and_only_over_planted_intervals():
+    T = sk.load_target("mannequin26")
+    n = 40
+    refined, base = locked_for(T, n, (8, 27), wobble=.0)
+    row = {"start": 8, "end": 27, "kind": "planted", "point": "mid", "locked": True}
+    _, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n), contacts=[[row], [dict(row, locked=False)]])
+    assert report["locked"]["frames"] == 20 and report["not_locked"]["frames"] == 20          # one foot each
+    _, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n), contacts=[[dict(row, kind="sliding")], []])
+    assert report["locked"]["frames"] == 0 and report["not_locked"]["frames"] == 0
+    assert compose.foot_intervals({"footcontacts": {"feet": {"L": {"intervals": [row]}, "R": {"intervals": []}}}}) == [[row], []]
+    assert compose.foot_intervals({}) is None
+
+
+def lowest_sole(T, got):
+    """Height of the lowest sole point of every frame of a placed person."""
+    sole = sk.sole_points(T, got["rot_w"], sk.fk_heads(T, got["rot_w"], got["root"]))
+    return np.minimum(sole["heel"][..., 2], sole["ball"][..., 2]).min(axis=1)
+
+
+def project_rise(depth, height):
+    """Pixels a point `height` metres over the floor point at `depth` metres sits above that floor point in the picture."""
+    xy = np.array([[0., depth]])
+    pitch = np.radians(STAGE["pitch_deg"])
+    row = lambda z: stage.floor_to_pixel(xy, STAGE["f"], STAGE["cx"], STAGE["cy"], STAGE["eye"], pitch, z)[0, 1]
+    return row(0.) - row(height), row(0.)
+
+
+def hopping(n, hop, depth=5., tall=400.):
+    """The mask bottom of a person who hops (first, last) over a floor point `depth` metres away, and the bottom row of the floor."""
+    h = np.zeros(n)
+    h[hop[0]:hop[1] + 1] = .25 * np.sin(np.linspace(0, np.pi, hop[1] - hop[0] + 3)[1:-1])
+    rows = [project_rise(depth, v) for v in h]
+    return np.array([r for _, r in rows]) - np.array([u for u, _ in rows]), h
+
+
+def test_a_short_rise_of_the_mask_bottom_that_comes_back_is_a_hop_and_a_walk_away_is_not():
+    n = 60
+    bottom, h = hopping(n, (20, 27))
+    seen = np.ones(n, bool)
+    hops = compose.find_hops(bottom, 400., seen, 24)
+    assert [(r["from"], r["to"]) for r in hops] == [(20, 27)]
+    assert abs(hops[0]["left"] - hops[0]["right"]) < 1e-6 and hops[0]["rise"] > .04
+    away = np.interp(np.arange(n), [0, 10, 50, n - 1], [700., 700., 560., 560.])          # walks away from the camera and stays
+    assert compose.find_hops(away, 400., seen, 24) == []
+    quick = np.r_[np.full(20, 700.), np.full(40, 640.)]                                   # one quick step away that stays
+    assert compose.find_hops(quick, 400., seen, 24) == []
+    there_and_back = np.r_[np.full(20, 700.), np.full(30, 640.), np.full(10, 700.)]      # away for 30 frames (1 s) and back
+    assert compose.find_hops(there_and_back, 400., seen, 24) == []
+    assert compose.find_hops(there_and_back, 400., seen, 36) != []                         # a longer allowance would call it a hop
+    assert compose.find_hops(bottom, 0., seen, 24) == [] and compose.find_hops(bottom, 400., np.zeros(n, bool), 24) == []
+    covered = seen.copy()
+    covered[22:26] = False                                             # someone stood in front of the feet: the mask bottom says nothing
+    assert compose.find_hops(bottom, 400., covered, 24) == []
+
+
+def test_a_rise_at_the_start_or_the_end_of_the_clip_or_of_one_or_two_frames_is_not_a_hop():
+    n = 60
+    seen = np.ones(n, bool)
+    bottom = np.full(n, 700.)
+    bottom[:8] = 650.                                                  # starts in the air or further away: nothing it comes back to
+    assert compose.find_hops(bottom, 400., seen, 24) == []
+    bottom = np.full(n, 700.)
+    bottom[-8:] = 650.
+    assert compose.find_hops(bottom, 400., seen, 24) == []
+    bottom = np.full(n, 700.)
+    bottom[30:32] = 640.                                               # two frames: a bad mask
+    assert compose.find_hops(bottom, 400., seen, 24) == []
+    bottom = np.full(n, 700.)
+    bottom[30:36] -= 6.                                                # 1.5 % up: under the limit
+    assert compose.find_hops(bottom, 400., seen, 24) == []
+
+
+def test_a_hop_gets_its_height_in_metres_at_its_depth_and_keeps_its_floor_position():
+    T = sk.load_target("mannequin26")
+    n = 60
+    for depth in (3.5, 6.):
+        bottom, h = hopping(n, (20, 29), depth)
+        seen = np.ones(n, bool)
+        hops = compose.find_hops(bottom, 400., seen, 24)
+        mask = compose.hop_mask(hops, n)
+        assert mask.sum() == 10
+        walk = np.c_[np.zeros(n), np.full(n, depth)]
+        walk[mask, 1] += .9                                            # what the mask bottom alone says: the person moved back
+        base = compose.floor_path(walk, seen, skip=mask)
+        assert np.abs(base[:, 1] - depth).max() < 1e-9 and np.abs(compose.floor_path(walk, seen)[:, 1] - depth).max() > .2
+        got, report = compose.place(T, refined_for(T, n), base, seen, np.zeros(n), ground=(bottom, 400.), hops=hops, stage=STAGE)
+        low = lowest_sole(T, got)
+        assert np.abs(low - h).max() < .005                            # the lowest point is as high as the mask bottom says, 0 elsewhere
+        assert np.abs(got["root"][:, 1] - depth).max() < 1e-9          # and the floor position is the line between the grounded frames
+        assert report["hops"][0]["from"] == 20 and abs(report["hops"][0]["height_m"] - h.max()) < .005
+
+
+def test_a_hop_the_conversion_already_lifted_is_not_lifted_twice_and_the_rest_stays_as_it_was():
+    T = sk.load_target("mannequin26")
+    n = 60
+    bottom, h = hopping(n, (20, 29))
+    seen = np.ones(n, bool)
+    hops = compose.find_hops(bottom, 400., seen, 24)
+    base = np.tile([0., 5.], (n, 1))
+    refined = held_up(T, n, (20, 29), .2)                              # the conversion lifted the whole body 20 cm over the hop
+    plain, _ = compose.place(T, refined, base, seen, np.zeros(n))
+    got, _ = compose.place(T, refined, base, seen, np.zeros(n), ground=(bottom, 400.), hops=hops, stage=STAGE)
+    assert np.abs(lowest_sole(T, got) - h).max() < .005               # the height the mask says, not 20 cm more
+    outside = ~compose.hop_mask(hops, n)
+    assert np.allclose(got["root"][outside], plain["root"][outside])   # nothing outside the hop changes
+    nothing, report = compose.place(T, refined_for(T, n), base, seen, np.zeros(n), ground=(bottom, 400.), hops=[], stage=STAGE)
+    assert "hops" not in report and np.abs(lowest_sole(T, nothing)).max() < 1e-6
+
+
+def test_the_stage_step_only_bridges_the_floor_position_over_a_hop_and_does_not_lift_the_body_unless_asked():
+    T = sk.load_target("mannequin26")
+    n = 60
+    bottom, h = hopping(n, (20, 29))
+    seen = np.ones(n, bool)
+    hops = compose.find_hops(bottom, 400., seen, 24)
+    base = np.tile([0., 5.], (n, 1))
+    plain, _ = compose.place(T, refined_for(T, n), base, seen, np.zeros(n), ground=(bottom, 400.))
+    got, report = compose.place(T, refined_for(T, n), base, seen, np.zeros(n), ground=(bottom, 400.), hops=hops, stage=None)
+    assert np.array_equal(got["root"], plain["root"])                  # a mask can lose a dark shoe: no lift without the switch
+    assert report["hops"] == [{"from": 20, "to": 29, "rise": report["hops"][0]["rise"], "height_m": None}]
+    assert compose.LIFT_HOPS is False
+
+
+def test_a_person_walking_backwards_is_not_lifted_and_keeps_the_depth_the_video_gives():
+    T = sk.load_target("mannequin26")
+    n = 60
+    seen = np.ones(n, bool)
+    depth = np.interp(np.arange(n), [0, 10, 50, n - 1], [4., 4., 6., 6.])
+    rows = np.array([project_rise(d, 0.)[1] for d in depth])
+    hops = compose.find_hops(rows, 400., seen, 24)
+    assert hops == []
+    base = compose.floor_path(np.c_[np.zeros(n), depth], seen, skip=compose.hop_mask(hops, n) if hops else None)
+    got, report = compose.place(T, refined_for(T, n), base, seen, np.zeros(n), ground=(rows, 400.), hops=hops, stage=STAGE)
+    assert np.allclose(got["root"][:, :2], base) and np.abs(lowest_sole(T, got)).max() < 1e-6 and "hops" not in report
+
+
 def test_someone_nearer_covers_the_person_behind():
     box = np.zeros((1, 2, 4))
     box[0, 0] = (100, 100, 200, 300)          # behind (foot line 300)

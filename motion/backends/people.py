@@ -275,8 +275,14 @@ def stage_step(request, progress):
         refined = read_npz(run / "m3" / "refined.npz")
         seen = facts.seen[:, k]
         ground = compose.ground_view(S, facts.box[:, k], facts.foot[:, k], seen)
-        got, rep = compose.place(T, refined, compose.floor_path(pos[:, k], seen), seen, compose.covered(facts.box, facts.seen, k),
-                                 ground=ground)
+        hidden = compose.covered(facts.box, facts.seen, k)
+        hops = compose.find_hops(ground[0], ground[1], seen & (hidden < compose.HIDDEN),
+                                 round(compose.HOP_SECONDS * float(Fraction(info["rate"]))))
+        base = compose.floor_path(pos[:, k], seen, skip=compose.hop_mask(hops, n) if hops else None)
+        contacts = folder / "contacts.json"
+        lift = geometry if compose.LIFT_HOPS else None
+        got, rep = compose.place(T, refined, base, seen, hidden, ground=ground, hops=hops, stage=lift,
+                                 contacts=compose.foot_intervals(read_json(contacts)) if contacts.exists() else None)
         placed.append(got)
         report[str(k + 1)] = rep
     q_local = np.stack([p["q_local"] for p in placed]).astype(np.float32)

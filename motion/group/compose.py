@@ -10,6 +10,17 @@ place and facing on the stage come from where they stood in the original video:
 - facing: the converted world looks at the person from the crop's camera. On the stage the camera looks at them from the
   original camera position, so the body is turned about the vertical axis by the difference of the two viewing azimuths.
 - place: the floor point of the feet in the original frame, smoothed, then nudged so every planted foot stays still.
+- feet: where the conversion locked a foot (`locked`), it already moved the body so that foot stays still. Inside such a
+  block the turn and the shift added on the stage are constants, between blocks they are blended linearly, and the
+  conversion's own horizontal movement is kept (turned by the same angle). Only the slow drift of the floor point seen in
+  the video is added, so the locked feet stay still on the stage. A person without any locked foot is placed on the
+  floor points seen in the video with every planted foot held still (`lock_feet`).
+- hops: a short stretch (at most `HOP_SECONDS`) where the mask bottom rises by `RISE_JUMP` of the person's height and comes
+  back to the floor line it left. The rise is not depth, so the floor point of the stretch is the straight line between
+  the frames before and after (`floor_path(skip=...)`); without this the floor point reads the rise as a step away from the
+  camera, 0.8 m or more. The same rise can be a hop or a dark shoe the mask lost, and the mask cannot tell which (in the
+  five person test the shoes were on the floor in three of four stretches), so the body is lifted to the height the rise
+  means in metres at that depth only when `LIFT_HOPS` is on (it is off).
 - hidden: frames where the person is mostly behind someone and the conversion is doubtful are replaced by a blend of the
   nearest good frames (and listed as "filled").
 - floor: each person was converted with a camera of their own, so a stretch where the conversion believes nobody's foot is
@@ -23,8 +34,8 @@ import numpy as np
 
 from ..core import rot as R
 from ..core import skeleton as sk
-from .stage import to_ref
-from .util import fill, gauss, spans
+from .stage import floor_to_pixel, to_ref
+from .util import fill, gauss, median, running_max, spans
 
 FOOT_MIN_SEG = 3
 HIDDEN = .25          # share of a person's box covered by someone nearer
@@ -35,6 +46,14 @@ RISE_JUMP = .04       # share of the person's height the mask bottom must rise t
 RISE_FRAMES = 3       # ... and for how many frames of the stretch (a one frame wobble of the mask is not a jump)
 EDGE = 6              # frames on each side of a stretch that tell where the floor line is
 RAMP = 3              # frames over which a lowering fades in and out where the stretch has neighbours
+LOCK_MIN = 3          # shortest run of frames with a foot locked by the conversion that counts as a block
+LOCK_GAP = 2          # blocks closer than this many frames are one block
+SLOW = 8.             # sigma (frames) of the slow drift that follows the floor point seen in the video
+HOP_SECONDS = .8      # longest stretch that can be a hop; a longer rise of the mask bottom is a walk
+HOP_EDGE = .01        # share of the person's height the mask bottom is above its surroundings for a frame to be part of a hop
+HOP_MIN = 3           # fewest frames of a hop (one or two frames are a bad mask)
+HOP_MAX_M = 1.        # no hop is made higher than this
+LIFT_HOPS = False     # lift the body over a hop by what the rise of the mask bottom means; off: the mask also drops dark shoes
 
 
 def rz(delta):
@@ -83,6 +102,86 @@ def lock_feet(path, offset, planted):
             delta[t] = np.mean(pending[t], axis=0)
     ok = ~np.isnan(delta).any(axis=1)
     return path + (fill(delta, ok) if ok.any() else 0.)
+
+
+def foot_slide_split(path, points, planted, locked, intervals=None):
+    """How far the planted feet slide on the stage, the frames the conversion locked and the ones it only called planted
+    counted apart: `{"locked": {...}, "not_locked": {...}}`, each with `frames`, `slid_over_1cm` and `worst_m`.
+    `points` holds the foot minus hip floor offsets `[N,2,2]` of the sole points `mid`, `ball` and `heel`. With `intervals`
+    (per foot the rows `start`, `end`, `kind`, `point`, `locked` of the conversion's contacts file) every planted interval
+    is measured at the point the conversion pinned; without them every run of `planted` is measured at the sole point
+    that moves least."""
+    out = {"locked": [0, 0, 0.], "not_locked": [0, 0, 0.]}
+    locked = np.asarray(locked) > 0
+
+    def count(name, spread):
+        row = out[name]
+        row[0] += len(spread)
+        row[1] += int((spread > .01).sum())
+        row[2] = max(row[2], float(spread.max()))
+
+    for foot in range(2):
+        if intervals is not None:
+            for row in intervals[foot]:
+                a, b = int(row["start"]), int(row["end"])
+                if row["kind"] != "planted" or b - a + 1 < FOOT_MIN_SEG:
+                    continue
+                pos = path[a:b + 1] + points[row["point"]][a:b + 1, foot]
+                count("locked" if row["locked"] else "not_locked", np.linalg.norm(pos - np.median(pos, axis=0), axis=1))
+            continue
+        for a, b in spans(planted[:, foot] > 0):
+            if b - a + 1 < FOOT_MIN_SEG:
+                continue
+            spread = []
+            for name in ("mid", "ball", "heel"):
+                pos = path[a:b + 1] + points[name][a:b + 1, foot]
+                spread.append(np.linalg.norm(pos - np.median(pos, axis=0), axis=1))
+            d = min(spread, key=lambda v: v.max())
+            for name, mask in (("locked", locked[a:b + 1, foot]), ("not_locked", ~locked[a:b + 1, foot])):
+                if mask.any():
+                    count(name, d[mask])
+    return {k: {"frames": v[0], "slid_over_1cm": v[1], "worst_m": round(v[2], 4)} for k, v in out.items()}
+
+
+def foot_intervals(doc):
+    """The two lists of foot intervals (left, right) of a person's contacts file, or None if it has none."""
+    try:
+        feet = doc["footcontacts"]["feet"]
+        return [list(feet[name]["intervals"]) for name in ("L", "R")]
+    except (KeyError, TypeError):
+        return None
+
+
+def lock_blocks(locked, min_len=LOCK_MIN, gap=LOCK_GAP):
+    """Runs of frames where the conversion has at least one foot locked, as [first, last] pairs. Runs at most `gap`
+    frames apart are joined, runs shorter than `min_len` are dropped."""
+    out = []
+    for a, b in spans(np.asarray(locked).reshape(len(locked), -1).any(axis=1)):
+        if b - a + 1 < min_len:
+            continue
+        if out and a - out[-1][1] - 1 <= gap:
+            out[-1][1] = b
+        else:
+            out.append([a, b])
+    return out
+
+
+def block_const(blocks, values, n, fallback):
+    """`values` [N,...] held constant (their mean) inside every block, blended linearly between blocks and held at the
+    ends. Without blocks it is `fallback`."""
+    if not blocks:
+        return fallback
+    values = np.asarray(values, dtype=np.float64)
+    flat = values.reshape(len(values), -1)
+    xs, rows = [], []
+    for a, b in blocks:
+        mean = flat[a:b + 1].mean(axis=0)
+        xs += [a, b]
+        rows += [mean, mean]
+    rows = np.array(rows)
+    idx = np.arange(n)
+    out = np.stack([np.interp(idx, xs, rows[:, k]) for k in range(rows.shape[1])], axis=1)
+    return out.reshape((n,) + values.shape[1:])
 
 
 def foot_slide(path, offset, planted):
@@ -188,18 +287,85 @@ def lowering(low, stretches):
     return drop
 
 
-def place(T, refined, base, seen, hidden, extra=None, ground=None):
+def find_hops(bottom, tall, seen, max_frames):
+    """Real hops of one person from the mask bottom: short stretches that rise `RISE_JUMP` of the person's height above the
+    floor line through the frames before and after them (`EDGE` seen frames each side, both needed) and come back to it.
+    A rise that does not come back, that starts or ends with the clip, or that lasts longer than `max_frames` is a walk
+    towards or away from the camera, not a hop. Returns rows `{"from", "to", "rise", "left", "right", "rise_px"}`;
+    `rise` is the `RISE_FRAMES`-th highest rise in the stretch, `left` and `right` are the floor line levels in pixels and
+    `rise_px` the rise of every frame of the stretch in pixels."""
+    seen = np.asarray(seen, dtype=bool)
+    if tall <= 0 or not seen.any() or max_frames < HOP_MIN:
+        return []
+    level = median(fill(bottom, seen), 3)
+    around = running_max(level, 2 * int(max_frames) + 1)
+    up = ((around - level) / tall > HOP_EDGE) & seen
+    runs = []
+    for a, b in spans(up):
+        if runs and a - runs[-1][1] - 1 <= LOCK_GAP:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b])
+    out = []
+    for a, b in runs:
+        if b - a + 1 < HOP_MIN or b - a + 1 > max_frames:
+            continue
+        left = [t for t in range(max(0, a - EDGE), a) if seen[t] and not up[t]]
+        right = [t for t in range(b + 1, min(len(level), b + 1 + EDGE)) if seen[t] and not up[t]]
+        if not left or not right:
+            continue
+        before = float(np.median(level[left]))
+        after = float(np.median(level[right]))
+        if abs(before - after) / tall > RISE_JUMP:
+            continue
+        t = np.arange(a, b + 1)
+        line = before + (after - before) * (t - (a - 1)) / (b + 1 - (a - 1))
+        rise_px = np.where(seen[a:b + 1], line - level[a:b + 1], 0.)
+        top = np.sort(rise_px / tall)[::-1]
+        peak = float(top[min(RISE_FRAMES, len(top)) - 1])
+        if peak >= RISE_JUMP:
+            out.append({"from": a, "to": b, "rise": peak, "left": before, "right": after, "rise_px": np.maximum(rise_px, 0.)})
+    return out
+
+
+def hop_mask(hops, n):
+    mask = np.zeros(n, bool)
+    for row in hops:
+        mask[row["from"]:row["to"] + 1] = True
+    return mask
+
+
+def hop_heights(hops, base, stage):
+    """Height in metres of the lowest point of the body over every hop frame, `[N]` (zero elsewhere), from the pixels the mask
+    bottom is above the floor line: the point at that image row above the floor point `base` of the frame (`stage` holds
+    the focal length `f`, the picture centre `cx`, `cy`, the camera height `eye` and tilt `pitch_deg` of the stage)."""
+    n = len(base)
+    height = np.zeros(n)
+    pitch = np.radians(stage["pitch_deg"])
+    for row in hops:
+        a, b = row["from"], row["to"]
+        floor = floor_to_pixel(base[a:b + 1], stage["f"], stage["cx"], stage["cy"], stage["eye"], pitch)[:, 1]
+        r = (stage["cy"] - (floor - row["rise_px"])) / stage["f"]
+        dz = base[a:b + 1, 1] * (np.sin(pitch) + r * np.cos(pitch)) / (np.cos(pitch) - r * np.sin(pitch))
+        height[a:b + 1] = np.clip(stage["eye"] + dz, 0., HOP_MAX_M)
+    return height
+
+
+def place(T, refined, base, seen, hidden, extra=None, ground=None, hops=None, stage=None, contacts=None):
     """One person on the stage.
 
     `refined` holds rot_w[N,26,4], root_w[N,3], T_wc[N,4,4], planted[N,2], conf[N]; `base` [N,2] is the floor point of the
     feet; `seen` and `hidden` are per frame. `ground` is `(bottom, tall)` from `ground_view`; with it the stretches where
-    the conversion says nobody's foot is down are checked against the floor line (see the module notes). Returns arrays of
-    the stage motion and a report.
+    the conversion says nobody's foot is down are checked against the floor line (see the module notes). `hops` are the rows
+    of `find_hops` and `stage` the stage camera; `base` must already skip the hop frames (see `floor_path`). With both, the
+    body is lifted to the height of every hop. `contacts` are the two lists of foot intervals of the conversion's contacts file
+    (see `foot_slide_split`), used to measure the slide of the planted feet. Returns arrays of the stage motion and a report.
     """
     n = len(base)
     rot_w = np.asarray(refined["rot_w"], dtype=np.float64)[:n]
     root_w = np.asarray(refined["root_w"], dtype=np.float64)[:n]
     planted = np.asarray(refined["planted"])[:n]
+    locked = np.asarray(refined["locked"])[:n] if "locked" in refined else np.zeros((n, 2), bool)
     conf = np.asarray(refined["conf"], dtype=np.float64)[:n]
     Twc = np.asarray(refined["T_wc"], dtype=np.float64)[:n]
     jump = pose_jump(T, rot_w)
@@ -207,10 +373,13 @@ def place(T, refined, base, seen, hidden, extra=None, ground=None):
     bad |= ~seen
     for a, b in extra or []:
         bad[a:b + 1] = True
-    rot_f, z_f, filled = slerp_fill(rot_w, root_w[:, 2], bad)
+    rot_f, root_f, filled = slerp_fill(rot_w, root_w, bad)
+    z_f = root_f[:, 2]
+    blocks = lock_blocks(locked)
     view_tool = np.unwrap(np.arctan2(Twc[:, 1, 2], Twc[:, 0, 2]))
     view_stage = np.unwrap(np.arctan2(base[:, 1], base[:, 0]))
-    delta = gauss(view_stage - view_tool, 2.0)
+    turn = view_stage - view_tool
+    delta = block_const(blocks, turn, n, gauss(turn, 2.0))
     Rz = rz(delta)
     rot_s = R.quat_from_mat(np.einsum("nij,nbjk->nbik", Rz, R.mat_from_quat(rot_f)))
     heads = sk.fk_heads(T, rot_f, np.c_[np.zeros((n, 2)), z_f])
@@ -218,32 +387,57 @@ def place(T, refined, base, seen, hidden, extra=None, ground=None):
     foot = .5 * (sole["heel"] + sole["ball"])
     offset = np.einsum("nij,nfj->nfi", Rz, foot)[..., :2]
     low = np.minimum(sole["heel"][..., 2], sole["ball"][..., 2])
-    path = lock_feet(base, offset, planted)
+    if blocks:
+        shifted = np.einsum("nij,nj->ni", Rz[:, :2, :2], root_f[:, :2])
+        path = shifted + block_const(blocks, base - gauss(shifted, SLOW), n, base - gauss(shifted, SLOW))
+    else:
+        path = lock_feet(base, offset, planted)
     lift = np.maximum(0., -low.min(axis=1))
     stretches, drop = [], np.zeros(n)
     if ground is not None and "grounded" in refined:
         lowest = np.minimum(low.min(axis=1), heads[..., 2].min(axis=1) - FLESH) + lift
         stretches = air_stretches(np.asarray(refined["grounded"])[:n], ground[0], ground[1], seen)
         drop = lowering(lowest, stretches)
-    root = np.c_[path, z_f + lift - drop]
+    height, jumping = np.zeros(n), np.zeros(n, bool)
+    if hops and stage is not None:
+        jumping = hop_mask(hops, n)
+        height = hop_heights(hops, base, stage)
+        drop[jumping] = 0.
+    sole_now = low.min(axis=1) + lift
+    root_z = np.where(jumping, z_f + lift + height - sole_now, z_f + lift - drop)
+    root = np.c_[path, root_z]
     total, moved, worst = foot_slide(path, offset, planted)
     before = foot_slide(base, offset, planted)
+    points = {"mid": offset}
+    for name in ("ball", "heel"):
+        points[name] = np.einsum("nij,nfj->nfi", Rz, sole[name])[..., :2]
+    split = foot_slide_split(path, points, planted, locked, contacts)
+    gap = np.linalg.norm(path - base, axis=1)
     report = {"filled": spans(filled), "filled_frames": int(filled.sum()), "hidden_frames": int((hidden >= HIDDEN).sum()),
               "unseen_frames": int((~seen).sum()), "planted_frames": total, "slid_over_1cm": moved,
               "slid_over_1cm_before": before[1], "worst_slide_m": round(worst, 4),
               "turn_deg": [round(float(np.degrees(delta.min())), 1), round(float(np.degrees(delta.max())), 1)],
-              "pose_jump_p95_deg": round(float(np.percentile(jump, 95)), 1)}
+              "pose_jump_p95_deg": round(float(np.percentile(jump, 95)), 1),
+              "lock_blocks": blocks[:16], "locked": split["locked"], "not_locked": split["not_locked"],
+              "from_video_mean_m": round(float(gap.mean()), 3), "from_video_max_m": round(float(gap.max()), 3)}
     if ground is not None:
         report["air"] = [{"from": r["from"], "to": r["to"], "rise": None if r["rise"] is None else round(r["rise"], 4),
                           "jump": r["jump"]} for r in stretches][:16]
         report["lowered_frames"] = int((drop > .005).sum())
         report["lowered_max_m"] = round(float(drop.max()), 3)
+    if hops:
+        lifted = stage is not None
+        report["hops"] = [{"from": h["from"], "to": h["to"], "rise": round(h["rise"], 4),
+                           "height_m": round(float(height[h["from"]:h["to"] + 1].max()), 3) if lifted else None}
+                          for h in hops][:16]
     return {"q_local": sk.local_from_world(T, rot_s, hemi=True), "hips_loc": sk.hips_channel(T, root), "root": root,
             "rot_w": rot_s, "filled": filled}, report
 
 
-def floor_path(pos, seen, sigma=5.):
-    """Smoothed floor point of one person's feet, with unseen frames bridged."""
-    if not seen.any():
+def floor_path(pos, seen, sigma=5., skip=None):
+    """Smoothed floor point of one person's feet, with unseen frames bridged. Frames in `skip` (a hop, where the mask bottom
+    is above the floor) are bridged the same way, by the straight line between the frames around them."""
+    ok = seen if skip is None else (seen & ~skip)
+    if not ok.any():
         return np.zeros_like(pos)
-    return gauss(fill(pos, seen), sigma)
+    return gauss(fill(pos, ok), sigma)
