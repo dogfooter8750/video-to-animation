@@ -244,7 +244,9 @@ def create_server(status, **options):
 def local_backend(status, experimental=False):
     from .backends.local import LocalBackend
 
-    required = ["ui", "track", "body", "gpu", "driver", "ram", "disk", "temp", "models",
+    # Free space is not listed. It can change while the server runs, so every
+    # job measures it for its own frame count and the screen shows the result.
+    required = ["ui", "track", "body", "gpu", "driver", "ram", "models",
                 "access", "ffmpeg", "ffprobe", "blender"]
     # The legacy flag is accepted for existing launch scripts. Both VRAM
     # values are recommendations. Actual allocation varies by model and shot.

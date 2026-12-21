@@ -72,7 +72,7 @@ class ScreenBackend(FakeBackend):
 
 
 @contextmanager
-def local_server(root, movie, backend):
+def local_server(root, movie, backend, free=None, apps=None):
     status = {"os": "windows", "gpu": {}, "ram": 16, "work_gib": 25, "required_gib": 16,
               "models": {}, "checks": {"models":False, "ffmpeg":True, "cuda_body":None}}
 
@@ -82,8 +82,10 @@ def local_server(root, movie, backend):
         return path.write_bytes(movie.read_bytes())
 
     with patch.object(transfer.Downloader, "fetch", fake_url), \
-            patch.object(sessions, "remaining", lambda _: 30 * paths.GIB), \
+            patch.object(sessions, "remaining", lambda _: free[0] if free else 30 * paths.GIB), \
             server.create_server(status, root=root, backend=backend) as app:
+        if apps is not None:
+            apps.append(app)
         thread = threading.Thread(target=app.serve_forever, args=(.03,), daemon=True)
         thread.start()
         try:
@@ -325,6 +327,164 @@ def workflow(browser, url, movie, backend, width):
         context.close()
 
 
+def pick_file(page, movie):
+    page.set_input_files("#file", str(movie))
+    wait(page, "#target")
+    expect(page.locator("#target")).to_be_focused()
+
+
+def check_space(browser, url, movie, free, width):
+    """A short range is measured with its own length, and again on request."""
+    context, page, errors, _ = open_page(browser, url, width, "ko-KR")
+    try:
+        free[0] = paths.job_bytes(30)
+        pick_file(page, movie)
+        note = page.locator("#space")
+        expect(note).to_contain_text("GiB")
+        expect(note).to_contain_text("1초 안으로")
+        page.click("#target")
+        expect(page.locator("#convert")).to_be_disabled()
+        expect(page.locator("#trial")).to_be_disabled()
+        all_languages(page, "#selection")
+        free[0] = 30 * paths.GIB
+        page.click("#space-check")
+        expect(page.locator("#space-row")).to_be_hidden()
+        expect(page.locator("#convert")).to_be_enabled()
+
+        # The space went away between the check and the start.
+        free[0] = paths.job_bytes(30)
+        page.click("#convert")
+        wait(page, "#recheck")
+        expect(page.locator("#hint")).to_contain_text("1초 안으로")
+        expect(page.locator("#resume")).to_be_disabled()
+        all_languages(page, "#recover")
+        free[0] = 0
+        page.click("#recheck")
+        expect(page.locator("#hint")).not_to_contain_text("초 안으로")
+        expect(page.locator("#hint")).to_contain_text("0 GiB")
+        free[0] = 30 * paths.GIB
+        page.click("#recheck")
+        expect(page.locator("#recheck")).to_be_hidden()
+        expect(page.locator("#resume")).to_be_enabled()
+        page.click("#resume")
+        wait(page, "#kind:enabled")
+        assert not errors, errors
+        print("Space measured per range and again", width, flush=True)
+    finally:
+        context.close()
+
+
+def check_waiting(browser, url, movie, backend, app):
+    """Buttons that start work stay locked while another action is running."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    gate = threading.Event()
+    gate.set()
+    original = sessions.preview_video
+
+    def gated(*args):
+        assert gate.wait(8)
+        return original(*args)
+
+    try:
+        with patch.object(sessions, "preview_video", gated):
+            backend.hold.set()
+            pick_file(page, movie)
+            page.click("#target")
+            page.click("#convert")
+            wait(page, "#stop:enabled")
+            page.click("#stop")
+            wait(page, "#resume:enabled")
+
+            page.reload()
+            wait(page, "#opening")
+            page.click("#recent")
+            gate.clear()
+            page.click("#jobs .row button:first-child")
+            wait(page, "#resume")
+            expect(page.locator("#resume")).to_be_disabled()
+            expect(page.locator("#resume")).to_have_text("준비 중")
+            expect(page.locator("#shorten")).to_be_disabled()
+            expect(page.locator("#reselect")).to_be_disabled()
+            gate.set()
+            expect(page.locator("#resume")).to_be_enabled()
+            expect(page.locator("#resume")).to_have_text("다시 시작")
+            calls = len(backend.calls)
+            page.click("#resume")
+            wait(page, "#stop:enabled")
+            assert backend.calls[calls:] == ["track"]
+
+            # A job finishing behind the open history list locks its rows too.
+            page.click("#recent")
+            row = page.locator("#jobs .row button:first-child").first
+            expect(row).to_be_enabled()
+            gate.clear()
+            backend.hold.clear()
+            expect(row).to_be_disabled()
+            gate.set()
+            expect(row).to_be_enabled()
+            page.keyboard.press("Escape")
+
+            # While a history entry is still loading, the start buttons wait.
+            page.reload()
+            wait(page, "#opening")
+            page.click("#recent")
+            read = app.sessions.view
+            loading = threading.Event()
+
+            def slow(key):
+                assert loading.wait(8)
+                return read(key)
+
+            with patch.object(app.sessions, "view", slow):
+                page.click("#jobs .row button:first-child")
+                for name in ("pick", "sample", "fetchLink", "link"):
+                    expect(page.locator("#" + name)).to_be_disabled()
+                loading.set()
+                wait(page, "#kind:enabled")
+        assert not errors, errors
+        print("Buttons wait for the running action", flush=True)
+    finally:
+        gate.set()
+        backend.hold.clear()
+        context.close()
+
+
+def check_status_reads(browser, url, movie, backend, app):
+    """A status read that fails must not report the running job as a bad video."""
+    context, page, errors, _ = open_page(browser, url, 390, "ko-KR")
+    read = app.sessions.view
+    failures = [0]
+
+    def flaky(key):
+        if failures[0]:
+            failures[0] -= 1
+            raise PermissionError("session.json is being replaced")
+        return read(key)
+
+    try:
+        with patch.object(app.sessions, "view", flaky):
+            backend.hold.set()
+            pick_file(page, movie)
+            page.click("#target")
+            page.click("#convert")
+            wait(page, "#stop:enabled")
+            failures[0] = 1
+            page.wait_for_timeout(900)
+            assert failures[0] == 0
+            expect(page.locator("#error")).to_be_hidden()
+            failures[0] = 16
+            expect(page.locator("#error")).to_have_text("진행 상황을 불러오지 못했어요. 자동으로 다시 확인하고 있어요.")
+            layout(page, "#progress")
+            expect(page.locator("#error")).to_be_hidden()
+            assert failures[0] == 0
+            backend.hold.clear()
+            wait(page, "#kind:enabled")
+        print("A failed status read is retried without a false error", flush=True)
+    finally:
+        backend.hold.clear()
+        context.close()
+
+
 def check_drop(browser, url, movie):
     context, page, errors, _ = open_page(browser, url, 390, "ja-JP")
     page.evaluate("""(encoded)=>{
@@ -354,6 +514,14 @@ def main():
             browser = playwright.chromium.launch(args=["--disable-gpu", "--disable-background-networking"],
                                                  downloads_path=name)
             try:
+                free, apps = [30 * paths.GIB], []
+                with local_server(root / "space", movie, ScreenBackend(), free=free) as url:
+                    for width in (1440, 390):
+                        check_space(browser, url, movie, free, width)
+                backend = ScreenBackend()
+                with local_server(root / "waiting", movie, backend, apps=apps) as url:
+                    check_waiting(browser, url, movie, backend, apps[-1])
+                    check_status_reads(browser, url, movie, backend, apps[-1])
                 backend = ScreenBackend()
                 with local_server(root / "jobs", movie, backend) as url:
                     for width in (1440, 390):

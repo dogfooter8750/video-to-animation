@@ -101,7 +101,8 @@ def main(argv=None):
             return 0 if all(v is not False for k, v in status["checks"].items() if k not in ADVISORY) else 2
         elif args.command == "start":
             from .server import start
-            start(diagnostics(), launch=not args.no_browser, experimental=args.experimental_gpu)
+            # Lock at launch only if not even one frame fits. Each job checks its own length.
+            start(diagnostics(frames=1), launch=not args.no_browser, experimental=args.experimental_gpu)
         return 0
     except models.PreparationError as exc:
         message = MESSAGES.get(str(exc), "준비를 끝내지 못했어요.")

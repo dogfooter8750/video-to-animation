@@ -12,12 +12,13 @@ import queue
 import re
 import secrets
 import shutil
+import tempfile
 import threading
 import time
 from typing import Protocol
 
 from .models import atomic_json, digest
-from .paths import ROOT, job_bytes, remaining, work_root
+from .paths import FRAME_BYTES, ROOT, job_bytes, remaining, work_root
 from .transfer import Downloader, Limits, Problem, transfer
 from .web_media import inspect_video, interval, number, prepare, preview_video, read, regular
 
@@ -47,6 +48,14 @@ WARNING_GROUPS = {
     "turn": {"turn_jump", "turn_repaired"},
     "floor": {"floor_view"},
 }
+
+
+def space(root, frames):
+    """Free and needed bytes for a clip, and the longest clip that fits right now."""
+    free, temp = remaining(root), remaining(Path(tempfile.gettempdir()))
+    fit = min((free - job_bytes(0)) // FRAME_BYTES, temp // FRAME_BYTES)
+    return {"need": job_bytes(frames), "free": free, "temp_need": frames * FRAME_BYTES, "temp_free": temp,
+            "max_frames": max(0, min(600, fit))}
 
 
 def review_ranges(rows, n):
@@ -323,7 +332,8 @@ class Sessions:
             safe = {field: data.get(field) for field in ("id", "state", "stage", "range", "done", "total",
                                                          "error", "created", "frames", "fps", "width", "height")}
             meta = read(root, "upload.json")
-            safe.update(seconds=meta["seconds"], source_fps=meta["fps"], phase=data.get("phase"),
+            safe.update(seconds=meta["seconds"], source_fps=meta["fps"], source_rate=meta["rate"],
+                        phase=data.get("phase"),
                         scenes=meta.get("scenes", []), memory=data.get("memory"), slow=data.get("slow", False),
                         trial=data.get("trial"),
                         issue=data.get("issue"), kind=None, views=[])
@@ -331,6 +341,8 @@ class Sessions:
             if safe["confirmed"]:
                 safe["kind"] = read(root, "rights.json")["kind"]
             safe["available"] = self.backend is not None
+            if safe["frames"]:
+                safe["space"] = space(root, safe["frames"])
             safe.update(files=[], warnings=[], preview=None)
             if data["state"] == "done":
                 try:
@@ -500,7 +512,7 @@ class Sessions:
                 if cancel.is_set():
                     return {}
                 self.save(key, doc, trial_pending=False, **prepared)
-        if remaining(root) < job_bytes(doc["frames"]):
+        if space(root, doc["frames"])["max_frames"] < doc["frames"]:
             raise Problem("disk", 507)
         if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:
             raise Problem("clip_changed", 409)

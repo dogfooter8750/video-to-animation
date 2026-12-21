@@ -14,7 +14,8 @@ import tempfile
 from pathlib import Path
 
 from . import models
-from .paths import ENVIRONMENTS, GIB, ROOT, child_env, env_python, home, job_bytes, remaining, work_root
+from .paths import (ENVIRONMENTS, FRAME_BYTES, GIB, ROOT, child_env, env_python, home, job_bytes,
+                    remaining, work_root)
 from .tool_paths import find_media_tool
 
 
@@ -91,7 +92,7 @@ def diagnostics(*, deep=False, frames=600):
     required = job_bytes(frames)
     need = models.bytes_needed(statuses)
     checks.update(disk=work_free >= required, cache=available >= need + models.RESERVE,
-                  temp=tmp_free >= frames * 1536 * 1024,
+                  temp=tmp_free >= frames * FRAME_BYTES,
                   ffmpeg="libx264 " in (media("ffmpeg", ["-hide_banner", "-encoders"]) or ""),
                   ffprobe="ffprobe version" in (media("ffprobe", ["-version"]) or ""))
     if deep:

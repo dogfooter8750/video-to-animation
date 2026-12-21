@@ -22,13 +22,24 @@ test("only a completed job opens results", () => {
 });
 
 test("range edits share the 20 second and 600 frame limits", () => {
-  const job = {range:{start:1,end:6},seconds:30,source_fps:120};
+  const job = {range:{start:1,end:6},seconds:30,source_rate:"120"};
   assert.equal(rangeInfo(job,"1","6").changed,false);
   assert.equal(rangeInfo(job,"1","11").frames,600);
   for (const [a,b] of [["",1],[0,10.1],[1,1],[20,31],[-1,2]]) assert.equal(rangeInfo(job,a,b).valid,false);
-  job.source_fps = 24;
+  job.source_rate = "24";
   assert.equal(rangeInfo(job,0,20).valid,true);
   assert.equal(rangeInfo(job,0,20.1).valid,false);
+});
+
+test("the shown count follows the exact source rate, not rounded seconds", () => {
+  const count = (source_rate, seconds) => rangeInfo({range:{start:0,end:1},seconds,source_rate},0,seconds).frames;
+  assert.equal(count("60",2.666667),160);
+  assert.equal(count("60",3.016667),181);
+  assert.equal(count("30000/1001",20),599);
+  assert.equal(count("30000/1001",3.236567),97);
+  assert.equal(count("25",2.75),69);
+  // 10.01 to 30.01 is 20.000000000000004 in floating point.
+  assert.equal(rangeInfo({range:{start:0,end:1},seconds:31,source_rate:"30"},10.01,30.01).valid,true);
 });
 
 test("shortening skips a bad first frame and preserves the source offset", () => {
@@ -61,7 +72,7 @@ test("download eligibility is specific to a verified file", () => {
 
 test("fractional scene boundaries retain the exact frame count", () => {
   const start = 286/60, end = 456/60;
-  const job = {range:{start,end},seconds:1197/60,source_fps:60};
+  const job = {range:{start,end},seconds:1197/60,source_rate:"60"};
   const selection = rangeInfo(job,String(start),String(end));
   assert.equal(selection.changed,false);
   assert.equal(selection.frames,170);

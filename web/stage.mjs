@@ -25,9 +25,12 @@ export function screenFor(job) {
 export function rangeInfo(job, from, to) {
   const start = Number(from), end = Number(to);
   const length = end - start;
-  const frames = Math.ceil(length * Math.min(60, job.source_fps) - 1e-7);
+  // The same expression as frame_count in motion/web_media.py, at the exact source rate.
+  const [top, bottom = 1] = job.source_rate.split("/").map(Number);
+  const [num, den] = top > 60 * bottom ? [60, 1] : [top, bottom];
+  const frames = Math.floor(length * num / den + .501);
   const valid = from !== "" && to !== "" && Number.isFinite(frames) &&
-    start >= 0 && end <= job.seconds + .001 && length > 0 && length <= 20 && frames > 0 && frames <= 600;
+    start >= 0 && end <= job.seconds + .001 && length > 0 && length <= 20 + 1e-6 && frames >= 1 && frames <= 600;
   return {valid, start, end, frames, length, changed: start !== job.range.start || end !== job.range.end};
 }
 

@@ -138,7 +138,7 @@
   "deleteError": "Can’t delete the job. Stop processing and try again.",
   "memory": "Free VRAM {free} / {total} MiB",
   "ram": "RAM {value} GiB",
-  "disk": "{free} GiB free · {required} GiB required",
+  "disk": "{free} GiB free · at least {required} GiB required",
   "statusError": "Can’t read the PC status. Restart the app.",
   "busy": "Wait for the current operation to finish and try again.",
   "rate": "Too many link requests. Try again in a minute.",
@@ -163,5 +163,13 @@
   "stageMemory": "{free} MiB of GPU memory free before {phase}",
   "slow": "Shared memory use rose and processing speed dropped by at least half. You can wait or stop and try a shorter range.",
   "review_floor": "The estimated camera was below the floor. We raised the preview camera. Check the side view too.",
-  "review_turn": "Compare the hip turn and both legs with the original."
+  "review_turn": "Compare the hip turn and both legs with the original.",
+  "readying": "Getting ready",
+  "recheck": "Check space again",
+  "workFolder": "the work folder",
+  "tempFolder": "the temporary folder",
+  "lowSpace": "This clip needs {need} GiB in {place}, but only {free} GiB is free. Shorten it to {max} s or less, or free up space and check again.",
+  "noSpace": "This clip needs {need} GiB in {place}, but only {free} GiB is free. Free up space and check again.",
+  "spaceReady": "There is enough space now. You can resume.",
+  "pollError": "Couldn't load the progress. Checking again automatically."
 }

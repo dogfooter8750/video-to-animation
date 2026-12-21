@@ -114,6 +114,16 @@ def test_offline_diagnostics_messages(monkeypatch, capsys):
         assert set(obj["names"]) == set(obj["help"]) == set(result["checks"])
 
 
+def test_launch_reports_space_for_the_smallest_job(monkeypatch):
+    seen = []
+    monkeypatch.setattr(server, "start", lambda status, **options: seen.append(status))
+    monkeypatch.setattr(doctor, "media", lambda *a, **kw: None)
+    monkeypatch.setattr(doctor, "remaining", lambda _: paths.job_bytes(1))
+    monkeypatch.setattr(models, "remaining", lambda _: 0)
+    assert cli.main(["start", "--no-browser"]) == 0
+    assert seen[0]["checks"]["disk"] and seen[0]["required_gib"] == round(paths.job_bytes(1) / paths.GIB, 2)
+
+
 def test_loopback_status_legal_files_and_source(monkeypatch):
     def request(path, method="GET", **headers):
         conn = http.client.HTTPConnection(httpd.address, timeout=10)

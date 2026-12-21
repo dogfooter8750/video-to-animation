@@ -145,11 +145,26 @@ def number(value):
     return value
 
 
+def clip_rate(rate: str) -> Fraction:
+    return min(Fraction(60), Fraction(rate))
+
+
+def frame_count(duration: float, rate: Fraction) -> int:
+    """Clip frames for a range. web/stage.mjs rangeInfo uses the same expression.
+
+    The length times the exact rate, rounded half up. The extra thousandth of a
+    frame absorbs ffprobe durations being rounded to microseconds. prepare()
+    asks FFmpeg for exactly this many frames.
+    """
+    return math.floor(duration * rate.numerator / rate.denominator + .501)
+
+
 def interval(meta, start, end):
     start, end = number(start), number(end)
     duration = end - start
-    frames = math.ceil(duration * min(60, meta["fps"]) - 1e-7)
-    if start < 0 or end > meta["seconds"] + .001 or not 0 < duration <= 20 or not 1 <= frames <= 600:
+    frames = frame_count(duration, clip_rate(meta["rate"]))
+    # 30.01 - 10.01 is 20.000000000000004.
+    if start < 0 or end > meta["seconds"] + .001 or not 0 < duration <= 20 + 1e-6 or not 1 <= frames <= 600:
         raise Problem("range", 422)
     return {"start": start, "end": end}
 
@@ -160,23 +175,23 @@ def prepare(root: Path, opts, limits, cancel):
     if digest(source) != meta["sha256"]:
         raise Problem("source_changed", 409)
     span = interval(meta, **opts)
-    rate = min(Fraction(60), Fraction(meta["rate"]))
+    rate = clip_rate(meta["rate"])
+    frames = frame_count(span["end"] - span["start"], rate)
     reserve(root, MAX_CLIP, limits)
     deadline = time.monotonic() + limits.clip_timeout
-    vf = (f"fps={rate},scale=w='min(iw,1920)':h='min(ih,1920)':"
+    vf = (f"fps={rate},tpad=stop_mode=clone:stop=2,scale=w='min(iw,1920)':h='min(ih,1920)':"
           "force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1")
     pending = root / "pending.mp4"
     try:
         pending.unlink(missing_ok=True)
         media("ffmpeg", ["-nostdin", "-xerror", "-ss", str(span["start"]), *source_args(source),
-                         "-t", str(span["end"] - span["start"]), "-map", "0:V:0", "-an", "-sn", "-dn",
+                         "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", str(frames),
                          "-map_metadata", "-1", "-map_chapters", "-1", "-vf", vf, "-c:v", "libx264",
                          "-preset", "veryfast", "-threads", "2", "-crf", "17", "-pix_fmt", "yuv420p",
                          "-fs", str(MAX_CLIP), "-movflags", "+faststart", str(pending)], deadline, cancel)
         verified = probe(pending, deadline, cancel, limits, count=True)
-        if (pending.stat().st_size >= MAX_CLIP or not 1 <= verified["frames"] <= 600
-                or max(verified["width"], verified["height"]) > 1920 or verified["fps"] > 60
-                or abs(verified["frames"] - (span["end"] - span["start"]) * float(rate)) > 1.01):
+        if (pending.stat().st_size >= MAX_CLIP or verified["frames"] != frames
+                or max(verified["width"], verified["height"]) > 1920 or verified["fps"] > 60):
             raise Problem("clip", 422)
         pending.replace(root / "clip.mp4")
         verified.update(range=span, source_hash=meta["sha256"])

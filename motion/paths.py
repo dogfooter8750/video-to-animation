@@ -43,8 +43,11 @@ def work_root() -> Path:
     return Path(os.getenv("VTA_JOBS_DIR") or home() / "work" / "jobs")
 
 
+FRAME_BYTES = 1536 * 1024  # temporary frames and outputs of one clip frame
+
+
 def job_bytes(frames: int) -> int:
-    return 15 * GIB + (60 * 1024 + frames * 1536) * 1024
+    return 15 * GIB + 60 * 1024 * 1024 + frames * FRAME_BYTES
 
 
 def env_python(group: str) -> Path:

@@ -355,7 +355,7 @@ def test_actual_video_limit_and_frame_budget(tmp_path, movie):
     with pytest.raises(transfer.Problem, match="duration"):
         inspect_video(path, transfer.Limits(source_seconds=.5), threading.Event())
     for rate, span in ((30, 20), (60, 10), (120, 10)):
-        meta = {"seconds": 30, "fps": rate}
+        meta = {"seconds": 30, "fps": rate, "rate": str(rate)}
         assert interval(meta, 0, span)["end"] == span
         with pytest.raises(transfer.Problem):
             interval(meta, 0, span + .1)

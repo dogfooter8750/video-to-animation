@@ -138,7 +138,7 @@
   "deleteError": "無法刪除工作，請停止處理後再試一次。",
   "memory": "可用 VRAM {free} / {total} MiB",
   "ram": "記憶體 {value} GiB",
-  "disk": "可用 {free} GiB・需要 {required} GiB",
+  "disk": "可用 {free} GiB・至少需要 {required} GiB",
   "statusError": "無法讀取電腦狀態，請重新啟動程式。",
   "busy": "請等目前的工作完成後再試一次。",
   "rate": "網址請求次數過多，請稍等一分鐘再試。",
@@ -163,5 +163,13 @@
   "stageMemory": "「{phase}」開始前有 {free} MiB 顯示記憶體可用。",
   "slow": "共用記憶體用量增加，處理速度降至原來的一半以下。您可以繼續等候，或停止後縮短範圍。",
   "review_floor": "估計的相機位置在地板下方，已調高預覽視角。請一併查看側面。",
-  "review_turn": "請與原片比對骨盆轉動和雙腿方向。"
+  "review_turn": "請與原片比對骨盆轉動和雙腿方向。",
+  "readying": "準備中",
+  "recheck": "重新檢查空間",
+  "workFolder": "工作資料夾",
+  "tempFolder": "暫存資料夾",
+  "lowSpace": "這段影片在{place}需要 {need} GiB，目前只剩 {free} GiB。請把片段縮短到 {max} 秒以內，或清出空間後重新檢查。",
+  "noSpace": "這段影片在{place}需要 {need} GiB，目前只剩 {free} GiB。請清出空間後重新檢查。",
+  "spaceReady": "空間已經足夠，可以繼續了。",
+  "pollError": "無法讀取進度，正在自動重新確認。"
 }

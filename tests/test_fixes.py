@@ -221,7 +221,7 @@ def test_scene_cut_on_same_background_but_neither_flash_nor_fast_motion():
 
 
 def test_ranges_skip_title_split_at_600_and_preserve_boundaries():
-    meta = {"seconds": 28.5, "fps": 60}
+    meta = {"seconds": 28.5, "fps": 60, "rate": "60"}
     rows = scenes.ranges([126, 286], 126, meta["seconds"], meta["fps"])
     assert rows[0] == {"start": 2.1, "end": 286/60}
     assert rows[-1]["end"] == meta["seconds"]

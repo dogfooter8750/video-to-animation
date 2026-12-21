@@ -80,6 +80,9 @@ def test_low_memory_is_advisory_and_still_needs_model_files():
     status["gpu"]["capability"] = 8
     checks.update(gpu=True, free_vram=True)
     assert isinstance(server.local_backend(status), local.LocalBackend)
+    # Space depends on the range, so each job measures it instead of the launch.
+    checks.update(disk=False, temp=False)
+    assert isinstance(server.local_backend(status), local.LocalBackend)
     checks["models"] = False
     assert server.local_backend(status, experimental=True) is None
 

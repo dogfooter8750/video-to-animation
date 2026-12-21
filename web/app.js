@@ -14,7 +14,7 @@ const pressed = (id, value) => $(id).setAttribute("aria-pressed",String(value));
 const keys = ["motion","inplace","contacts"];
 const panels = ["selection","progress","recover","results"];
 let copy, diagnostics, status, job, selection, pendingDelete, timer;
-let screen = "opening", view = "", excluding = false, busy = false, generation = 0, errorKey;
+let screen = "opening", view = "", excluding = false, busy = false, generation = 0, errorKey, misses = 0;
 let ui;
 function t(key, values = {}) {
   const template = ui?.[key] ?? copy?.en?.[key] ?? copy?.ko?.[key];
@@ -27,6 +27,8 @@ const issueText = issue => t("problemTime",{time:decimal(issue.frame / job.fps),
 const activeRange = () => rangeInfo(job,$("from").value,$("to").value);
 const changing = () => screen === "selection" && activeRange().changed;
 const demo = () => screen === "results" && !job;
+// The server measures the space for the prepared clip on every job read.
+const short = () => !!job?.space && job.frames > job.space.max_frames;
 const player = new Player(t, choose, fail);
 
 function fail(err) {
@@ -41,6 +43,17 @@ function showError(key) {
   errorKey = key;
   visible("error",!!key);
   text("error",key ? t(key) : "");
+}
+
+function spaceText() {
+  const s = job.space;
+  // The work folder is reported first. Otherwise the temporary folder is the short one.
+  const temp = s.free >= s.need;
+  const gib = (bytes, round) => decimal(round(bytes / 1024 ** 3 * 100) / 100);
+  const values = {place:t(temp ? "tempFolder" : "workFolder"),
+    need:gib(temp ? s.temp_need : s.need, Math.ceil), free:gib(temp ? s.temp_free : s.free, Math.floor)};
+  return s.max_frames ? t("lowSpace",{...values, max:decimal(Math.floor(s.max_frames / job.fps * 100) / 100)}) :
+    t("noSpace",values);
 }
 
 function diagnosticPanel() {
@@ -152,13 +165,18 @@ function showSelection() {
   visible("undo",!!picked);
   pressed("exclude",excluding);
   $("exclude").disabled = busy || !picked || selection.exclude.length >= 8;
-  $("convert").disabled = busy || !picked || !selectable || !job.available;
+  visible("space-row",job.available && short());
+  text("space",short() ? spaceText() : "");
+  $("space-check").disabled = busy;
+  const ready = !busy && picked && selectable && job.available;
+  $("convert").disabled = !ready || short();
   visible("memory-row",job.available);
   const low = status.checks?.free_vram === false || status.checks?.vram === false;
   $("risk").classList.toggle("warn",low);
   const gpu = status.gpu || {};
   text("risk",Number.isFinite(gpu.free) ? t(low ? "risk" : "memory",{free:gpu.free,total:gpu.vram}) : "");
-  $("trial").disabled = $("convert").disabled;
+  // The test converts two seconds, so it can fit when the whole range does not.
+  $("trial").disabled = !ready || Math.round(2 * job.fps) > job.space?.max_frames;
   visible("trial",info.length > 2);
   visible("unavailable",!job.available);
   player.pins(picked);
@@ -210,6 +228,13 @@ function recovery() {
   visible("resume",!reason && (!job.frames || job.available));
   visible("shorten",!!job.seconds);
   visible("reselect",!!job.frames);
+  if (short()) text("hint",spaceText());
+  else if (job.error === "disk" && job.space) text("hint",t("spaceReady"));
+  visible("recheck",short());
+  // perform() drops clicks while it works, so these wait until it has finished.
+  text("resume",t(busy ? "readying" : "resume"));
+  $("resume").disabled = busy || short();
+  $("shorten").disabled = $("reselect").disabled = $("recheck").disabled = busy;
 }
 
 function review() {
@@ -244,6 +269,7 @@ function results() {
   text("right-tag",t(sticks ? "sticks" : "estimated"));
   review();
   visible("side",!!job?.views.includes("side") && job.views.includes("compare"));
+  $("side").disabled = busy;
   pressed("side",side);
   visible("keys",!sample);
   pressed("keys",!$("frames").hidden);
@@ -268,6 +294,8 @@ function render() {
   for (const name of panels) visible(name,name === screen);
   $("app").classList.toggle("problem",screen === "recover");
   $("home").disabled = $("recent").disabled = busy;
+  for (const id of ["pick","sample","fetchLink","link"]) $(id).disabled = busy;
+  for (const button of $("jobs").querySelectorAll("button:not(.danger)")) button.disabled = busy;
   text("summary",job?.frames ? span(job.frames/job.fps,job.frames) : demo() ? t("sampleTitle") : "");
   if (screen !== "selection") visible("target",false);
   visible("right-tag",false);
@@ -311,6 +339,7 @@ function clearJob() {
   player.reset();
   job = null;
   view = "";
+  misses = 0;
   clearChoice();
   $("link").value = $("file").value = "";
   $("advanced").open = false;
@@ -383,14 +412,18 @@ function watch() {
     try {
       const next = await json(jobPath(job));
       if (generation !== token || busy) return;
+      misses = 0;
+      if (errorKey === "pollError") showError(null);
       if (!active(next)) return perform(() => accept(next));
       job = next;
       render();
       watch();
     } catch (err) {
       if (generation !== token) return;
-      fail(err);
-      if (err.message !== "missing") watch();
+      if (err.message === "missing") return fail(err);
+      // The job keeps running on the server. One failed read says nothing about it.
+      if (++misses >= 8) showError("pollError");
+      watch();
     }
   },250);
 }
@@ -454,6 +487,16 @@ async function edit(shorten = false) {
   else $("target").focus();
 }
 
+async function recheck() {
+  await perform(async () => {
+    const next = await json(jobPath(job));
+    if (screenFor(next) !== screen) return accept(next);
+    job = next;
+  });
+  if (screen === "selection") (short() ? $("space-check") : $("target")).focus();
+  else if (screen === "recover") (short() ? $("recheck") : $("resume")).focus();
+}
+
 async function rights() {
   await perform(async () => {
     const kind = $("kind").value;
@@ -478,6 +521,7 @@ function jobRow(item) {
   const state = active(item) ? "processing" :
     ({needs_user:"person",done:"done",failed:"failedTitle"})[item.state] || "stopped";
   open.textContent = t("job",{when,start:decimal(item.range.start),end:decimal(item.range.end),state:t(state)});
+  open.disabled = busy;
   open.onclick = () => {
     $("history").close();
     perform(async () => {
@@ -551,6 +595,7 @@ function bind() {
     render();
   };
   $("measure").onclick = $("remeasure").onclick = measure;
+  $("space-check").onclick = $("recheck").onclick = recheck;
   $("trial").onclick = () => action("select",{...selection,trial:true});
   $("scenes").onchange = () => {
     const index = $("scenes").value;

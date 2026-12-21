@@ -3,14 +3,21 @@
 # AGPL section 7(b) attribution applies. See NOTICE.
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Public UI contract, including frame-level recovery and the no-backend path."""
+from fractions import Fraction
 import json
 import re
+import shutil
+import subprocess
 import threading
+
+from pathlib import Path
 
 import pytest
 
-from motion import paths, sessions
+from motion import paths, sessions, web_media
 from motion.models import atomic_json
+from motion.tool_paths import find_media_tool
+from motion.transfer import Limits, Problem
 from test_sessions import FakeBackend, PICK, RIGHTS, movie, running
 
 
@@ -69,6 +76,7 @@ def test_recut_invalidates_selection_and_export(tmp_path, movie):
         api.call(route + "range", {"start": 0, "end": .5})
         second = api.wait(key, "needs_user")
         assert second["frames"] == 15 and second["seconds"] == 1 and second["source_fps"] == 30
+        assert second["source_rate"] == "30"
         assert not second["files"] and not second["confirmed"] and not second["views"]
         assert "selection" not in api.app.sessions.get(key)
         api.call(route + "rights", RIGHTS)
@@ -212,3 +220,107 @@ def test_render_failure_cancel_and_restart_preserve_outputs(tmp_path, movie):
     with running(tmp_path, FakeBackend()) as api:
         assert api.wait(key, "done")["preview"] == "sticks"
         assert api.call(route + "files/motion") == before
+
+
+# Source frames of the short clip, then the frames each range must produce:
+# the whole short clip, the longest range both limits allow (its end in
+# seconds first), a range starting between source frames, and a single frame.
+CUTS = {
+    "30": (97, 97, 20, 600, 83, 1),
+    "60": (97, 97, 10, 600, 165, 1),
+    "30000/1001": (97, 97, 20, 599, 82, 1),
+    "60000/1001": (97, 97, 10.01, 600, 165, 1),
+    "24000/1001": (97, 97, 20, 480, 66, 1),
+    "25": (97, 97, 20, 500, 69, 1),
+    "120": (121, 61, 10, 600, 165, 1),
+}
+
+
+def source(root, rate, args):
+    root.mkdir()
+    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    f"testsrc2=s=64x36:r={rate}:d=31", *args, "-c:v", "libx264", "-preset", "ultrafast",
+                    "-f", "mp4", str(root / "source.bin")], env=paths.child_env(), check=True, timeout=60)
+    meta = web_media.inspect_video(root / "source.bin", Limits(), threading.Event())
+    atomic_json(root / "upload.json", meta)
+    return meta
+
+
+def screen(cases):
+    """Ask the browser module for the same numbers the server and FFmpeg use."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is needed to compare the browser rule")
+    script = (f"import {{rangeInfo}} from {json.dumps((paths.ROOT / 'web/stage.mjs').as_uri())};"
+              "const cases = JSON.parse(process.argv[1]);"
+              "console.log(JSON.stringify(cases.map(c => rangeInfo(c.job, String(c.start), String(c.end)))))")
+    out = subprocess.run([node, "--input-type=module", "-e", script, json.dumps(cases)],
+                         capture_output=True, check=True, timeout=30)
+    return json.loads(out.stdout)
+
+
+@pytest.mark.parametrize("rate", CUTS)
+def test_screen_server_and_clip_count_the_same_frames(tmp_path, movie, rate):
+    short, whole, longest, at_limit, between, single = CUTS[rate]
+    short_meta = source(tmp_path / "short", rate, ["-frames:v", str(short)])
+    long_meta = source(tmp_path / "long", rate, [])
+    step = 1 / min(60, Fraction(rate))
+    cuts = [("short", 0, short_meta["seconds"], whole), ("long", 0, longest, at_limit),
+            ("long", 1.5, 4.25, between), ("long", 2, float(2 + step), single)]
+    metas = {"short": short_meta, "long": long_meta}
+    info = screen([{"job": {"range": {"start": 0, "end": 1}, "seconds": metas[name]["seconds"], "source_rate": rate},
+                    "start": start, "end": end} for name, start, end, _ in cuts])
+    for (name, start, end, frames), shown in zip(cuts, info):
+        assert shown["valid"] and shown["frames"] == frames, (name, start, end, shown)
+        clip = web_media.prepare(tmp_path / name, {"start": start, "end": end}, Limits(), threading.Event())
+        assert clip["frames"] == frames == web_media.read(tmp_path / name, "clip.json")["frames"], (name, start, end)
+
+
+@pytest.mark.parametrize("rate,start,end,ok", [
+    ("30", 0, 20, True), ("30", 10.01, 30.01, True), ("30", 0, 20.001, False),
+    ("60", 0, 10, True), ("60", 0, 10 + 1 / 60, False), ("60", 2, 2 + .4 / 60, False),
+    ("30000/1001", 0, 20, True), ("30000/1001", 0, 20.02, False),
+    ("60000/1001", 0, 10.01, True), ("60000/1001", 0, 10.03, False),
+    ("25", 0, 20.02, False), ("25", 3, 3, False), ("25", 0, 31.01, False),
+])
+def test_frame_and_duration_limits_agree(rate, start, end, ok):
+    meta = {"seconds": 31.0, "rate": rate, "fps": float(Fraction(rate))}
+    if ok:
+        assert web_media.interval(meta, start, end) == {"start": start, "end": end}
+    else:
+        with pytest.raises(Problem, match="range"):
+            web_media.interval(meta, start, end)
+    job = {"range": {"start": 0, "end": 1}, "seconds": meta["seconds"], "source_rate": rate}
+    assert screen([{"job": job, "start": start, "end": end}])[0]["valid"] is ok
+
+
+def test_space_is_measured_for_the_prepared_frames_without_a_restart(tmp_path, movie, monkeypatch):
+    free = [30 * paths.GIB]
+    monkeypatch.setattr(sessions, "remaining", lambda _: free[0])
+    with running(tmp_path, FakeBackend()) as api:
+        key = api.create(movie)
+        route = f"jobs/{key}/"
+        space = api.call("jobs/" + key)["space"]
+        assert space["need"] == space["temp_need"] + paths.job_bytes(0) == paths.job_bytes(24)
+        assert space["free"] == space["temp_free"] == free[0] and space["max_frames"] == 600
+        free[0] = paths.job_bytes(10)
+        assert api.call("jobs/" + key)["space"]["max_frames"] == 10
+        api.call(route + "select", PICK)
+        failed = api.wait(key, "failed")
+        assert failed["error"] == "disk" and failed["space"]["free"] == free[0]
+        free[0] = 0
+        assert api.call("jobs/" + key)["space"]["max_frames"] == 0
+        free[0] = paths.job_bytes(24)
+        api.call(route + "resume", {})
+        assert api.wait(key, "done")["space"]["max_frames"] == 24
+
+
+def test_a_full_temporary_folder_is_reported(tmp_path, movie, monkeypatch):
+    monkeypatch.setattr(sessions, "remaining",
+                        lambda folder: 0 if Path(folder) == Path(sessions.tempfile.gettempdir()) else 30 * paths.GIB)
+    with running(tmp_path, FakeBackend()) as api:
+        key = api.create(movie)
+        space = api.call("jobs/" + key)["space"]
+        assert space["temp_free"] == 0 and space["max_frames"] == 0
+        api.call(f"jobs/{key}/select", PICK)
+        assert api.wait(key, "failed")["error"] == "disk"
