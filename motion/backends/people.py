@@ -264,6 +264,7 @@ def stage_step(request, progress):
     done = [int(k) for k in request["selection"]["done"]]
     facts = tracks.Facts.load(out / "tracks.npz")
     pos = np.load(out / "stage.npz")["pos"].astype(np.float64)
+    S = np.load(out / "camera.npz")["S"].astype(np.float64)
     geometry = read_json(out / "scene.json")["stage"]
     T = sk.load_target("mannequin26")
     progress(0, n, "stage")
@@ -273,7 +274,9 @@ def stage_step(request, progress):
         run = layout.run_dir(folder)
         refined = read_npz(run / "m3" / "refined.npz")
         seen = facts.seen[:, k]
-        got, rep = compose.place(T, refined, compose.floor_path(pos[:, k], seen), seen, compose.covered(facts.box, facts.seen, k))
+        ground = compose.ground_view(S, facts.box[:, k], facts.foot[:, k], seen)
+        got, rep = compose.place(T, refined, compose.floor_path(pos[:, k], seen), seen, compose.covered(facts.box, facts.seen, k),
+                                 ground=ground)
         placed.append(got)
         report[str(k + 1)] = rep
     q_local = np.stack([p["q_local"] for p in placed]).astype(np.float32)

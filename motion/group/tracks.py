@@ -20,6 +20,10 @@ MIN_AREA_SHARE = 0.0003
 CROSS_SHARE = 0.35
 #: A doubtful span must last this many frames to be reported (one blurred frame is not a swap).
 MIN_SPAN = 3
+#: A colour swap needs both people to have come within this many body widths of each other (centre to centre) ...
+SWAP_NEAR = 1.0
+#: ... within this many frames before or after the stretch.
+SWAP_WINDOW = 15
 
 
 def pack_mask(mask) -> bytes:
@@ -163,7 +167,7 @@ def audit(facts, *, limit=64):
 
     - lost: the person has no usable mask.
     - cross: two people overlap on screen, so their numbers could have swapped there.
-    - swap: the person's clothes colours match someone else better than themselves, or the person jumped across the screen.
+    - swap: two people who came close both look like each other's clothes, or a person jumped across the screen.
     """
     n, p = facts.frames, facts.people
     near = crossings(facts)
@@ -183,22 +187,37 @@ def audit(facts, *, limit=64):
         clear = facts.seen[:, k] & (near[:, k].max(axis=1) < .1)
         use = np.flatnonzero(clear)[:8] if clear.any() else np.flatnonzero(facts.seen[:, k])[:8]
         reference[k] = np.median(facts.hist[use, k], axis=0) if len(use) else 0
+    # Who each person's colours look like instead of their own (-1: nobody, or the person is too close to someone to tell).
+    other_of = np.full((n, p), -1)
     for k in range(p):
-        wrong = np.zeros(n, bool)
         for i in np.flatnonzero(facts.seen[:, k] & (near[:, k].max(axis=1) < .05)):
             own = distance(facts.hist[i, k], reference[k])
-            other = min((distance(facts.hist[i, k], reference[j]) for j in range(p) if j != k), default=9.)
-            wrong[i] = other + .04 < own
+            other, j = min((distance(facts.hist[i, k], reference[j]), j) for j in range(p) if j != k) if p > 1 else (9., -1)
+            if other + .04 < own:
+                other_of[i, k] = j
+    centre = .5 * (facts.box[..., 0] + facts.box[..., 2])
+    width = np.maximum(8., facts.box[..., 2] - facts.box[..., 0])
+    for k in range(p):
+        for j in range(k + 1, p):
+            # Numbers trade places only in pairs, and only between people who came close to each other. A dancer whose
+            # shirt looks different in another pose, or two people in alike dark clothes far apart, are not a swap.
+            for a, b in spans((other_of[:, k] == j) & (other_of[:, j] == k)):
+                if b - a + 1 < MIN_SPAN:
+                    continue
+                lo, hi = max(0, a - SWAP_WINDOW), min(n, b + SWAP_WINDOW + 1)
+                both = facts.seen[lo:hi, k] & facts.seen[lo:hi, j]
+                gap = np.abs(centre[lo:hi, k] - centre[lo:hi, j]) / np.maximum(width[lo:hi, k], width[lo:hi, j])
+                if both.any() and (gap[both].min() <= SWAP_NEAR or near[lo:hi, k, j].max() > 0):
+                    rows += [{"kind": "swap", "person": k + 1, "start": a, "end": b},
+                             {"kind": "swap", "person": j + 1, "start": a, "end": b}]
+    for k in range(p):
         jump = np.zeros(n, bool)
         seen = np.flatnonzero(facts.seen[:, k])
         for a, b in zip(seen[:-1], seen[1:]):
             if b - a > 2:
                 continue
-            width = max(8., float(facts.box[b, k, 2] - facts.box[b, k, 0]))
-            jump[b] = abs(float(facts.foot[b, k, 0] - facts.foot[a, k, 0])) > 1.2 * width * (b - a)
-        for a, b in spans(wrong):
-            if b - a + 1 >= MIN_SPAN:
-                rows.append({"kind": "swap", "person": k + 1, "start": a, "end": b})
+            wide = max(8., float(facts.box[b, k, 2] - facts.box[b, k, 0]))
+            jump[b] = abs(float(facts.foot[b, k, 0] - facts.foot[a, k, 0])) > 1.2 * wide * (b - a)
         for a, b in spans(jump):
             rows.append({"kind": "swap", "person": k + 1, "start": max(0, a - 1), "end": b})
     rows.sort(key=lambda r: (r["kind"] != "swap", r["start"], r["person"]))

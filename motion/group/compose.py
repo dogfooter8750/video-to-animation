@@ -12,6 +12,10 @@ place and facing on the stage come from where they stood in the original video:
 - place: the floor point of the feet in the original frame, smoothed, then nudged so every planted foot stays still.
 - hidden: frames where the person is mostly behind someone and the conversion is doubtful are replaced by a blend of the
   nearest good frames (and listed as "filled").
+- floor: each person was converted with a camera of their own, so a stretch where the conversion believes nobody's foot is
+  down (crawling, lying) can come out too high. If the mask bottom of that stretch stays on the floor line the person walked
+  on before and after it, the person was not in the air and the body is lowered until its lowest point touches the floor.
+  A real jump (the mask bottom goes up and comes back) keeps its height, and nothing is ever lowered below the floor.
 """
 from __future__ import annotations
 
@@ -19,12 +23,18 @@ import numpy as np
 
 from ..core import rot as R
 from ..core import skeleton as sk
+from .stage import to_ref
 from .util import fill, gauss, spans
 
 FOOT_MIN_SEG = 3
 HIDDEN = .25          # share of a person's box covered by someone nearer
 CONFIDENCE = .6
 JUMP_DEG = 22.
+FLESH = .04           # metres between a joint and the surface of the body
+RISE_JUMP = .04       # share of the person's height the mask bottom must rise to count as a jump
+RISE_FRAMES = 3       # ... and for how many frames of the stretch (a one frame wobble of the mask is not a jump)
+EDGE = 6              # frames on each side of a stretch that tell where the floor line is
+RAMP = 3              # frames over which a lowering fades in and out where the stretch has neighbours
 
 
 def rz(delta):
@@ -121,11 +131,70 @@ def pose_jump(T, rot_w, k=3):
     return out
 
 
-def place(T, refined, base, seen, hidden, extra=None):
+def ground_view(S, box, foot, seen):
+    """`(bottom, tall)` of one person: the mask bottom row of every frame in the first frame's picture (the camera's own
+    movement taken out) and the person's height in that picture, in pixels (95th percentile of the seen frames, 0 if never seen)."""
+    top = to_ref(S, np.stack([foot[:, 0], box[:, 1]], axis=-1))[:, 1]
+    bottom = to_ref(S, np.stack([foot[:, 0], box[:, 3]], axis=-1))[:, 1]
+    tall = float(np.percentile((bottom - top)[seen], 95)) if np.asarray(seen).any() else 0.
+    return bottom, max(tall, 0.)
+
+
+def air_stretches(grounded, bottom, tall, seen):
+    """The stretches where the person's own conversion says neither foot is down, each with how far the mask bottom rose.
+
+    The floor line of a stretch is the straight line between the median mask bottom of the `EDGE` seen frames before it and
+    after it (only one side where the stretch touches the start or the end of the clip). `rise` is the `RISE_FRAMES`-th
+    highest value of (line - mask bottom) / height, so a mask that wobbles for one or two frames does not make a jump. A
+    stretch is a `jump` when that is at least `RISE_JUMP`; when nothing can tell (no floor line, no seen frame, no height)
+    it is a jump too, which leaves the body as the conversion made it."""
+    grounded = np.asarray(grounded, dtype=bool)
+    seen = np.asarray(seen, dtype=bool)
+    n = len(seen)
+    out = []
+    for a, b in spans(~grounded.any(axis=1)):
+        left = bottom[max(0, a - EDGE):a][seen[max(0, a - EDGE):a]]
+        right = bottom[b + 1:b + 1 + EDGE][seen[b + 1:b + 1 + EDGE]]
+        inside = np.flatnonzero(seen[a:b + 1]) + a
+        row = {"from": a, "to": b, "rise": None, "jump": True}
+        if tall > 0 and len(inside) and (len(left) or len(right)):
+            before = float(np.median(left)) if len(left) else float(np.median(right))
+            after = float(np.median(right)) if len(right) else before
+            line = before + (after - before) * (inside - (a - 1)) / (b + 1 - (a - 1))
+            rise = np.sort((line - bottom[inside]) / tall)[::-1]
+            row["rise"] = float(rise[min(RISE_FRAMES, len(rise)) - 1])
+            row["jump"] = bool(row["rise"] >= RISE_JUMP)
+        out.append(row)
+    return out
+
+
+def lowering(low, stretches):
+    """How far to lower each frame so that the lowest point of the body touches the floor, in the stretches that are not
+    jumps. `low` [N] is the height of that lowest point. Never lowers below the floor. Where a stretch has frames next to
+    it the lowering fades in and out over `RAMP` frames so the height does not step."""
+    n = len(low)
+    drop = np.zeros(n)
+    for row in stretches:
+        if row["jump"]:
+            continue
+        a, b = row["from"], row["to"]
+        t = np.arange(a, b + 1)
+        weight = np.ones(len(t))
+        if a > 0:
+            weight = np.minimum(weight, (t - a + 1) / (RAMP + 1))
+        if b < n - 1:
+            weight = np.minimum(weight, (b - t + 1) / (RAMP + 1))
+        drop[a:b + 1] = weight * np.maximum(low[a:b + 1], 0.)
+    return drop
+
+
+def place(T, refined, base, seen, hidden, extra=None, ground=None):
     """One person on the stage.
 
     `refined` holds rot_w[N,26,4], root_w[N,3], T_wc[N,4,4], planted[N,2], conf[N]; `base` [N,2] is the floor point of the
-    feet; `seen` and `hidden` are per frame. Returns arrays of the stage motion and a report.
+    feet; `seen` and `hidden` are per frame. `ground` is `(bottom, tall)` from `ground_view`; with it the stretches where
+    the conversion says nobody's foot is down are checked against the floor line (see the module notes). Returns arrays of
+    the stage motion and a report.
     """
     n = len(base)
     rot_w = np.asarray(refined["rot_w"], dtype=np.float64)[:n]
@@ -151,7 +220,12 @@ def place(T, refined, base, seen, hidden, extra=None):
     low = np.minimum(sole["heel"][..., 2], sole["ball"][..., 2])
     path = lock_feet(base, offset, planted)
     lift = np.maximum(0., -low.min(axis=1))
-    root = np.c_[path, z_f + lift]
+    stretches, drop = [], np.zeros(n)
+    if ground is not None and "grounded" in refined:
+        lowest = np.minimum(low.min(axis=1), heads[..., 2].min(axis=1) - FLESH) + lift
+        stretches = air_stretches(np.asarray(refined["grounded"])[:n], ground[0], ground[1], seen)
+        drop = lowering(lowest, stretches)
+    root = np.c_[path, z_f + lift - drop]
     total, moved, worst = foot_slide(path, offset, planted)
     before = foot_slide(base, offset, planted)
     report = {"filled": spans(filled), "filled_frames": int(filled.sum()), "hidden_frames": int((hidden >= HIDDEN).sum()),
@@ -159,6 +233,11 @@ def place(T, refined, base, seen, hidden, extra=None):
               "slid_over_1cm_before": before[1], "worst_slide_m": round(worst, 4),
               "turn_deg": [round(float(np.degrees(delta.min())), 1), round(float(np.degrees(delta.max())), 1)],
               "pose_jump_p95_deg": round(float(np.percentile(jump, 95)), 1)}
+    if ground is not None:
+        report["air"] = [{"from": r["from"], "to": r["to"], "rise": None if r["rise"] is None else round(r["rise"], 4),
+                          "jump": r["jump"]} for r in stretches][:16]
+        report["lowered_frames"] = int((drop > .005).sum())
+        report["lowered_max_m"] = round(float(drop.max()), 3)
     return {"q_local": sk.local_from_world(T, rot_s, hemi=True), "hips_loc": sk.hips_channel(T, root), "root": root,
             "rot_w": rot_s, "filled": filled}, report
 

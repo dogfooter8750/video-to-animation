@@ -64,6 +64,31 @@ def test_numbers_that_traded_clothes_after_a_crossing_are_called_a_swap():
     assert kinds(rows, "swap", 1) == [(28, 39)] and kinds(rows, "swap", 2) == [(28, 39)]
 
 
+def test_one_dancer_whose_shirt_looks_different_in_another_pose_is_not_a_swap():
+    f = facts_for(60, 3)
+    red, blue, other = colour(1), colour(9), colour(5)
+    for i in range(60):
+        put(f, i, 0, 100, 100, 150, 300, red)
+        put(f, i, 1, 180, 100, 230, 300, blue)
+        put(f, i, 2, 700, 100, 750, 300, other)
+    for i in range(20, 50):                 # number 2 bends over: the torso band now shows another person's colour, number 1 keeps theirs
+        f.hist[i, 1] = red
+    rows = tracks.audit(f)
+    assert not any(r["kind"] == "swap" for r in rows)
+
+
+def test_two_people_in_alike_clothes_far_apart_are_never_a_swap():
+    f = facts_for(60, 3)
+    dark, darker, other = colour(1), colour(2), colour(9)
+    for i in range(60):
+        swapped = 20 <= i < 50              # both look like the other's reference, but they stand 12 body widths apart
+        put(f, i, 0, 20, 100, 70, 300, darker if swapped else dark)
+        put(f, i, 1, 640, 100, 690, 300, dark if swapped else darker)
+        put(f, i, 2, 330, 100, 380, 300, other)
+    rows = tracks.audit(f)
+    assert not any(r["kind"] == "swap" for r in rows)
+
+
 def test_a_person_who_jumps_across_the_screen_in_one_frame_is_flagged():
     f = facts_for(20, 2)
     for i in range(20):
@@ -322,6 +347,146 @@ def test_unseen_frames_are_always_filled_and_listed():
     seen[8:11] = False
     _, report = compose.place(T, refined_for(T, n), np.tile([0., 6.], (n, 1)), seen, np.ones(n))
     assert report["filled"] == [[8, 10]] and report["unseen_frames"] == 3
+
+
+def lowest_point(T, got):
+    """Height of the lowest sole point or joint (4 cm of flesh) of every frame of a placed person."""
+    heads = sk.fk_heads(T, got["rot_w"], got["root"])
+    sole = sk.sole_points(T, got["rot_w"], heads)
+    return np.minimum(np.minimum(sole["heel"][..., 2], sole["ball"][..., 2]).min(axis=1), heads[..., 2].min(axis=1) - compose.FLESH)
+
+
+def held_up(T, n, run, lift):
+    """A person whose conversion holds them `lift` metres too high over the frames `run` and says no foot is down there."""
+    refined = refined_for(T, n)
+    refined["root_w"][run[0]:run[1] + 1, 2] += lift
+    refined["grounded"] = np.ones((n, 2), bool)
+    refined["grounded"][run[0]:run[1] + 1] = False
+    return refined
+
+
+def test_a_stretch_held_in_the_air_that_stays_on_the_floor_line_is_lowered_onto_the_floor():
+    T = sk.load_target("mannequin26")
+    n = 60
+    refined = held_up(T, n, (20, 39), .3)
+    base = np.tile([0., 6.], (n, 1))
+    seen = np.ones(n, bool)
+    plain, _ = compose.place(T, refined, base, seen, np.zeros(n))
+    got, report = compose.place(T, refined, base, seen, np.zeros(n), ground=(np.full(n, 600.), 400.))
+    before, after = lowest_point(T, plain), lowest_point(T, got)
+    assert before[25:35].min() > .25                                  # without the check the body hangs 30 cm up
+    assert np.abs(after[24:36]).max() < 1e-6                          # with it the lowest point touches the floor
+    assert np.allclose(got["root"][:19], plain["root"][:19]) and np.allclose(got["root"][41:], plain["root"][41:])
+    assert report["air"] == [{"from": 20, "to": 39, "rise": 0.0, "jump": False}]
+    assert report["lowered_frames"] == 20 and abs(report["lowered_max_m"] - before[25]) < 1e-6
+    assert after.min() >= before.min() - 1e-9                         # nothing goes below where it was
+
+
+def test_a_real_jump_keeps_its_height():
+    T = sk.load_target("mannequin26")
+    n = 60
+    refined = held_up(T, n, (20, 39), .3)
+    bottom = np.full(n, 600.)
+    bottom[20:40] -= 60 * np.sin(np.linspace(0, np.pi, 22)[1:-1])      # the mask bottom goes up 60 px (15 % of the height) and comes back
+    base = np.tile([0., 6.], (n, 1))
+    plain, _ = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n))
+    got, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n), ground=(bottom, 400.))
+    assert report["air"][0]["jump"] and report["air"][0]["rise"] > .1
+    assert np.allclose(got["root"], plain["root"]) and report["lowered_frames"] == 0
+
+
+def test_a_small_wobble_of_the_mask_bottom_is_not_a_jump_but_a_sustained_rise_is():
+    n = 40
+    grounded = np.ones((n, 2), bool)
+    grounded[10:30] = False
+    seen = np.ones(n, bool)
+    bottom = np.full(n, 600.)
+    bottom[15] -= 80                                                  # one frame of a bad mask: 20 % for a moment
+    assert not compose.air_stretches(grounded, bottom, 400., seen)[0]["jump"]
+    bottom = np.full(n, 600.)
+    bottom[15:18] -= 20                                               # three frames 5 % up
+    assert compose.air_stretches(grounded, bottom, 400., seen)[0]["jump"]
+    bottom = np.full(n, 600.)
+    bottom[10:30] -= 12                                               # 3 % up for the whole stretch is under the limit
+    assert not compose.air_stretches(grounded, bottom, 400., seen)[0]["jump"]
+
+
+def test_a_stretch_that_touches_the_end_or_the_start_of_the_clip_uses_the_one_side_it_has():
+    n = 40
+    seen = np.ones(n, bool)
+    grounded = np.ones((n, 2), bool)
+    grounded[30:] = False
+    bottom = np.full(n, 600.)
+    assert compose.air_stretches(grounded, bottom, 400., seen) == [{"from": 30, "to": 39, "rise": 0.0, "jump": False}]
+    bottom[32:38] -= 60
+    assert compose.air_stretches(grounded, bottom, 400., seen)[0]["jump"]
+    grounded[:] = True
+    grounded[:8] = False
+    bottom = np.full(n, 600.)
+    assert not compose.air_stretches(grounded, bottom, 400., seen)[0]["jump"]
+    bottom[2:6] -= 60
+    assert compose.air_stretches(grounded, bottom, 400., seen)[0]["jump"]
+    grounded[:] = False                                               # the whole clip: no floor line at all, so no change
+    assert compose.air_stretches(grounded, np.full(n, 600.), 400., seen)[0]["jump"]
+
+
+def test_a_stretch_without_any_seen_frame_or_height_is_left_as_the_conversion_made_it():
+    n = 40
+    grounded = np.ones((n, 2), bool)
+    grounded[10:20] = False
+    seen = np.ones(n, bool)
+    seen[8:22] = False
+    assert compose.air_stretches(grounded, np.full(n, 600.), 400., seen)[0]["jump"]
+    assert compose.air_stretches(grounded, np.full(n, 600.), 0., np.ones(n, bool))[0]["jump"]
+
+
+def test_the_floor_line_is_measured_in_the_first_frames_picture_when_the_camera_moves():
+    n = 40
+    S = np.repeat(np.eye(3)[None], n, 0)
+    S[:, 1, 2] = np.linspace(0, 50, n)                                # the camera drifts: picture i maps to frame 0 by +0..50 px down
+    box = np.tile([100., 200., 160., 600.], (n, 1))
+    box[:, [1, 3]] -= S[:, 1, 2:3]                                    # the person is still, so the raw rows move against the drift
+    foot = np.c_[np.full(n, 130.), box[:, 3]]
+    bottom, tall = compose.ground_view(S, box, foot, np.ones(n, bool))
+    assert np.allclose(bottom, 600.) and abs(tall - 400.) < 1e-6
+    grounded = np.ones((n, 2), bool)
+    grounded[10:30] = False
+    assert not compose.air_stretches(grounded, bottom, tall, np.ones(n, bool))[0]["jump"]
+    raw = foot[:, 1]
+    assert abs(raw[0] - raw[-1]) > 40                                 # taken raw the same person would look like they rise or sink
+    jump = bottom.copy()
+    jump[15:25] -= 60                                                 # a real jump on the same drifting camera
+    assert compose.air_stretches(grounded, jump, tall, np.ones(n, bool))[0]["jump"]
+
+
+def test_lowering_fades_in_and_out_between_neighbours_and_never_goes_below_the_floor():
+    n = 30
+    low = np.zeros(n)
+    low[10:20] = .4
+    low[14] = -.1                                                     # one frame already below the floor stays as it is
+    rows = [{"from": 10, "to": 19, "rise": 0., "jump": False}]
+    drop = compose.lowering(low, rows)
+    assert np.allclose(drop[10:14], np.array([1, 2, 3, 4]) / 4 * .4)                  # fades in over three frames
+    assert np.allclose(drop[15:20], [.4, .4, .3, .2, .1])                              # and out again
+    assert drop[14] == 0 and (drop[:10] == 0).all() and (drop[20:] == 0).all()
+    assert (low - drop >= np.minimum(low, 0) - 1e-12).all()
+    start = compose.lowering(np.full(n, .4), [{"from": 0, "to": 9, "rise": 0., "jump": False}])
+    assert start[0] == .4 and np.isclose(start[9], .4 / 4) and start[10] == 0
+    kept = compose.lowering(np.full(n, .4), [{"from": 5, "to": 9, "rise": .2, "jump": True}])
+    assert not kept.any()
+
+
+def test_without_the_floor_information_or_the_contact_record_nothing_is_lowered():
+    T = sk.load_target("mannequin26")
+    n = 40
+    refined = held_up(T, n, (10, 29), .3)
+    base = np.tile([0., 6.], (n, 1))
+    plain, _ = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n))
+    again, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n), ground=None)
+    assert np.allclose(again["root"], plain["root"]) and "air" not in report
+    del refined["grounded"]
+    bare, report = compose.place(T, refined, base, np.ones(n, bool), np.zeros(n), ground=(np.full(n, 600.), 400.))
+    assert np.allclose(bare["root"], plain["root"]) and report["air"] == [] and report["lowered_frames"] == 0
 
 
 def test_someone_nearer_covers_the_person_behind():
