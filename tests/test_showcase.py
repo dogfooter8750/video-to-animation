@@ -149,14 +149,14 @@ def test_the_notices_give_the_same_terms_in_english_and_korean():
         assert phrase in notice and phrase in english, phrase
 
 
-def test_each_shared_license_video_is_explained_in_english_too():
-    sections = [part for part in read("CREDITS.md").split("\n## ")[1:] if "creativecommons.org" in part]
-    assert len(sections) == 2
+def test_each_video_is_explained_in_english_too():
+    sections = read("CREDITS.md").split("\n## ")[1:]
+    assert len(sections) == 5
     for section in sections:
         lines = [line for line in section.splitlines() if line.startswith("- In English:")]
         assert len(lines) == 1 and "Changes:" in lines[0], section[:40]
         assert re.search(r"- 원본: (\S+)", section)[1] in lines[0]
-        assert re.search(r"\((https://creativecommons\.org/[^)]+)\)", section)[1] in lines[0]
+        assert re.search(r"- 라이선스: \[[^\]]+\]\((https://[^)]+)\)", section)[1] in lines[0]
 
 
 @pytest.mark.parametrize("page,other", [("README.md", "[한국어](README.ko.md)"),

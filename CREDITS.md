@@ -35,6 +35,7 @@ The files in `docs/media/` are not covered by the AGPL or GPL of this repository
 - 원본: https://mixkit.co/free-stock-video/man-breakdancing-452/
 - 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
 - 바꾼 점: 3.0~12.5초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다.
+- In English: “Man breakdancing” from Mixkit (the page does not name who uploaded it), https://mixkit.co/free-stock-video/man-breakdancing-452/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: cut to 3.0–12.5 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound.
 
 ## 분홍 조명 브레이킹 / Breaking in pink light
 
@@ -44,6 +45,7 @@ The files in `docs/media/` are not covered by the AGPL or GPL of this repository
 - 원본: https://mixkit.co/free-stock-video/dancing-break-dance-in-an-empty-parking-lot-with-a-8685/
 - 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
 - 바꾼 점: 10.4~14.6초를 변환한 뒤 앞 0.5초를 잘라 10.9~14.6초를 담았습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다.
+- In English: “Dancing break dance in an empty parking lot with a face mask” from Mixkit (the page does not name who uploaded it), https://mixkit.co/free-stock-video/dancing-break-dance-in-an-empty-parking-lot-with-a-8685/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: 10.4–14.6 s was converted and the first 0.5 s then removed, so it shows 10.9–14.6 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound.
 
 ## 해변 공중돌기 / Flip on the beach
 
@@ -53,3 +55,4 @@ The files in `docs/media/` are not covered by the AGPL or GPL of this repository
 - 원본: https://mixkit.co/free-stock-video/man-doing-a-cartwheel-on-the-beach-1019/
 - 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
 - 바꾼 점: 2.0~8.5초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다.
+- In English: “Man doing a cartwheel on the beach” from Mixkit (the page does not name who uploaded it), https://mixkit.co/free-stock-video/man-doing-a-cartwheel-on-the-beach-1019/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: cut to 2.0–8.5 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound.
