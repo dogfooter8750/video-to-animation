@@ -52,6 +52,7 @@ KNOWN = {**OUTPUTS, **STAGE_OUTPUTS}
 PERSON_FILE = re.compile(r"p([1-9])-(motion|inplace|contacts)")
 MIN_GAP = 0.02   # picked points closer than this (share of the frame) are one person clicked twice
 ACTIVE = {"queued", "running", "canceling"}
+HANDED_OVER = object()   # the preparing thread passed the job on to the conversions; it is not finished
 ISSUES = {"cut", "occluded", "lost", "nobody"}     # nobody: lost or hidden, and the click never found a person
 WARNING_GROUPS = {
     "camera": {"camera_unreliable", "camera_moving", "root_path_unreliable", "depth_adjust_large"},
@@ -248,7 +249,10 @@ class Sessions:
         self.digests = {}
         self.thumbing = threading.Lock()          # one small picture at a time, and none while a job is deleted
         self.stop = threading.Event()
+        # Cutting a range needs only FFmpeg, so it has its own queue and never waits behind a conversion.
+        # Tracking, conversion and previews stay in one queue: they share the GPU, one job at a time.
         self.pending = queue.Queue()
+        self.preparing = queue.Queue()
         self.active = {}
         self.clean(startup=True)
         for key in self.ids():
@@ -259,8 +263,10 @@ class Sessions:
                     self.save(key, data, state=state, error="restart")
             except (Problem, KeyError, OSError, ValueError):
                 continue
-        self.worker = threading.Thread(target=self._work, daemon=True)
-        self.worker.start()
+        self.workers = [threading.Thread(target=self._work, args=(jobs,), daemon=True)
+                        for jobs in (self.pending, self.preparing)]
+        for worker in self.workers:
+            worker.start()
 
     def announce(self, url):
         self.address_file.write_text(url, encoding="ascii")
@@ -273,8 +279,10 @@ class Sessions:
         with self.lock:
             for event in self.active.values():
                 event.set()
-        self.pending.put(None)
-        self.worker.join()
+        for jobs in (self.preparing, self.pending):
+            jobs.put(None)
+        for worker in self.workers:
+            worker.join()
         self.address_file.unlink(missing_ok=True)
         self.lease.close()
 
@@ -460,7 +468,7 @@ class Sessions:
         self.save(key, doc, state="queued", stage=stage, run=run,
                   error=None, done=0, total=0, phase=stage, issue=None, memory=None, slow=False)
         self.active[key] = threading.Event()
-        self.pending.put((key, self.active[key]))
+        (self.preparing if stage == "prepare" else self.pending).put((key, self.active[key]))
 
     def action(self, key, name, payload):
         with self.lock:
@@ -635,8 +643,8 @@ class Sessions:
             with self.lock:
                 self.finding.discard(key)
 
-    def _work(self):
-        while (item := self.pending.get()) is not None:
+    def _work(self, jobs):
+        while (item := jobs.get()) is not None:
             key, cancel = item
             try:
                 # Claim the exact queued run before cancel/resume can replace its token.
@@ -651,6 +659,8 @@ class Sessions:
                 result = {"state": "failed", "error": reason}
                 if isinstance(exc, TrackingIssue):
                     result["issue"] = issue(reason, exc.frame, doc.get("frames", 0))
+            if result is HANDED_OVER:
+                continue              # the job keeps its place and its cancel flag until the conversion ends
             with self.lock:
                 # Publish a terminal state and release its slot in the same transaction.
                 self.active.pop(key, None)
@@ -671,10 +681,16 @@ class Sessions:
             prepared = {"clip_hash": clip["sha256"], **{k: clip[k] for k in ("width", "height", "fps", "frames")}}
             if not doc.get("trial_pending") or doc["selection"]["frame"] >= clip["frames"]:
                 return {"state": "needs_user", "stage": "select", "trial_pending": False, **prepared}
+            # A test conversion goes on to the GPU, so it takes its turn there. Queued, it can be canceled at once.
             with self.lock:
                 if cancel.is_set():
                     return {}
-                self.save(key, doc, trial_pending=False, **prepared)
+                if self.stop.is_set():
+                    return {"state": "interrupted", "error": None}
+                self.save(key, doc, state="queued", stage="track", phase="track", done=0, total=0,
+                          trial_pending=False, **prepared)
+                self.pending.put((key, cancel))
+            return HANDED_OVER
         if space(root, doc["frames"])["max_frames"] < doc["frames"]:
             raise Problem("disk", 507)
         if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:

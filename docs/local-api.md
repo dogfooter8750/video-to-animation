@@ -10,7 +10,7 @@
 | POST `/api/uploads` | `application/octet-stream`으로 파일 본문만 보낸다. 201 응답에서 일회용 `upload`와 초 단위 `seconds`, 크기·fps·만료 시각을 받는다. |
 | POST `/api/links` | `{"url":"https://media.example.org/clip.mp4"}` 형식으로 보내면 같은 응답을 받는다. 브라우저에서 대상 사이트에 직접 요청하지 않는다. |
 | POST `/api/jobs` | `{"upload":"…","start":0,"end":3}`으로 구간을 정한다. 202 응답의 `id`가 작업 번호다. 추가 경로나 제한 해제 옵션은 받지 않는다. |
-| GET `/api/jobs`와 `/api/jobs/{id}` | 최근 50건의 요약과 개별 진행 상태를 읽는다. 요약의 `thumb`이 참이면 그 작업에 작은 그림이 있다. `queued`, `running` 뒤 `needs_user`이면 구간 준비가 끝났다. `available`이 거짓이면 추론을 시작할 수 없다. |
+| GET `/api/jobs`와 `/api/jobs/{id}` | 최근 50건의 요약과 개별 진행 상태를 읽는다. 요약의 `thumb`이 참이면 그 작업에 작은 그림이 있다. `queued`, `running` 뒤 `needs_user`이면 구간 준비가 끝났다. 구간 준비는 변환과 다른 줄에서 처리해 다른 작업이 변환 중이어도 끝난다. 추적, 변환, 미리보기 다시 만들기는 한 번에 한 작업만 한다. 2초 시험은 구간을 준비한 뒤 `queued`로 차례를 기다린다. `available`이 거짓이면 추론을 시작할 수 없다. |
 | POST `/api/jobs/{id}/range` | `{"start":1,"end":4}`로 기존 영상의 구간을 바꾼다. 원본 범위와 한도를 확인한 뒤 이전 선택과 권한 확인을 초기화하고 구간을 다시 준비한다. |
 | POST `/api/jobs/{id}/preview` | `{"view":"clip"}` 또는 완료된 작업의 `compare`, `side`를 요청한다. 권한 확인 전에도 사람 선택과 비교에 필요한 무음 미리보기를 별도로 인코딩한다. 작업당 한 건, 전체 두 건까지 동시 처리하며 최대 960 × 540픽셀, 600프레임, 21초, 12 MiB 미만이다. |
 | POST `/api/jobs/{id}/render` | 완료된 작업의 `preview`가 `sticks`나 `missing`일 때 `{}`로 미리보기만 다시 만든다. 같은 실행의 원본과 보정 데이터가 일치해야 한다. 취소·중단·실패해도 이미 검증된 FBX와 곁 파일을 유지하고 `done`으로 돌아간다. |

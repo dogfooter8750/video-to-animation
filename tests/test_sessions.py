@@ -538,3 +538,117 @@ def test_recent_jobs_come_with_a_small_picture(tmp_path, movie):
         assert picture(key)[2] == body and len(list((api.app.sessions.jobs / key).glob("thumb-*.jpg"))) == 1
         api.call("jobs/" + key + "/delete", {"confirm": True})
         assert picture(key)[0] == 404
+
+
+class Busy(FakeBackend):
+    """Also answers the find button, which may be pressed for another job while this backend converts."""
+
+    def __init__(self):
+        super().__init__(expected=None)
+
+    def process(self, stage, folder, run, selection, progress, cancel):
+        if stage == "find":
+            atomic_json(folder / "find.json", {"frame": selection["frame"], "clip": digest(folder / "clip.mp4"),
+                                               "people": []})
+            return
+        super().process(stage, folder, run, selection, progress, cancel)
+
+
+def three_seconds(tmp_path, movie):
+    (tmp_path / "one.mp4").write_bytes(movie)
+    path = tmp_path / "full.mp4"
+    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-stream_loop", "2",
+                    "-i", str(tmp_path / "one.mp4"), "-c:v", "copy", str(path)],
+                   env=paths.child_env(), check=True, timeout=20)
+    return path.read_bytes()
+
+
+def long_job(api, data):
+    upload = api.call("uploads", data, 201)
+    key = api.call("jobs", {"upload": upload["upload"], "start": 0, "end": 3}, 202)["id"]
+    api.wait(key, "needs_user")
+    return key
+
+
+def hold_one(api, backend, movie):
+    backend.hold.set()
+    key = api.create(movie)
+    api.call(f"jobs/{key}/select", PICK)
+    assert backend.entered.wait(5)
+    return key
+
+
+def waiting_for_the_gpu(api, key):
+    end = time.monotonic() + 8
+    while time.monotonic() < end:
+        data = api.call("jobs/" + key)
+        if (data["state"], data["stage"]) == ("queued", "track"):
+            return data
+        time.sleep(.025)
+    pytest.fail(str(data))
+
+
+TRIAL = PICK | {"trial": True, "frame": 58}
+
+
+def test_the_next_video_is_prepared_while_one_converts(tmp_path, movie):
+    backend = Busy()
+    with running(tmp_path, backend) as api:
+        first = hold_one(api, backend, movie)
+        second = api.create(movie)                        # waits for needs_user
+        assert api.call("jobs/" + first)["state"] == "running"
+        assert api.call(f"jobs/{second}/find", {"frame": 0}) == {"frame": 0, "people": []}
+        assert api.call(f"jobs/{second}/preview", {"view": "clip"})[4:8] == b"ftyp"
+        api.call(f"jobs/{second}/select", PICK)
+        assert api.call("jobs/" + second)["state"] == "queued"          # one conversion at a time, as before
+        backend.hold.clear()
+        api.wait(first, "done")
+        api.wait(second, "done")
+        assert backend.calls == ["track", "convert", "track", "convert"]
+
+
+def test_a_trial_waiting_its_turn_is_canceled_at_once_and_resumes(tmp_path, movie):
+    backend = Busy()
+    with running(tmp_path, backend) as api:
+        first = hold_one(api, backend, movie)
+        key = long_job(api, three_seconds(tmp_path, movie))
+        api.call(f"jobs/{key}/select", TRIAL)
+        assert waiting_for_the_gpu(api, key)["frames"] == 60              # cut without waiting for the conversion
+        api.call(f"jobs/{key}/cancel", {})
+        assert api.call("jobs/" + key)["state"] == "canceled"
+        assert backend.calls == ["track"]
+        backend.hold.clear()
+        api.wait(first, "done")
+        api.call(f"jobs/{key}/resume", {})
+        api.wait(key, "done")
+        assert backend.calls == ["track", "convert", "track", "convert"]    # the canceled turn ran nothing
+
+
+@pytest.mark.parametrize("moment", ["while it is cut", "while it waits"])
+def test_closing_around_the_handover_does_not_hang_and_leaves_it_interrupted(tmp_path, movie, monkeypatch, moment):
+    cutting, release = threading.Event(), threading.Event()
+    cut = sessions.prepare
+
+    def slow(root, span, limits, cancel):
+        clip = cut(root, span, limits, cancel)
+        if moment == "while it is cut" and span["end"] - span["start"] == 2:
+            cutting.set()
+            assert release.wait(5)
+        return clip
+
+    monkeypatch.setattr(sessions, "prepare", slow)
+    backend = Busy()
+    with running(tmp_path, backend) as api:
+        hold_one(api, backend, movie)
+        key = long_job(api, three_seconds(tmp_path, movie))
+        api.call(f"jobs/{key}/select", TRIAL)
+        if moment == "while it waits":
+            waiting_for_the_gpu(api, key)
+        else:
+            assert cutting.wait(5)
+            threading.Timer(.3, release.set).start()           # the cut ends while the program is closing
+    with running(tmp_path, Busy()) as api:
+        api.wait(key, "interrupted")
+        api.call(f"jobs/{key}/resume", {})
+        api.wait(key, "done")
+
