@@ -18,7 +18,7 @@ from .paths import child_env
 from .tool_paths import find_media_tool
 from .transfer import MIB, Problem, left, reserve
 
-CODECS = {"h264", "hevc", "mpeg4", "vp8", "vp9", "av1"}
+CODECS = {"h264", "hevc", "mpeg4", "vp8", "vp9", "av1", "theora"}
 MAX_CLIP = 128 * MIB
 
 
@@ -73,9 +73,11 @@ def source_args(path):
         fmt = ["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"]
     elif head.startswith(b"\x1aE\xdf\xa3"):
         fmt = ["-f", "matroska"]
+    elif head.startswith(b"OggS"):
+        fmt = ["-f", "ogg"]
     else:
         raise Problem("format", 415)
-    return ["-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm",
+    return ["-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm,ogg",
             "-max_alloc", str(256 * MIB), "-threads", "2", *fmt, "-i", str(path)]
 
 

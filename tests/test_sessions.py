@@ -76,6 +76,18 @@ def movie(tmp_path_factory):
     return p.read_bytes()
 
 
+def ogg(tmp_path_factory, *streams):
+    try:
+        command = find_media_tool("ffmpeg")
+        find_media_tool("ffprobe")
+    except FileNotFoundError:
+        pytest.skip("FFmpeg is needed for integration tests")
+    p = tmp_path_factory.mktemp("ogg") / "short.ogv"
+    subprocess.run([command, "-nostdin", "-v", "error", *streams, str(p)],
+                   env=paths.child_env(), check=True, timeout=20)
+    return p.read_bytes()
+
+
 @contextmanager
 def running(tmp_path, backend=None, **options):
     with server.create_server({}, root=tmp_path / "data", backend=backend, **options) as app:
@@ -399,3 +411,27 @@ def test_short_trial_preserves_picked_frame_and_original_range(tmp_path, movie):
         full = api.wait(key, "needs_user")
         assert full["frames"] == 90 and full["trial"] is None
         assert fake.calls == ["track", "convert"]
+
+
+def test_ogg_theora_upload_is_cut_like_other_videos(tmp_path, tmp_path_factory):
+    # Keyframes only: FFmpeg 8's own decoder rejects some inter frames of its libtheora encoder.
+    data = ogg(tmp_path_factory, "-f", "lavfi", "-i", "testsrc2=s=192x108:r=30:d=1",
+               "-f", "lavfi", "-i", "sine=d=1", "-c:v", "libtheora", "-g", "1", "-c:a", "libvorbis")
+    assert data.startswith(b"OggS")
+    with running(tmp_path) as api:
+        api.create(data)
+
+
+def test_ogg_without_a_usable_video_track_is_refused(tmp_path, tmp_path_factory):
+    sound = ogg(tmp_path_factory, "-f", "lavfi", "-i", "sine=d=1", "-c:a", "libvorbis")
+    with running(tmp_path) as api:
+        assert api.call("uploads", sound, 422)["error"] == "video"
+        assert api.call("uploads", b"OggS" + b"x" * 60, 422)["error"] == "video"
+
+
+def test_format_guidance_names_ogv():
+    for name in ("ko", "en", "ja", "zh-Hant"):
+        words = json.loads((paths.ROOT / f"web/locales/{name}.json").read_text(encoding="utf-8"))
+        assert "OGV" in words["limit"] and "OGV" in words["format"], name
+    assert ".ogv" in (paths.ROOT / "web/index.html").read_text(encoding="utf-8")
+    assert "OGV" in (paths.ROOT / "README.md").read_text(encoding="utf-8")
