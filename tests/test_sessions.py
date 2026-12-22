@@ -884,20 +884,28 @@ def test_when_a_picture_counts_as_late(picture, file, begins):
     assert web_media.late({} if picture is None else {"start_time": picture}, {"start_time": file}) == begins
 
 
-def test_a_picture_that_says_it_is_too_long_is_not_decoded(tmp_path, movie, monkeypatch):
+@pytest.mark.parametrize("case", ["it says so", "it says nothing", "no sound", "it cannot be read from there"])
+def test_a_picture_that_is_too_long_is_not_decoded(tmp_path, movie, monkeypatch, case):
     """Going through five minutes of a long recording only to refuse it takes a minute or more."""
     (tmp_path / "one.mp4").write_bytes(movie)
-    path, tool = tmp_path / "recording.mkv", web_media.media
-    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-i", str(tmp_path / "one.mp4"),
-                    "-c", "copy", str(path)], env=paths.child_env(), check=True, timeout=20)
+    path, tool, media = tmp_path / "recording.mkv", [find_media_tool("ffmpeg"), "-nostdin", "-v", "error"], web_media.media
+    run = dict(env=paths.child_env(), check=True, timeout=20, stdout=subprocess.PIPE)
+    sound = [] if case == "no sound" else ["-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac"]
+    subprocess.run([*tool, "-i", str(tmp_path / "one.mp4"), *sound, "-c:v", "copy", str(path)], **run)
+    if case != "it says so":        # copied through a pipe, the file keeps its length and the picture loses its label
+        path.write_bytes(subprocess.run([*tool, "-i", str(path), "-c", "copy", "-f", "matroska", "pipe:1"], **run).stdout)
+    used = []
 
-    def media(name, *args, **kwargs):
-        assert name == "ffprobe", "decoded"
-        return tool(name, *args, **kwargs)
+    def watched(name, args, *more):
+        used.append(name)
+        if case == "it cannot be read from there" and "-read_intervals" in args:
+            raise transfer.Problem("video", 422)
+        return media(name, args, *more)
 
-    monkeypatch.setattr(web_media, "media", media)
+    monkeypatch.setattr(web_media, "media", watched)
     with pytest.raises(transfer.Problem, match="duration"):
         inspect_video(path, transfer.Limits(source_seconds=.5), threading.Event())
+    assert ("ffmpeg" in used) == (case == "it cannot be read from there")
 
 
 def test_an_unreachable_address_has_its_own_message():

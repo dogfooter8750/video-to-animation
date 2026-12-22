@@ -9,6 +9,7 @@ from fractions import Fraction
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -104,6 +105,21 @@ def late(stream, whole):
     return begins if begins > LATE and whole.get("format_name") != "ogg" else 0
 
 
+def goes_on(path, whole, limit, deadline, cancel):
+    """True when the picture still has frames after `limit` seconds. Reads only that part of the file.
+
+    False also when it cannot be read from there. Decoding tells then.
+    """
+    try:
+        end = float(whole.get("start_time", 0)) + limit          # packets keep the times written in the file
+        packets = media("ffprobe", ["-select_streams", "V:0", "-read_intervals", f"{end:.3f}%{end + 1:.3f}",
+                                    "-show_entries", "packet=pts_time", "-of", "csv=p=0", *source_args(path)],
+                        deadline, cancel)
+    except (Problem, ValueError):
+        return False
+    return any(float(stamp) > end + .01 for stamp in re.findall(r"\d+\.\d+", packets))
+
+
 def probe(path, deadline, cancel, limits, *, count=False):
     args = ["-select_streams", "V:0", "-show_entries",
             "stream=width,height,codec_name,avg_frame_rate,r_frame_rate,start_time,duration,nb_read_frames:"
@@ -136,7 +152,8 @@ def probe(path, deadline, cancel, limits, *, count=False):
         # Ranges are chosen on the clock of the file, so a late picture ends later than its own length says.
         begins = late(stream, info.get("format", {}))
         seconds = durations[0] + (begins if own else 0)
-        if seconds > limits.source_seconds and (own or labelled(stream) > limits.source_seconds):
+        if seconds > limits.source_seconds and (own or labelled(stream) > limits.source_seconds or goes_on(
+                path, info["format"], limits.source_seconds, deadline, cancel)):
             raise Problem("duration", 422)
         data = {"width": width, "height": height, "seconds": seconds, "fps": float(fps), "rate": str(fps),
                 "sha256": digest(path)}
