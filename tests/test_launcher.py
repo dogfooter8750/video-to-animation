@@ -8,7 +8,9 @@ import http.client
 import io
 import json
 import os
+import re
 import subprocess
+import sys
 import threading
 import webbrowser
 import zipfile
@@ -173,6 +175,37 @@ def test_loopback_status_legal_files_and_source(monkeypatch):
             thread.join(timeout=5)
 
 
+def test_the_terminal_speaks_the_systems_language(monkeypatch, capsys):
+    hangul = re.compile("[\uac00-\ud7a3]")
+    names = json.loads((paths.ROOT / "web/copy.json").read_text(encoding="utf-8"))["en"]["names"]
+    status = {"gpu": None, "ram": 1, "work_gib": 1, "required_gib": 2, "cache_gib": 1, "temp_gib": 1,
+              "access": "login", "checks": dict.fromkeys(names, False) | {"ffmpeg": True, "blender": None},
+              "models": {"a/b": "missing", "c/d": "damaged"}}
+    monkeypatch.setattr(setup, "remaining", lambda _: 0)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected subprocess"))
+    monkeypatch.setattr(paths, "korean", lambda: False)
+    assert cli.main(["setup", "--dry-run"]) == 0
+    cli.show_status(status)
+    assert cli.main(["setup"]) == 2                  # not enough space: the reason goes to stderr
+    out = capsys.readouterr()
+    assert out.out and out.err and not hangul.search(out.out + out.err), out
+    for key, (korean, english) in cli.MESSAGES.items():
+        assert hangul.search(korean) and not hangul.search(english), key
+    monkeypatch.setattr(paths, "korean", lambda: True)
+    assert cli.main(["setup"]) == 2
+    out = capsys.readouterr()
+    assert "설치용 저장 공간" in out.out and "저장 공간이 부족해요" in out.err
+
+
+@pytest.mark.parametrize("lang,expected", [("ko_KR.UTF-8", True), ("en_US.UTF-8", False), ("ja_JP.UTF-8", False)])
+def test_the_linux_locale_picks_the_terminal_language(monkeypatch, lang, expected):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.setenv("LANG", lang)
+    assert paths.korean() is expected
+
+
 def test_local_input_only(tmp_path):
     from motion.jobs import Job, JobError
     from motion.m0_input import run_input
@@ -196,6 +229,7 @@ def test_local_input_only(tmp_path):
 
 
 def test_a_second_start_shows_the_running_address(monkeypatch, capsys):
+    monkeypatch.setattr(paths, "korean", lambda: True)
     record, seen, opened = paths.work_root() / "web-v1" / "address.txt", [], []
     monkeypatch.setattr(webbrowser, "open", opened.append)
     monkeypatch.setattr(doctor, "media", lambda *a, **kw: None)
@@ -223,6 +257,7 @@ def test_a_second_start_shows_the_running_address(monkeypatch, capsys):
 
 
 def test_start_reads_an_unchanged_model_only_once(monkeypatch, capsys):
+    monkeypatch.setattr(paths, "korean", lambda: True)
     pin = {"bytes": 3, "sha256": hashlib.sha256(b"one").hexdigest()}
     monkeypatch.setitem(models.PINS, "files", {"small/model.bin": pin})
     monkeypatch.setitem(models.PINS, "sources", {})

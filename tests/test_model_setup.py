@@ -233,6 +233,7 @@ def test_mhr_output_count_must_match_table(count):
 
 
 def test_count_mismatch_reaches_launcher(monkeypatch, capsys):
+    monkeypatch.setattr(paths, "korean", lambda: True)
     from types import SimpleNamespace
     from motion import mhr_table
 

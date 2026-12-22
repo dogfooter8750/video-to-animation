@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -26,6 +27,21 @@ class AlreadyRunning(OSError):
     def __init__(self, address=None):
         super().__init__("queue busy")
         self.address = address
+
+
+def korean() -> bool:
+    """Whether the system shows its own text in Korean. Terminal messages follow it."""
+    if sys.platform == "win32":
+        import ctypes
+        return ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3ff == 0x12
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        if os.environ.get(name):
+            return os.environ[name].lower().startswith("ko")
+    return False
+
+
+def say(ko: str, en: str) -> str:
+    return ko if korean() else en
 
 
 def home() -> Path:

@@ -113,14 +113,14 @@ sh run.sh start --no-browser
 
 ### Success signals and elapsed times
 
-The CLI prints Korean status text. These are measurements from one GTX 1660 SUPER PC with prepared directories and caches, including Ubuntu 24.04 under WSL2. First downloads and approval time are extra. Allow extra time on cold or busy disks.
+The CLI prints Korean status text when the system's display language is Korean and English otherwise. These are measurements from one GTX 1660 SUPER PC with prepared directories and caches, including Ubuntu 24.04 under WSL2. First downloads and approval time are extra. Allow extra time on cold or busy disks.
 
 | Command | Success | Windows | WSL2 |
 | --- | --- | ---: | ---: |
-| `setup` | Exit 0. Final launcher line `설치와 패키지 검사가 끝났어요. start 명령으로 준비 상태를 볼 수 있어요.` Combined streams can end with uv's `All installed packages are compatible` instead. | 62.2 s | 217.4 s |
-| `models` | Exit 0. Every item passes, ending with `rig  확인 완료`. Missing files are fetched and the rest pose is calculated locally as needed. | 3.8 s | 19.1 s |
-| `doctor` | Exit 0. Check **all** rows as described below. The last successful row is `자세 GPU 연산  확인 완료`. | 51.2 s | 74.5 s |
-| `start --no-browser` | Stays running. Expect `http://127.0.0.1:<port>/   Ctrl+C 로 종료` and HTTP 200. No exit status while serving. The server handles Ctrl+C as normal shutdown (application return 0). | 5.66 s | 59.93 s |
+| `setup` | Exit 0. Final launcher line `Installation and package checks are done. Run start to see whether this PC is ready.` (Korean: `설치와 패키지 검사가 끝났어요. start 명령으로 준비 상태를 볼 수 있어요.`) Combined streams can end with uv's `All installed packages are compatible` instead. | 62.2 s | 217.4 s |
+| `models` | Exit 0. Every item passes, ending with `rig  Checked` (Korean: `rig  확인 완료`). Missing files are fetched and the rest pose is calculated locally as needed. | 3.8 s | 19.1 s |
+| `doctor` | Exit 0. Check **all** rows as described below. The last successful row is `Pose GPU  Checked` (Korean: `자세 GPU 연산  확인 완료`). | 51.2 s | 74.5 s |
+| `start --no-browser` | Stays running. Expect `http://127.0.0.1:<port>/   Press Ctrl+C to stop` (Korean: `Ctrl+C 로 종료`) and HTTP 200. No exit status while serving. The server handles Ctrl+C as normal shutdown (application return 0). | 5.66 s | 59.93 s |
 
 The first three rows are from earlier runs. The last row shows repeat launches timed through the first local HTTP 200. Startup rechecks model files. During concurrent file checks the same step took 453.09 s on Windows and 204.65 s on WSL2. A separate Linux container with an L4 took 58.5 s for cold setup, 33.0 s to prepare pre-staged models and 76.4 s for diagnosis. A standalone Linux desktop has not been timed.
 

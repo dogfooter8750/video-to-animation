@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from tools.check_public_tree import archive
 
-from .paths import ROOT
+from .paths import ROOT, say
 from .sessions import Sessions, fields
 from .transfer import MIB, Problem, left, length_of
 
@@ -268,7 +268,7 @@ def start(status, launch=True, experimental=False):
     with create_server(status, backend=backend) as server:
         url = "http://" + server.address + "/"
         server.sessions.announce(url)
-        print(f"{url}   Ctrl+C 로 종료", flush=True)
+        print(f"{url}   " + say("Ctrl+C 로 종료", "Press Ctrl+C to stop"), flush=True)
         if launch:
             webbrowser.open(url)
         try:

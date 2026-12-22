@@ -13,43 +13,59 @@ import webbrowser
 
 from . import models
 from .doctor import ADVISORY, diagnostics
-from .paths import GIB, ROOT, AlreadyRunning, home
+from .paths import GIB, ROOT, AlreadyRunning, home, say
 from .setup import setup
 
 MESSAGES = {
-    "login": "Hugging Face에서 hf auth login 명령으로 본인 계정에 로그인해 주세요.",
-    "access": "모델 접근 권한이 없어요. Hugging Face에서 승인 여부와 읽기 권한을 확인한 뒤 다시 실행해 주세요.",
-    "network": "다운로드 서버에 연결할 수 없어요. 인터넷 연결을 확인한 뒤 다시 실행해 주세요.",
-    "redirect": "안전한 다운로드 주소를 확인하지 못했어요. 배포판을 확인해 주세요.",
-    "source": "고정한 소스와 받은 파일이 달라요. 배포판과 출처를 확인해 주세요.",
-    "disk": "저장 공간이 부족해요. 공간을 확보하거나 VTA_HOME을 다른 드라이브로 지정해 주세요.",
-    "damaged": "파일 크기나 SHA-256이 맞지 않아요. models 명령으로 해당 파일만 다시 받아 주세요.",
-    "missing": "아직 받지 않은 파일이 있어요. models 명령으로 준비해 주세요.",
-    "setup": "자세 추정 환경이 없어요. setup 명령을 실행해 주세요.",
-    "gles": "MediaPipe에 필요한 libGLESv2.so.2를 불러올 수 없어요. Ubuntu에서는 libgles2를 설치한 뒤 다시 실행해 주세요.",
-    "rig": "인체 골격을 읽지 못했어요. doctor 명령으로 설치 상태를 확인해 주세요.",
-    "rig_count": "모델 출력과 관절표의 관절 수가 맞지 않아요. 모델과 관절표가 모두 관절 127개를 쓰는 버전인지 확인해 주세요.",
-    "uv": "uv를 설치한 뒤 다시 실행해 주세요.",
-    "platform": "Windows 11 x64 또는 Linux x86-64에서 실행해 주세요.",
-    "home": "VTA_HOME을 저장소 밖의 개인 폴더로 지정해 주세요.",
+    "login": ("Hugging Face에서 hf auth login 명령으로 본인 계정에 로그인해 주세요.",
+              "Log in to your own Hugging Face account with the command hf auth login."),
+    "access": ("모델 접근 권한이 없어요. Hugging Face에서 승인 여부와 읽기 권한을 확인한 뒤 다시 실행해 주세요.",
+               "You don't have access to the model. Check your approval and read permission on Hugging Face, "
+               "then run this again."),
+    "network": ("다운로드 서버에 연결할 수 없어요. 인터넷 연결을 확인한 뒤 다시 실행해 주세요.",
+                "Could not reach the download server. Check your internet connection and run this again."),
+    "redirect": ("안전한 다운로드 주소를 확인하지 못했어요. 배포판을 확인해 주세요.",
+                 "Could not confirm a safe download address. Check that you have an official copy of this tool."),
+    "source": ("고정한 소스와 받은 파일이 달라요. 배포판과 출처를 확인해 주세요.",
+               "A downloaded file does not match the pinned source. Check your copy and where it came from."),
+    "disk": ("저장 공간이 부족해요. 공간을 확보하거나 VTA_HOME을 다른 드라이브로 지정해 주세요.",
+             "Not enough free space. Free some up, or set VTA_HOME to a folder on another drive."),
+    "damaged": ("파일 크기나 SHA-256이 맞지 않아요. models 명령으로 해당 파일만 다시 받아 주세요.",
+                "A file has the wrong size or SHA-256. Run the models command to download only that file again."),
+    "missing": ("아직 받지 않은 파일이 있어요. models 명령으로 준비해 주세요.",
+                "Some files have not been downloaded yet. Run the models command."),
+    "setup": ("자세 추정 환경이 없어요. setup 명령을 실행해 주세요.",
+              "The pose estimation environment is missing. Run the setup command."),
+    "gles": ("MediaPipe에 필요한 libGLESv2.so.2를 불러올 수 없어요. Ubuntu에서는 libgles2를 설치한 뒤 다시 실행해 주세요.",
+             "MediaPipe cannot load libGLESv2.so.2. On Ubuntu, install libgles2 and run this again."),
+    "rig": ("인체 골격을 읽지 못했어요. doctor 명령으로 설치 상태를 확인해 주세요.",
+            "Could not read the body skeleton. Run the doctor command to check the installation."),
+    "rig_count": ("모델 출력과 관절표의 관절 수가 맞지 않아요. 모델과 관절표가 모두 관절 127개를 쓰는 버전인지 확인해 주세요.",
+                  "The model output and the joint table have different joint counts. Use versions of both "
+                  "with 127 joints."),
+    "uv": ("uv를 설치한 뒤 다시 실행해 주세요.", "Install uv, then run this again."),
+    "platform": ("Windows 11 x64 또는 Linux x86-64에서 실행해 주세요.", "Run this on Windows 11 x64 or Linux x86-64."),
+    "home": ("VTA_HOME을 저장소 밖의 개인 폴더로 지정해 주세요.",
+             "Set VTA_HOME to a personal folder outside this repository."),
 }
 
-
 def show_status(status):
-    copy = json.loads((ROOT / "web" / "copy.json").read_text(encoding="utf-8"))["ko"]
+    copy = json.loads((ROOT / "web" / "copy.json").read_text(encoding="utf-8"))[say("ko", "en")]
     gpu = status["gpu"]
     if gpu:
         print(f"{gpu['name']} · driver {gpu['driver']} · CC {gpu['capability']} · "
               f"VRAM {gpu['free']} / {gpu['vram']} MiB")
-    print(f"RAM {status['ram']} GiB · 작업용 여유 {status['work_gib']} / 필요 {status['required_gib']} GiB")
-    print(f"모델 폴더 여유 {status['cache_gib']} GiB · 임시 폴더 여유 {status['temp_gib']} GiB")
+    print(say(f"RAM {status['ram']} GiB · 작업용 여유 {status['work_gib']} / 필요 {status['required_gib']} GiB",
+              f"RAM {status['ram']} GiB · free for jobs {status['work_gib']} / needed {status['required_gib']} GiB"))
+    print(say(f"모델 폴더 여유 {status['cache_gib']} GiB · 임시 폴더 여유 {status['temp_gib']} GiB",
+              f"Free in the model folder {status['cache_gib']} GiB · in the temporary folder {status['temp_gib']} GiB"))
     for key, value in status["checks"].items():
         print(f"  {copy['names'][key]}  {copy['pass'] if value else copy['skip'] if value is None else copy['help'][key]}")
     if status["access"] in MESSAGES:
-        print(MESSAGES[status["access"]])
+        print(say(*MESSAGES[status["access"]]))
     for key, value in status["models"].items():
         if value != "ready":
-            print(f"  {key}  {MESSAGES[value]}")
+            print(f"  {key}  {say(*MESSAGES[value])}")
 
 
 def main(argv=None):
@@ -82,13 +98,14 @@ def main(argv=None):
                 if args.public_only:
                     parser.error("--public-only and --check-access are mutually exclusive")
                 models.check_access()
-                print("SAM 3D Body 다운로드 권한을 확인했어요.")
+                print(say("SAM 3D Body 다운로드 권한을 확인했어요.", "Download access to SAM 3D Body is confirmed."))
                 return 0
             def show_space(current):
-                print(f"모델과 소스 준비에 필요한 추가 공간  {models.bytes_needed(current)/GIB:.2f} GiB")
+                size = f"{models.bytes_needed(current)/GIB:.2f} GiB"
+                print(say(f"모델과 소스 준비에 필요한 추가 공간  {size}", f"Extra space needed for models and sources  {size}"))
             status = models.prepare(offline=args.offline, public_only=args.public_only, on_inventory=show_space)
             for key, value in status.items():
-                print(f"  {key}  {MESSAGES.get(value, '확인 완료')}")
+                print(f"  {key}  {say(*MESSAGES.get(value, ('확인 완료', 'Checked')))}")
             if not all(value == "ready" for value in status.values()):
                 return 2
         elif args.command == "doctor":
@@ -104,23 +121,27 @@ def main(argv=None):
             from .server import start
             # Lock at launch only if not even one frame fits. Each job checks its own length.
             def reading():
-                print("모델 파일을 확인하고 있어요. 디스크가 느리면 몇 분 걸릴 수 있어요.", flush=True)
+                print(say("모델 파일을 확인하고 있어요. 디스크가 느리면 몇 분 걸릴 수 있어요.",
+                          "Checking the model files. On a slow disk this can take a few minutes."), flush=True)
             start(diagnostics(frames=1, quick_models=True, on_hash=reading), launch=not args.no_browser,
                   experimental=args.experimental_gpu)
         return 0
     except models.PreparationError as exc:
-        message = MESSAGES.get(str(exc), "준비를 끝내지 못했어요.")
+        message = say(*MESSAGES.get(str(exc), ("준비를 끝내지 못했어요.", "Could not finish the preparation.")))
     except subprocess.SubprocessError:
-        message = "설치 또는 실행 검사를 마치지 못했어요. 패키지와 외부 도구를 확인해 주세요."
+        message = say("설치 또는 실행 검사를 마치지 못했어요. 패키지와 외부 도구를 확인해 주세요.",
+                      "The install or run check did not finish. Check the packages and external tools.")
     except AlreadyRunning as exc:
         if exc.address:
-            print(f"이미 켜져 있어요. 이 주소를 여세요: {exc.address}")
+            print(say("이미 켜져 있어요. 이 주소를 여세요: ", "It is already running. Open this address: ") + exc.address)
             if not args.no_browser:
                 webbrowser.open(exc.address)
             return 0
-        message = "이미 켜져 있어요. 켜 둔 터미널에 나온 주소를 여세요."
+        message = say("이미 켜져 있어요. 켜 둔 터미널에 나온 주소를 여세요.",
+                      "It is already running. Open the address shown in the terminal where you started it.")
     except (OSError, ValueError):
-        message = "파일을 읽거나 쓸 수 없어요. 저장 공간과 폴더 권한을 확인해 주세요."
+        message = say("파일을 읽거나 쓸 수 없어요. 저장 공간과 폴더 권한을 확인해 주세요.",
+                      "Could not read or write a file. Check the free space and folder permissions.")
     except KeyboardInterrupt:
         return 130
     print(message, file=sys.stderr)

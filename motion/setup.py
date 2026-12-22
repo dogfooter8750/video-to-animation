@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from .models import PreparationError
-from .paths import ENVIRONMENTS, GIB, ROOT, child_env, env_python, home, remaining
+from .paths import ENVIRONMENTS, GIB, ROOT, child_env, env_python, home, remaining, say
 
 
 def target() -> str:
@@ -39,7 +39,8 @@ def plan(ui_only: bool, test: bool):
 def setup(*, ui_only=False, test=False, dry_run=False):
     budget, locks = plan(ui_only, test)
     free = remaining(home()) / GIB
-    print(f"설치용 저장 공간  {free:.2f} GiB / 권장 여유 {budget} GiB")
+    print(say(f"설치용 저장 공간  {free:.2f} GiB / 권장 여유 {budget} GiB",
+              f"Free space for installing  {free:.2f} GiB / recommended {budget} GiB"))
     for group, path in locks.items():
         print(f"  {group}  Python {ENVIRONMENTS[group]}  {path.name}")
     if dry_run:
@@ -62,7 +63,7 @@ def setup(*, ui_only=False, test=False, dry_run=False):
     for group, lock in locks.items():
         python = env_python(group)
         venv = home() / "env" / group
-        print(f"설치 중  {group}", flush=True)
+        print(say(f"설치 중  {group}", f"Installing  {group}"), flush=True)
         if not python.is_file():
             subprocess.run([uv, "venv", "--python", ENVIRONMENTS[group], str(venv)],
                            cwd=ROOT, env=env, check=True)
@@ -76,4 +77,5 @@ def setup(*, ui_only=False, test=False, dry_run=False):
             if group == "ui" and b"libGLESv2.so.2" in (exc.stderr or b""):
                 raise PreparationError("gles") from None
             raise
-    print("설치와 패키지 검사가 끝났어요. start 명령으로 준비 상태를 볼 수 있어요.")
+    print(say("설치와 패키지 검사가 끝났어요. start 명령으로 준비 상태를 볼 수 있어요.",
+              "Installation and package checks are done. Run start to see whether this PC is ready."))
