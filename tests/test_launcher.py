@@ -8,6 +8,7 @@ import io
 import json
 import subprocess
 import threading
+import webbrowser
 import zipfile
 
 import pytest
@@ -190,3 +191,30 @@ def test_local_input_only(tmp_path):
     clip = run_input(job, source, 0, 1)
     assert clip["frames"] == 30
     assert run_input(job, source, 0, 1)["frames"] == 30
+
+
+def test_a_second_start_shows_the_running_address(monkeypatch, capsys):
+    record, seen, opened = paths.work_root() / "web-v1" / "address.txt", [], []
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+    monkeypatch.setattr(doctor, "media", lambda *a, **kw: None)
+    monkeypatch.setattr(models, "remaining", lambda _: 0)
+
+    def serve(app, *args):
+        # While this server waits for requests, the person starts the tool once more.
+        url = "http://" + app.address + "/"
+        capsys.readouterr()
+        monkeypatch.setattr(server.LocalServer, "serve_forever", lambda *a: pytest.fail("second server"))
+        assert cli.main(["start"]) == 0
+        seen.append((url, record.read_text(encoding="ascii"), capsys.readouterr()))
+        # A record that is not a local address is never printed or opened.
+        record.write_text("https://example.org/", encoding="ascii")
+        assert cli.main(["start"]) == 2
+        seen.append(capsys.readouterr())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(server.LocalServer, "serve_forever", serve)
+    server.start({"checks": {}}, launch=False)
+    (url, written, second), tampered = seen
+    assert written == url and url in second.out and opened == [url]
+    assert "이미 켜져 있어요" in tampered.err and "example.org" not in tampered.out + tampered.err
+    assert not record.exists()

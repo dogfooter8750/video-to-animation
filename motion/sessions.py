@@ -19,7 +19,7 @@ from typing import Protocol
 
 from .models import atomic_json, digest
 from .group import MAX_PEOPLE
-from .paths import FRAME_BYTES, ROOT, job_bytes, person_bytes, remaining, work_root
+from .paths import FRAME_BYTES, ROOT, AlreadyRunning, job_bytes, person_bytes, remaining, work_root
 from .transfer import Downloader, Limits, Problem, transfer
 from .web_media import inspect_video, interval, number, prepare, preview_video, read, regular
 
@@ -141,6 +141,9 @@ def owned_directory(path):
     return path
 
 
+ADDRESS = "address.txt"          # where the running server answers, for the next start
+
+
 def acquire(root):
     # Two launchers must never recover or dispatch the same queue concurrently.
     path = root / "dispatcher.lock"
@@ -161,7 +164,12 @@ def acquire(root):
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
         lock.close()
-        raise OSError("queue busy") from None
+        try:
+            address = (root / ADDRESS).read_text(encoding="ascii")
+        except (OSError, ValueError):
+            address = ""
+        # Only a local address is shown or opened, whatever the file says.
+        raise AlreadyRunning(address if re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/", address) else None) from None
     return lock
 
 
@@ -219,6 +227,8 @@ class Sessions:
         self.uploads = owned_directory(root / "incoming")
         self.jobs = owned_directory(root / "jobs")
         self.lease = acquire(root)
+        self.address_file = root / ADDRESS
+        self.address_file.unlink(missing_ok=True)      # left by a server that did not close
         self.backend, self.limits = backend, limits
         self.downloader = Downloader(limits)
         self.lock = threading.RLock()
@@ -241,6 +251,9 @@ class Sessions:
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
 
+    def announce(self, url):
+        self.address_file.write_text(url, encoding="ascii")
+
     def ids(self):
         return [p.name for p in self.jobs.iterdir() if ID.fullmatch(p.name)]
 
@@ -251,6 +264,7 @@ class Sessions:
                 event.set()
         self.pending.put(None)
         self.worker.join()
+        self.address_file.unlink(missing_ok=True)
         self.lease.close()
 
     def clean(self, startup=False):

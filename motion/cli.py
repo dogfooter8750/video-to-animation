@@ -9,10 +9,11 @@ import argparse
 import json
 import subprocess
 import sys
+import webbrowser
 
 from . import models
 from .doctor import ADVISORY, diagnostics
-from .paths import GIB, ROOT, home
+from .paths import GIB, ROOT, AlreadyRunning, home
 from .setup import setup
 
 MESSAGES = {
@@ -108,6 +109,13 @@ def main(argv=None):
         message = MESSAGES.get(str(exc), "준비를 끝내지 못했어요.")
     except subprocess.SubprocessError:
         message = "설치 또는 실행 검사를 마치지 못했어요. 패키지와 외부 도구를 확인해 주세요."
+    except AlreadyRunning as exc:
+        if exc.address:
+            print(f"이미 켜져 있어요. 이 주소를 여세요: {exc.address}")
+            if not args.no_browser:
+                webbrowser.open(exc.address)
+            return 0
+        message = "이미 켜져 있어요. 켜 둔 터미널에 나온 주소를 여세요."
     except (OSError, ValueError):
         message = "파일을 읽거나 쓸 수 없어요. 저장 공간과 폴더 권한을 확인해 주세요."
     except KeyboardInterrupt:

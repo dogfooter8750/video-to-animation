@@ -264,6 +264,7 @@ def start(status, launch=True, experimental=False):
     backend = local_backend(status, experimental)
     with create_server(status, backend=backend) as server:
         url = "http://" + server.address + "/"
+        server.sessions.announce(url)
         print(f"{url}   Ctrl+C 로 종료", flush=True)
         if launch:
             webbrowser.open(url)

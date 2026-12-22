@@ -20,6 +20,14 @@ ENVIRONMENTS = {"ui": "3.12", "track": "3.11", "body": "3.11"}
 GIB = 1024 ** 3
 
 
+class AlreadyRunning(OSError):
+    """Another start holds the job queue. `address` is where it answers, when it said so."""
+
+    def __init__(self, address=None):
+        super().__init__("queue busy")
+        self.address = address
+
+
 def home() -> Path:
     custom = os.getenv("VTA_HOME")
     if custom:
