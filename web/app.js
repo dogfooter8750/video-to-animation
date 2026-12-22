@@ -17,6 +17,7 @@ const keys = ["motion","inplace","contacts"];
 const panels = ["selection","progress","recover","results"];
 let copy, diagnostics, status, job, selection, pendingDelete, timer, found, tableKey, alerted = "";
 let screen = "opening", view = "", excluding = false, busy = false, generation = 0, errorKey, misses = 0, finding = false;
+let showing = false, noClip = false;
 let ui;
 function t(key, values = {}) {
   const template = ui?.[key] ?? copy?.en?.[key] ?? copy?.ko?.[key];
@@ -509,7 +510,7 @@ function render() {
     visible("frames",player.loaded && (["selection","recover"].includes(screen) ||
       (screen === "results" && $("keys").getAttribute("aria-pressed") === "true")));
     visible("left-tag",player.loaded);
-    visible("buffer",!player.loaded && !errorKey && screen !== "recover");
+    visible("buffer",!player.loaded && !errorKey && screen !== "recover" && !(noClip && screen === "progress"));
   }
   deck();
 }
@@ -582,6 +583,7 @@ function clearJob() {
   job = null;
   view = "";
   misses = 0;
+  noClip = false;
   clearChoice();
   $("link").value = $("file").value = "";
   $("advanced").open = false;
@@ -612,6 +614,16 @@ function rangeValues() {
   $("from").max = $("to").max = job.seconds;
 }
 
+// A running job can already have its clip: one opened again, or a trial whose clip was just cut.
+// If it cannot be shown, the conversion goes on without a preview.
+async function showRunning() {
+  if (showing || noClip || !active(job) || !job.frames || player.loaded) return;
+  showing = true;
+  try {await media("clip",job.issue?.frame || 0)}
+  catch {noClip = true}
+  finally {showing = false; render()}
+}
+
 async function accept(data) {
   const before = screen;
   job = data;
@@ -627,7 +639,10 @@ async function accept(data) {
   }
   render();
   if (screen !== before) $("headline").focus({preventScroll:true});
-  if (active(job)) return;
+  if (active(job)) {
+    showRunning();      // not awaited, so that the stop button does not wait for the clip
+    return;
+  }
   if (job.frames) {
     const requested = screen === "results" && job.views.includes("compare") ? "compare" : "clip";
     const frame = job.issue?.frame || 0;
@@ -659,6 +674,7 @@ function watch() {
       if (!active(next)) return perform(() => accept(next));
       job = next;
       render();
+      showRunning();
       watch();
     } catch (err) {
       if (generation !== token) return;
@@ -706,6 +722,7 @@ function action(name, payload = {}) {
       if (name === "range" || payload.trial) clearChoice();
       player.reset();
       view = "";
+      noClip = false;
     }
     await accept(next);
   });

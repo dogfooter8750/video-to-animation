@@ -580,6 +580,35 @@ def spot(page, x, y):
     target.click(position={"x": x * box["width"], "y": y * box["height"]})
 
 
+def check_running(browser, url, movie, backend):
+    """A running job shows its clip, when it is opened again and when the clip appears during the run."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    try:
+        pick_file(page, movie)
+        backend.hold.set()
+        # The two second trial cuts its clip first and converts it in the same run.
+        page.click("#target")
+        page.click("#trial")
+        wait(page, "#stop:enabled")
+        expect(page.locator("#video")).to_be_visible()
+        expect(page.locator("#buffer")).to_be_hidden()
+
+        page.reload()
+        wait(page, "#opening")
+        page.click("#recent")
+        page.click("#jobs .row button:first-child")
+        wait(page, "#stop:enabled")
+        expect(page.locator("#video")).to_be_visible()
+        expect(page.locator("#buffer")).to_be_hidden()
+        page.click("#stop")
+        wait(page, "#resume:enabled")
+        assert not errors, errors
+        print("A running job shows its clip", flush=True)
+    finally:
+        backend.hold.clear()
+        context.close()
+
+
 def pins(page):
     return page.locator("#pins .pin.num").all_inner_texts()
 
@@ -808,6 +837,7 @@ def main():
                 with local_server(root / "waiting", movie, backend, apps=apps) as url:
                     check_waiting(browser, url, movie, backend, apps[-1])
                     check_status_reads(browser, url, movie, backend, apps[-1])
+                    check_running(browser, url, movie, backend)
                 backend = ScreenBackend()
                 with local_server(root / "jobs", movie, backend) as url:
                     for width in (1440, 390):
