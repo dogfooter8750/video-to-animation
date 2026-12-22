@@ -20,6 +20,8 @@ from .transfer import MIB, Problem, left, reserve
 
 CODECS = {"h264", "hevc", "mpeg4", "vp8", "vp9", "av1", "theora"}
 MAX_CLIP = 128 * MIB
+# A picture that starts later than this counts as late. Sound copied or encoded the usual way starts up to .05 s earlier.
+LATE = .1
 
 
 def regular(root, name):
@@ -90,10 +92,22 @@ def labelled(stream):
         return 0
 
 
+def late(stream, whole):
+    """Seconds from the start of a file to its picture, when its sound starts clearly earlier. 0 for any other file.
+
+    FFmpeg counts the time in a file from its first stream, except in Ogg, where it counts from the picture.
+    """
+    try:
+        begins = round(float(stream["start_time"]) - float(whole["start_time"]), 6)
+    except (KeyError, ValueError):
+        return 0
+    return begins if begins > LATE and whole.get("format_name") != "ogg" else 0
+
+
 def probe(path, deadline, cancel, limits, *, count=False):
     args = ["-select_streams", "V:0", "-show_entries",
-            "stream=width,height,codec_name,avg_frame_rate,r_frame_rate,duration,nb_read_frames:"
-            "stream_tags=DURATION:stream_side_data=rotation:format=duration", "-of", "json"]
+            "stream=width,height,codec_name,avg_frame_rate,r_frame_rate,start_time,duration,nb_read_frames:"
+            "stream_tags=DURATION:stream_side_data=rotation:format=format_name,start_time,duration", "-of", "json"]
     if count:
         args.append("-count_frames")
     raw = media("ffprobe", [*args, *source_args(path)], deadline, cancel)
@@ -117,11 +131,17 @@ def probe(path, deadline, cancel, limits, *, count=False):
                      if v not in (None, "N/A")]
         if not 1 <= fps <= 240:
             raise Problem("fps", 422)
-        if not durations or durations[0] <= 0 or (
-                durations[0] > limits.source_seconds and (own or labelled(stream) > limits.source_seconds)):
+        if not durations or durations[0] <= 0:
             raise Problem("duration", 422)
-        data = {"width": width, "height": height, "seconds": durations[0], "fps": float(fps),
-                "rate": str(fps), "sha256": digest(path)}
+        # Ranges are chosen on the clock of the file, so a late picture ends later than its own length says.
+        begins = late(stream, info.get("format", {}))
+        seconds = durations[0] + (begins if own else 0)
+        if seconds > limits.source_seconds and (own or labelled(stream) > limits.source_seconds):
+            raise Problem("duration", 422)
+        data = {"width": width, "height": height, "seconds": seconds, "fps": float(fps), "rate": str(fps),
+                "sha256": digest(path)}
+        if begins:
+            data["begins"] = begins
         if not own:
             data["whole"] = True
         if count:
@@ -204,7 +224,10 @@ def prepare(root: Path, opts, limits, cancel):
     frames = frame_count(span["end"] - span["start"], rate)
     reserve(root, MAX_CLIP, limits)
     deadline = time.monotonic() + limits.clip_timeout
-    vf = (f"fps={rate},tpad=stop_mode=clone:stop=2,scale=w='min(iw,1920)':h='min(ih,1920)':"
+    # Before a late picture there is nothing to cut. Its first frame stands there, as in a player.
+    fill = ":start_time=0" if meta.get("begins", 0) > span["start"] else ""
+    # The end can lack the frames of a start that does not count as late, six at 60 fps, and two of rounding.
+    vf = (f"fps={rate}{fill},tpad=stop_mode=clone:stop=8,scale=w='min(iw,1920)':h='min(ih,1920)':"
           "force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1")
     pending = root / "pending.mp4"
     try:

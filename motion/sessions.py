@@ -348,7 +348,8 @@ class Sessions:
             meta.update(bytes=count, expires=time.time() + self.limits.expiry)
             atomic_json(path / "upload.json", meta)
             ok = True
-            return {"upload": key, **{k: meta[k] for k in ("bytes", "seconds", "width", "height", "fps", "expires", "scenes")}}
+            return {"upload": key, "begins": meta.get("begins", 0),
+                    **{k: meta[k] for k in ("bytes", "seconds", "width", "height", "fps", "expires", "scenes")}}
         finally:
             with self.lock:
                 self.receiving.discard(key)

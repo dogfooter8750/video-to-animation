@@ -799,6 +799,73 @@ def test_sound_that_outlasts_the_picture_does_not_count(tmp_path, movie, name, c
         api.create(path.read_bytes())                        # a range is cut from it like from any other video
 
 
+@pytest.fixture(scope="module")
+def brighter(tmp_path_factory, movie):
+    """Two seconds that get brighter by three steps a frame, so that its brightness tells which frame one is."""
+    path = tmp_path_factory.mktemp("brighter") / "brighter.mp4"
+    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "color=s=192x108:r=30:d=2,format=gray,geq=20+3*N", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)],
+                   env=paths.child_env(), check=True, timeout=20)
+    return path
+
+
+def after_sound(picture, path, delay, sound="aac"):
+    """The picture, copied into a file whose sound starts `delay` seconds earlier."""
+    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-itsoffset", str(delay), "-i", str(picture),
+                    "-f", "lavfi", "-i", f"sine=d={delay + 2}", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", sound,
+                    str(path)], env=paths.child_env(), check=True, timeout=20)
+    return path
+
+
+@pytest.mark.parametrize("name,delay", [("late.mp4", .3), ("late.mp4", 1.1), ("late.mov", .6), ("late.mov", 3),
+                                        ("late.mkv", .3), ("late.mkv", 1.1)])
+def test_a_picture_that_starts_after_the_sound_keeps_its_time(tmp_path, brighter, name, delay):
+    path = after_sound(brighter, tmp_path / name, delay)
+    meta = inspect_video(path, transfer.Limits(), threading.Event())
+    begins = meta["begins"]
+    assert begins == pytest.approx(delay, abs=.03) and meta["seconds"] == pytest.approx(delay + 2, abs=.05)
+    path.rename(tmp_path / "source.bin")
+    atomic_json(tmp_path / "upload.json", meta)
+    for start, end in ((0, meta["seconds"]), (delay / 2, delay + 1), (delay + .5, delay + 1.5)):
+        clip = web_media.prepare(tmp_path, {"start": start, "end": end}, transfer.Limits(), threading.Event())
+        grey = subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-i", str(tmp_path / "clip.mp4"),
+                               "-vf", "scale=1:1:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+                              env=paths.child_env(), check=True, timeout=20, stdout=subprocess.PIPE).stdout
+        assert len(grey) == clip["frames"] == web_media.frame_count(end - start, 30)
+        for n, value in enumerate(grey):                     # the first frame stands still until the picture starts
+            wanted = min(59, max(0, (start - begins) * 30 + n))
+            assert (value - 20) / 3 == pytest.approx(wanted, abs=1.4), (start, n)
+
+
+@pytest.mark.parametrize("cut,starts", [("null", []), ("negate=enable='gte(t,1)'", [1.1, 2.1])])
+def test_ranges_are_offered_from_the_start_of_a_late_picture(tmp_path, movie, cut, starts):
+    """Without a cut the page takes the first five seconds from `begins`."""
+    picture = tmp_path / "picture.mp4"
+    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    f"testsrc2=s=192x108:r=30:d=2,{cut}", "-c:v", "libx264", str(picture)],
+                   env=paths.child_env(), check=True, timeout=20)
+    with running(tmp_path) as api:
+        upload = api.call("uploads", after_sound(picture, tmp_path / "late.mp4", 1.1).read_bytes(), 201)
+    assert upload["begins"] == pytest.approx(1.1, abs=.04) and upload["seconds"] == pytest.approx(3.1, abs=.04)
+    assert [scene["start"] for scene in upload["scenes"]] == pytest.approx(starts, abs=.04)
+
+
+def test_an_ogg_counts_its_time_from_the_picture(tmp_path, tmp_path_factory):
+    on_time = tmp_path / "on-time.ogv"
+    on_time.write_bytes(ogg(tmp_path_factory, "-f", "lavfi", "-i", "testsrc2=s=192x108:r=30:d=1", "-c:v", "libtheora", "-g", "1"))
+    path = after_sound(on_time, tmp_path / "late.ogv", .6, "libvorbis")
+    meta = inspect_video(path, transfer.Limits(), threading.Event())
+    assert meta["seconds"] == pytest.approx(1, abs=.05) and "begins" not in meta
+
+
+@pytest.mark.parametrize("picture,file,begins", [
+    ("1.300000", "0.016009", 1.283991), ("3.000000", "3.000000", 0), (None, "0.000000", 0), ("N/A", "0.000000", 0),
+    ("0.048000", "0.000000", 0),         # what an encoder puts in front of the sound
+])
+def test_when_a_picture_counts_as_late(picture, file, begins):
+    assert web_media.late({} if picture is None else {"start_time": picture}, {"start_time": file}) == begins
+
+
 def test_a_picture_that_says_it_is_too_long_is_not_decoded(tmp_path, movie, monkeypatch):
     """Going through five minutes of a long recording only to refuse it takes a minute or more."""
     (tmp_path / "one.mp4").write_bytes(movie)

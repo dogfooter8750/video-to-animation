@@ -357,6 +357,21 @@ def pick_file(page, movie):
     expect(page.locator("#target")).to_be_focused()
 
 
+def check_late(browser, url, movie):
+    """The picture starts 1.1 seconds after the sound. The first range is its first five seconds, not a still picture."""
+    late = movie.with_name("late.mp4")
+    ffmpeg("-itsoffset", "1.1", "-i", str(movie), "-f", "lavfi", "-i", "sine=d=7", "-map", "0:v", "-map", "1:a",
+           "-c:v", "copy", "-c:a", "aac", str(late))
+    context, page, errors, _ = open_page(browser, url, 390, "ko-KR")
+    pick_file(page, late)
+    start, end = (float(page.locator(box).input_value()) for box in ("#from", "#to"))
+    assert 1.1 <= start < 1.2 and abs(end - start - 5) < .001, (start, end)
+    layout(page, "#selection")
+    assert not errors, errors
+    context.close()
+    print("A picture that starts after its sound", flush=True)
+
+
 def check_space(browser, url, movie, free, width):
     """A short range is measured with its own length, and again on request."""
     context, page, errors, _ = open_page(browser, url, width, "ko-KR")
@@ -1277,6 +1292,9 @@ def main():
                     check_status_reads(browser, url, movie, backend, apps[-1])
                     check_running(browser, url, movie, backend)
                     check_failure(browser, url, movie, backend)
+                backend = ScreenBackend()
+                with local_server(root / "opened", movie, backend) as url:
+                    check_late(browser, url, movie)
                 backend = ScreenBackend()
                 with local_server(root / "jobs", movie, backend) as url:
                     for width in (1440, 390):

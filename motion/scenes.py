@@ -4,6 +4,7 @@
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Bounded local scan for suggested ranges. The user can still edit the times."""
 from fractions import Fraction
+import math
 from pathlib import Path
 import mmap
 import tempfile
@@ -120,4 +121,6 @@ def scan(path, meta, limits, cancel):
             first = first_person(np.ndarray((count, h, w), np.uint8, data), [0, *cuts, count], fps, deadline, cancel)
     if not cuts and not first and meta["seconds"] <= min(20, 600/fps):
         return []
+    # Nor does a suggested range start with the still picture that fills the time before a late one.
+    first = max(first, math.ceil(meta.get("begins", 0) * fps - .01))
     return ranges(cuts, first, meta["seconds"], fps)

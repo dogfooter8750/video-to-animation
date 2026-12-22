@@ -57,7 +57,9 @@ export async function createJob(input, options) {
   const file = input instanceof File;
   if (file && input.size > 512 * 1024 ** 2) throw Error("too_large");
   const info = file ? await upload(input, options) : await json("/api/links", {url:input});
-  const range = info.scenes?.[0] || {start:0, end:Math.min(5, info.seconds)};
+  // A picture can start after its sound. The boxes for the range have two decimals.
+  const start = Math.ceil(info.begins * 100) / 100;
+  const range = info.scenes?.[0] || {start, end:Math.min(start + 5, info.seconds)};
   return json(jobs, {upload:info.upload, ...range});
 }
 
