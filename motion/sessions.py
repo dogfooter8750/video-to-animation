@@ -290,11 +290,15 @@ class Sessions:
     def ids(self):
         return [p.name for p in self.jobs.iterdir() if ID.fullmatch(p.name)]
 
-    def close(self):
+    def halt(self):
+        """Take no more work and end what runs, a search too: its request stays open until it is over."""
         self.stop.set()
         with self.lock:
-            for event in self.active.values():
+            for event in (*self.active.values(), *self.finding.values()):
                 event.set()
+
+    def close(self):
+        self.halt()
         for jobs in (self.preparing, self.pending):
             jobs.put(None)
         for worker in self.workers:

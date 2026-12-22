@@ -257,7 +257,7 @@ class LocalServer(ThreadingHTTPServer):
 
     def server_close(self):
         if self.sessions:
-            self.sessions.stop.set()
+            self.sessions.halt()          # first: closing waits for every open request
         super().server_close()
         if self.sessions:
             self.sessions.close()

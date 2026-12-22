@@ -777,6 +777,24 @@ def test_a_search_left_behind_ends_before_the_clip_is_cut_again(tmp_path, movie)
         assert told == [True] and not api.app.sessions.finding
 
 
+def test_closing_ends_a_search(tmp_path, movie):
+    """A search keeps its request open, and closing waits for every open request."""
+    looking, told = threading.Event(), []
+
+    class Slow(Busy):
+        def process(self, stage, folder, run, selection, progress, cancel):
+            looking.set()
+            told.append(cancel.wait(6))
+
+    with running(tmp_path, Slow()) as api:
+        key = api.create(movie)
+        search = threading.Thread(target=api.call, args=(f"jobs/{key}/find", {"frame": 0}, 404))
+        search.start()
+        assert looking.wait(5)
+    search.join()
+    assert told == [True]
+
+
 @pytest.mark.parametrize("name,codecs", [
     ("long-sound.mkv", ["-c:v", "libx264", "-c:a", "aac"]),
     ("streamed.mkv", ["-c:v", "libx264", "-c:a", "aac"]),
