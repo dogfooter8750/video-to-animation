@@ -25,7 +25,8 @@ from .models import atomic_json, digest
 from .group import MAX_PEOPLE
 from .paths import FRAME_BYTES, ROOT, VERSION, AlreadyRunning, job_bytes, person_bytes, remaining, work_root
 from .transfer import Downloader, Limits, Problem, transfer
-from .web_media import inspect_video, interval, number, prepare, preview_video, read, regular
+from .web_media import (inspect_video, interval, number, prepare, preview_video, read, regular,
+                        thumbnail)
 
 # Load OpenCV and NumPy on startup. Their first native import can stall on
 # Windows when it happens inside an HTTP thread while the launcher reads stdin.
@@ -245,6 +246,7 @@ class Sessions:
         self.previewing = set()
         self.finding = set()
         self.digests = {}
+        self.thumbing = threading.Lock()          # one small picture at a time, and none while a job is deleted
         self.stop = threading.Event()
         self.pending = queue.Queue()
         self.active = {}
@@ -443,7 +445,8 @@ class Sessions:
         for key in self.ids():
             try:
                 doc = self.get(key)
-                items.append({k: doc[k] for k in ("id", "stage", "created", "state", "range")})
+                items.append({**{k: doc[k] for k in ("id", "stage", "created", "state", "range")},
+                              "thumb": "clip_hash" in doc})
             except (Problem, ValueError, KeyError, OSError):
                 continue
         return sorted(items, key=lambda item: item["created"], reverse=True)[:50]
@@ -472,7 +475,8 @@ class Sessions:
                 # folder() and get() verified the local directory, ID and session record.
                 if root.parent != self.jobs or root.resolve() != root or root.is_symlink():
                     raise Problem("missing", 404)
-                shutil.rmtree(root)
+                with self.thumbing:
+                    shutil.rmtree(root)
                 return {"deleted": True}
             if name == "range":
                 fields(payload, ("start", "end"))
@@ -762,11 +766,30 @@ class Sessions:
                     python=platform.python_version(), gpu=gpu_info())
         return json.dumps(data, indent=2).encode()
 
+    def picture(self, key):
+        """The first frame of the prepared clip, made on the first request and kept beside it."""
+        with self.lock:
+            root, doc = folder(self.jobs, key), self.get(key)
+        if "clip_hash" not in doc:
+            raise Problem("missing", 404)
+        path = root / f"thumb-{doc['clip_hash'][:16]}.jpg"
+        with self.thumbing:                       # never take self.lock in here: delete holds it and waits
+            if not path.is_file():
+                thumbnail(regular(root, "clip.mp4"), path, self.limits, self.stop)
+                for old in root.glob("thumb-*.jpg"):
+                    if old != path:
+                        old.unlink(missing_ok=True)
+            return path.read_bytes()
+
     @contextmanager
     def download(self, key, name):
         if name == "log":              # a failed job has no confirmed rights, and the log holds nothing of the video
             body = self.report(key)
             yield io.BytesIO(body), len(body), "application/json", "vta-log.json"
+            return
+        if name == "thumb":            # their own video shown back in the list, not a result to save
+            body = self.picture(key)
+            yield io.BytesIO(body), len(body), "image/jpeg", None
             return
         # Verify on each request and send from the same file handle that was hashed.
         with self.lock:

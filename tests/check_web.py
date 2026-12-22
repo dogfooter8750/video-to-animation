@@ -638,6 +638,10 @@ def check_running(browser, url, movie, backend):
         page.goto(url)
         wait(page, "#opening")
         page.click("#recent")
+        picture = page.locator("#jobs .row img").first
+        expect(picture).to_be_visible()
+        expect(picture).to_have_js_property("naturalWidth", 160)        # the server's small picture arrived
+        layout(page, "#history")
         page.click("#jobs .row button:first-child")
         wait(page, "#stop:enabled")
         expect(page.locator("#video")).to_be_visible()

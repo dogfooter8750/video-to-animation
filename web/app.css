@@ -160,6 +160,7 @@ dialog ol { padding-inline-start:20px; margin-bottom:16px }
 code { display:block; padding:8px; background:var(--bg); font-size:13px; margin-block:7px }
 #jobs .row,dl div { margin:9px 0; border-top:1px solid var(--line); padding-top:9px }
 #jobs .row button:first-child { flex:1; text-align:left; justify-content:start }
+#jobs img { width:64px; height:40px; flex:none; object-fit:cover; border-radius:4px; margin-inline-end:10px }
 .danger { color:var(--sun) }
 dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
 @media(max-width:1020px) {

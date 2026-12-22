@@ -807,6 +807,14 @@ function jobRow(item) {
   const state = active(item) ? "processing" :
     ({needs_user:"person",done:"done",failed:"failedTitle"})[item.state] || "stopped";
   open.textContent = t("job",{when,start:decimal(item.range.start),end:decimal(item.range.end),state:t(state)});
+  if (item.thumb) {
+    const picture = new Image();
+    picture.loading = "lazy";
+    picture.alt = "";                        // the words beside it name the job
+    picture.src = jobPath(item,"files/thumb");
+    picture.onerror = () => picture.remove();
+    open.prepend(picture);
+  }
   open.disabled = busy;
   open.onclick = () => {
     $("history").close();

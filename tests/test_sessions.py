@@ -518,3 +518,23 @@ def test_the_failure_log_needs_no_rights_and_carries_no_paths(tmp_path, movie):
         assert log["stages"]["p2/track"] == {"error": "memory"}
         text = raw.decode("utf-8")
         assert tmp_path.name not in text and key not in text and log["version"] and "gpu" in log
+
+
+def test_recent_jobs_come_with_a_small_picture(tmp_path, movie):
+    with running(tmp_path, backend=FakeBackend()) as api:
+        def picture(key):
+            conn = http.client.HTTPConnection(api.app.address, timeout=8)
+            try:
+                conn.request("GET", f"/api/jobs/{key}/files/thumb", headers={"Origin": "http://" + api.app.address})
+                response = conn.getresponse()
+                return response.status, response.headers.get_content_type(), response.read()
+            finally:
+                conn.close()
+
+        key = api.create(movie)
+        assert api.call("jobs")["jobs"][0]["thumb"] is True
+        status, mime, body = picture(key)                        # no rights confirmation: it is their own video
+        assert (status, mime) == (200, "image/jpeg") and body[:2] == b"\xff\xd8" and len(body) < 20000
+        assert picture(key)[2] == body and len(list((api.app.sessions.jobs / key).glob("thumb-*.jpg"))) == 1
+        api.call("jobs/" + key + "/delete", {"confirm": True})
+        assert picture(key)[0] == 404

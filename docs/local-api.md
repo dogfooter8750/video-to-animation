@@ -10,7 +10,7 @@
 | POST `/api/uploads` | `application/octet-stream`으로 파일 본문만 보낸다. 201 응답에서 일회용 `upload`와 초 단위 `seconds`, 크기·fps·만료 시각을 받는다. |
 | POST `/api/links` | `{"url":"https://media.example.org/clip.mp4"}` 형식으로 보내면 같은 응답을 받는다. 브라우저에서 대상 사이트에 직접 요청하지 않는다. |
 | POST `/api/jobs` | `{"upload":"…","start":0,"end":3}`으로 구간을 정한다. 202 응답의 `id`가 작업 번호다. 추가 경로나 제한 해제 옵션은 받지 않는다. |
-| GET `/api/jobs`와 `/api/jobs/{id}` | 최근 50건의 요약과 개별 진행 상태를 읽는다. `queued`, `running` 뒤 `needs_user`이면 구간 준비가 끝났다. `available`이 거짓이면 추론을 시작할 수 없다. |
+| GET `/api/jobs`와 `/api/jobs/{id}` | 최근 50건의 요약과 개별 진행 상태를 읽는다. 요약의 `thumb`이 참이면 그 작업에 작은 그림이 있다. `queued`, `running` 뒤 `needs_user`이면 구간 준비가 끝났다. `available`이 거짓이면 추론을 시작할 수 없다. |
 | POST `/api/jobs/{id}/range` | `{"start":1,"end":4}`로 기존 영상의 구간을 바꾼다. 원본 범위와 한도를 확인한 뒤 이전 선택과 권한 확인을 초기화하고 구간을 다시 준비한다. |
 | POST `/api/jobs/{id}/preview` | `{"view":"clip"}` 또는 완료된 작업의 `compare`, `side`를 요청한다. 권한 확인 전에도 사람 선택과 비교에 필요한 무음 미리보기를 별도로 인코딩한다. 작업당 한 건, 전체 두 건까지 동시 처리하며 최대 960 × 540픽셀, 600프레임, 21초, 12 MiB 미만이다. |
 | POST `/api/jobs/{id}/render` | 완료된 작업의 `preview`가 `sticks`나 `missing`일 때 `{}`로 미리보기만 다시 만든다. 같은 실행의 원본과 보정 데이터가 일치해야 한다. 취소·중단·실패해도 이미 검증된 FBX와 곁 파일을 유지하고 `done`으로 돌아간다. |
@@ -20,7 +20,7 @@
 | POST `/api/jobs/{id}/retry` | `{}`를 보낸다. 여러 명 작업이 끝난 뒤 실패한 사람(잘린 영상이 있는 사람)만 다시 변환한다. 끝난 사람은 건드리지 않는다. 다시 할 사람이 없으면 409다. |
 | POST `/api/jobs/{id}/cancel` 또는 `resume` | `{}`를 보낸다. 진행 중 취소는 `canceling` 뒤 `canceled`로 바뀐다. 종료·재시작으로 중단된 `interrupted` 작업도 명시적으로 재개한다. 구간 준비 또는 사람 추적부터 다시 시작한다. |
 | POST `/api/jobs/{id}/rights` | `{"kind":"self_shot","confirmed":true}`로 출처와 권한을 확인한다. `kind`는 `self_shot`, `live_action`, `game_capture`, `other` 중 하나다. `note`는 선택 사항이다. 확인을 철회해도 재계산하지 않는다. |
-| GET `/api/jobs/{id}/files/{name}` | 출처와 이용 권한을 확인했을 때만 정규화한 `clip`을 받을 수 있다. `motion`, `inplace`, `contacts`, `compare`, 여러 명이면 `stage`(무대 전체 FBX)와 `all`(모두 받기 ZIP), 사람별 `p{번호}-motion`·`p{번호}-inplace`·`p{번호}-contacts`는 완료된 이번 실행의 검증 기록에 있는 파일만 허용한다(번호는 1부터). 원본과 내부 기록은 제공하지 않는다. |
+| GET `/api/jobs/{id}/files/{name}` | 출처와 이용 권한을 확인했을 때만 정규화한 `clip`을 받을 수 있다. `motion`, `inplace`, `contacts`, `compare`, 여러 명이면 `stage`(무대 전체 FBX)와 `all`(모두 받기 ZIP), 사람별 `p{번호}-motion`·`p{번호}-inplace`·`p{번호}-contacts`는 완료된 이번 실행의 검증 기록에 있는 파일만 허용한다(번호는 1부터). 원본과 내부 기록은 제공하지 않는다. 권한 확인 없이 받는 이름은 둘이다. `thumb`은 준비한 클립의 첫 장면을 가로 160픽셀 JPEG로 준다. `log`는 상태, 단계, 오류 코드, 영상 크기와 걸린 시간, PC 환경만 담은 JSON이며 파일 이름과 경로는 담지 않는다. |
 | POST `/api/jobs/{id}/delete` | `{"confirm":true}`를 보내면 해당 작업의 로컬 사본과 결과를 지운다. 진행 중이거나 미리보기를 만드는 동안은 거절한다. |
 
 개별 응답의 `seconds`와 `source_fps`는 원본 기준이다. `phase`는 구간 준비부터 추적, 변환, 보정, 검사, 미리보기까지 현재 단계를 표시한다. 변환 중에는 `progress(done, total, phase)`로 세부 단계를 알릴 수 있다. 추적 중 `TrackingIssue("occluded", 12)`를 보고하면 화면은 `issue`의 종류와 구간 내 0부터 센 프레임 번호로 문제 장면을 연다. 종류는 `lost`, `occluded`, `cut`을 지원한다.

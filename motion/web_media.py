@@ -209,6 +209,18 @@ def prepare(root: Path, opts, limits, cancel):
         pending.unlink(missing_ok=True)
 
 
+def thumbnail(source: Path, path: Path, limits, cancel):
+    """The first frame as a small JPEG, so that a list of jobs can be told apart."""
+    pending = path.with_suffix(".part")
+    try:
+        media("ffmpeg", ["-nostdin", "-xerror", *source_args(source), "-map", "0:V:0", "-frames:v", "1",
+                         "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf", "scale=160:-2", "-threads", "1",
+                         "-q:v", "6", "-f", "mjpeg", "-y", str(pending)], time.monotonic() + limits.probe_timeout, cancel)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def preview_video(source: Path, limits, cancel):
     """Render a separate silent proxy. Never send the input or full export as a preview."""
     budget = 12 * MIB
