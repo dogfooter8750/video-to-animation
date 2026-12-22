@@ -144,7 +144,7 @@ def test_loopback_status_legal_files_and_source(monkeypatch):
             assert b"https://github.com/dogfooter8750/video-to-animation" in body
             assert b"/source.zip" in body
             assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
-            assert json.loads(request("/status.json")[2]) == {"ready": False}
+            assert json.loads(request("/status.json")[2]) == {"ready": False, "available": False}
             for route, (name, _) in server.ASSETS.items():
                 assert request(route)[2] == (paths.ROOT / name).read_bytes()
             assert request("/", Host="example.org")[0] == 403

@@ -144,7 +144,7 @@
   "tests/test_heel_lock.py": "09aaf77be56477381d2e3c174c1f0e276e11b03fb5a7ceb9ff785589ab760ebb",
   "tests/test_ik.py": "07be7154788c8f28c884e199c9b1e62b4c1d9cc7248e29f2fe5ec71bcda8c0c4",
   "tests/test_io.py": "2ea8d5e3ab120e66c66d922cb94c91e41c92ad0467f468afe3e45b7a47253f78",
-  "tests/test_launcher.py": "48599a68299747130d9a1ad1a92454ed613b1afa7cd44ed6aad5d9c8cc006281",
+  "tests/test_launcher.py": "aa9965491804fa897446f9b69edee5af3cf85ffb4ef1a1f9f5cf1d8ea98ce186",
   "tests/test_local.py": "fbffdd0d897ac69844d027978d08ae7b83aad627150035cfcad958e688920eae",
   "tests/test_loss.py": "9f376b222610d01a86504d5311953c95df1ed4d63519a3a8c38346c5539cf048",
   "tests/test_model_setup.py": "2103959f7d34e9e47daad6c669a81ca92afbb2c212606ed4a71ab16e4ec7c35d",
