@@ -537,6 +537,14 @@ class Sessions:
                 fields(payload, ())
                 if state not in ("failed", "canceled", "interrupted"):
                     raise Problem("state", 409)
+                group = doc.get("group")
+                if group and all(p["state"] == "failed" for p in group["people"]):
+                    # Failed people are skipped when a job goes on, so with no one left, start them over.
+                    from .group import flow, layout
+                    if len(flow.retryable(root, group)) < group["count"]:
+                        (layout.group_dir(root) / "selection.json").unlink(missing_ok=True)      # number them again
+                    for p in group["people"]:
+                        p.update(state="waiting", error=None, frame=None)
                 self.enqueue(key, doc, "track" if "selection" in doc and doc.get("frames") else "prepare")
             else:
                 raise Problem("missing", 404)

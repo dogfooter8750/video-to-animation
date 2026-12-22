@@ -247,6 +247,26 @@ def test_when_everyone_fails_the_job_fails_with_the_first_reason(tmp_path, movie
         assert ("stage", 0) not in fake.calls and failed["files"] == []
 
 
+@pytest.mark.parametrize("step", ["convert", "people"])
+def test_starting_again_after_everyone_failed_tries_them_again(tmp_path, movie, step):
+    fake = FakeGroup()
+    if step == "convert":
+        fake.fail = {n: sessions.TrackingIssue("lost", 4) for n in (1, 2, 3)}
+    else:
+        fake.lost = {1, 2, 3}
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        api.wait(key, "failed")
+        fake.fail, fake.lost = {}, set()
+        fake.calls.clear()
+        api.call(prefix + "resume", {})
+        done = api.wait(key, "done")
+        assert done["group"]["failed"] == []
+        assert ("convert", 1) in fake.calls and ("convert", 3) in fake.calls and ("stage", 0) in fake.calls
+        assert (("people", 0) in fake.calls) == (step == "people")    # finished numbering is reused
+
+
 def test_canceled_job_resumes_without_redoing_finished_people(tmp_path, movie):
     fake = FakeGroup()
     gate = threading.Event()
