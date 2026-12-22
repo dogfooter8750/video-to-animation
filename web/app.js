@@ -827,11 +827,26 @@ function bind() {
   $("pick").onclick = () => $("file").click();
   $("url-form").onsubmit = e => {e.preventDefault(); start($("link").value.trim())};
   const drop = $("drop");
-  drop.ondragover = e => {e.preventDefault(); drop.classList.add("over")};
+  drop.ondragover = () => drop.classList.add("over");
   drop.ondragleave = () => drop.classList.remove("over");
-  drop.ondrop = e => {
+  // A file or link let go anywhere would make the browser open it in place of this screen, so the
+  // window takes them all: the first screen starts with a file and the other screens leave it alone.
+  // Text dragged into a field keeps its normal behaviour.
+  const opens = e => {
+    const types = e.dataTransfer?.types || [];
+    return types.includes("Files") || (types.includes("text/uri-list") && !e.target.closest?.("input"));
+  };
+  const takes = () => screen === "opening" && !busy && !document.querySelector("dialog[open]");
+  window.ondragover = e => {
+    if (!opens(e)) return;
     e.preventDefault();
+    e.dataTransfer.dropEffect = takes() ? "copy" : "none";
+  };
+  window.ondrop = e => {
     drop.classList.remove("over");
+    if (!opens(e)) return;
+    e.preventDefault();
+    if (!takes()) return;
     if (e.dataTransfer.files.length === 1) start(e.dataTransfer.files[0]);
     else showError("oneFile");
   };

@@ -486,6 +486,17 @@ def check_status_reads(browser, url, movie, backend, app):
         context.close()
 
 
+# Drags a file over an element and drops it. True when the page cancelled both, so the browser does nothing.
+DROP = """([encoded, selector])=>{
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(encoded), c=>c.charCodeAt(0))], 'movie.mp4', {type:'video/mp4'}));
+    const target = document.querySelector(selector);
+    const send = type => !target.dispatchEvent(new DragEvent(type,{dataTransfer:data,bubbles:true,cancelable:true}));
+    const over = send('dragover');
+    return send('drop') && over;
+}"""
+
+
 def check_drop(browser, url, movie):
     context, page, errors, _ = open_page(browser, url, 390, "ja-JP")
     # A PC that cannot convert says so before a video is chosen, and lists what to fix first.
@@ -496,17 +507,31 @@ def check_drop(browser, url, movie):
     expect(rows.first.locator("dd")).to_have_class("bad")
     expect(rows.last.locator("dd")).to_have_class("ok")
     page.keyboard.press("Escape")
-    page.evaluate("""(encoded)=>{
-        const t = new DataTransfer();
-        t.items.add(new File([Uint8Array.from(atob(encoded), c=>c.charCodeAt(0))],
-          'movie.mp4', {type:'video/mp4'}));
-        document.querySelector('#drop').dispatchEvent(new DragEvent('drop',{dataTransfer:t}));
-    }""", base64.b64encode(movie.read_bytes()).decode("ascii"))
+    encoded = base64.b64encode(movie.read_bytes()).decode("ascii")
+    # Anywhere on the first screen takes the file, not only the dashed box.
+    assert page.evaluate(DROP, [encoded, "footer"])
     wait(page, "#target")
     page.click("#target")
     wait(page, "#unavailable")
     assert page.locator("#convert").is_disabled()
     assert page.locator("#pins .pin").count() == 1
+    # Later a dropped file changes nothing, and the browser must not open it in place of the screen.
+    jobs = len(context.request.get(url + "api/jobs").json()["jobs"])
+    assert page.evaluate(DROP, [encoded, "#screen"])
+    assert page.locator("#target").is_visible()
+    assert len(context.request.get(url + "api/jobs").json()["jobs"]) == jobs
+    # A dragged link would leave the screen too. Text dragged into a field still goes in.
+    link = """selector=>{
+        const data = new DataTransfer();
+        data.setData('text/uri-list','https://example.org/movie');
+        const drop = new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true});
+        return !document.querySelector(selector).dispatchEvent(drop);
+    }"""
+    assert page.evaluate(link, "footer") and not page.evaluate(link, "#link")
+    page.click("#home")
+    wait(page, "#drop")
+    assert page.evaluate(DROP, [encoded, "#drop"])
+    wait(page, "#target")
     assert not errors, errors
     context.close()
     print("Drop, pointer selection and missing backend", flush=True)
