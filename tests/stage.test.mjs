@@ -266,3 +266,17 @@ test("the question about an empty spot and its warning are written in every lang
     for (const key of ["askNobodyPeople", "unfoundResultPeople"]) assert.match(words[key], /\{list\}/, code + " " + key);
   }
 });
+
+test("running out of GPU memory is answered with closing other apps, not with a shorter clip", async () => {
+  const {readFile} = await import("node:fs/promises");
+  // The pose step takes the same memory however short the clip is.
+  const words = {ko:[/닫/, /구간|짧/], en:[/close/i, /short|clip|range/i], ja:[/閉じ/, /区間|範囲|短/],
+    "zh-Hant":[/關閉/, /片段|範圍|縮短/]};
+  for (const [code, [close, shorten]] of Object.entries(words)) {
+    const copy = JSON.parse(await readFile(new URL("../web/locales/" + code + ".json", import.meta.url), "utf8"));
+    for (const key of ["memoryError", "slow"]) {
+      assert.match(copy[key], close, code + " " + key);
+      assert.doesNotMatch(copy[key], shorten, code + " " + key);
+    }
+  }
+});
