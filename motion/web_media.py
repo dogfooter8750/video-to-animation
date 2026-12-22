@@ -104,7 +104,9 @@ def probe(path, deadline, cancel, limits, *, count=False):
         fps = Fraction(next(v for v in rates if v and v != "0/0")).limit_denominator(1001)
         durations = [float(v) for v in (stream.get("duration"), info.get("format", {}).get("duration"))
                      if v not in (None, "N/A")]
-        if not durations or not all(0 < d <= limits.source_seconds for d in durations) or not 1 <= fps <= 240:
+        if not 1 <= fps <= 240:
+            raise Problem("fps", 422)
+        if not durations or not all(0 < d <= limits.source_seconds for d in durations):
             raise Problem("duration", 422)
         data = {"width": width, "height": height, "seconds": durations[0], "fps": float(fps),
                 "rate": str(fps), "sha256": digest(path)}
@@ -124,6 +126,8 @@ def inspect_video(path, limits, cancel):
                            "-t", str(limits.source_seconds + 1), "-fps_mode", "passthrough", "-f", "null", "-"],
                 deadline, cancel)
     stats = dict(pair.split("=", 1) for pair in out.splitlines() if "=" in pair)
+    if stats.get("frame") == "1":
+        raise Problem("still", 422)
     try:
         seconds = int(stats["out_time_us"]) / 1_000_000
         frames = int(stats["frame"])

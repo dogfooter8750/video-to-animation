@@ -172,6 +172,16 @@ def test_limits(https, tmp_path, case):
         tx.Downloader(limits).fetch("https://example.org/clip", tmp_path / "part", threading.Event())
 
 
+def test_a_web_page_address_is_named_as_such(https, tmp_path):
+    responses, _ = https
+    response = Response(b"<!doctype html>")
+    response.headers["Content-Type"] = "text/html; charset=utf-8"
+    responses.append(response)
+    with pytest.raises(tx.Problem) as caught:
+        tx.Downloader(tx.Limits()).fetch("https://example.org/watch", tmp_path / "part", threading.Event())
+    assert caught.value.code == "page" and not list(tmp_path.iterdir())
+
+
 def test_timeout_and_disk(tmp_path, monkeypatch):
     dest = tmp_path / "empty"
     with pytest.raises(tx.Problem, match="timeout"):

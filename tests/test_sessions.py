@@ -441,3 +441,32 @@ def test_the_screen_is_told_whether_this_pc_can_convert(tmp_path):
     for backend, expected in ((None, False), (FakeBackend(), True)):
         with server.create_server({"checks": {}}, root=tmp_path / str(expected), backend=backend) as app:
             assert json.loads(app.status)["available"] is expected
+
+
+REASONS = ("dimensions", "codec", "fps", "still", "page")
+
+
+@pytest.mark.parametrize("name,source,code", [
+    ("wide.mp4", ["color=s=4352x256:r=10:d=0.3"], "dimensions"),
+    ("prores.mov", ["testsrc2=s=64x64:r=10:d=0.5", "-c:v", "prores_ks"], "codec"),
+    ("fast.mp4", ["testsrc2=s=64x64:r=300:d=0.5"], "fps"),
+    ("one.mp4", ["testsrc2=s=64x64:r=30:d=1", "-frames:v", "1"], "still"),
+])
+def test_intake_names_what_is_wrong(tmp_path, movie, name, source, code):
+    path = tmp_path / name
+    codec = [] if "-c:v" in source else ["-c:v", "libx264"]
+    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-f", "lavfi", "-i", *source, *codec,
+                    str(path)], env=paths.child_env(), check=True, timeout=20)
+    with pytest.raises(transfer.Problem) as caught:
+        inspect_video(path, transfer.Limits(), threading.Event())
+    assert caught.value.code == code
+
+
+def test_each_intake_reason_has_its_own_message():
+    script = (paths.ROOT / "web/app.js").read_text(encoding="utf-8")
+    for code in REASONS:
+        assert f'{code}:"{code}"' in script, code
+    for language in ("ko", "en", "ja", "zh-Hant"):
+        words = json.loads((paths.ROOT / f"web/locales/{language}.json").read_text(encoding="utf-8"))
+        texts = [words.get(code) for code in (*REASONS, "format", "limits")]
+        assert all(texts) and len(set(texts)) == len(texts), language

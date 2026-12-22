@@ -255,6 +255,8 @@ class Downloader:
                         if response.headers.get_content_type() in ("application/dash+xml", "application/vnd.apple.mpegurl",
                                                                     "application/x-mpegurl", "audio/mpegurl"):
                             raise Problem("playlist")
+                        if response.headers.get_content_type() in ("text/html", "application/xhtml+xml"):
+                            raise Problem("page", 415)          # a video site's page, not the video file
                         return transfer(response, path, length_of(response.headers, required=False),
                                         self.limits, deadline, stop)
                 finally:

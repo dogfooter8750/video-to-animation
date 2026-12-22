@@ -39,7 +39,8 @@ function fail(err) {
     tools:"tools",url:"direct",address:"direct",playlist:"direct",timeout:"again",network:"direct",
     rate:"rate",busy:"busy",preview:"previewError",unverified:"unverified",missing:"missing",
     backend_unavailable:"unavailable",fullscreen:"fullError",rights:"rightsHelp",
-    unavailable:"unverified",format:"format",video:"format",codec:"format",dimensions:"format",
+    unavailable:"unverified",format:"format",video:"format",codec:"codec",dimensions:"dimensions",
+    fps:"fps",still:"still",page:"page",
     find:"findError"
   })[err.message] || "failed");
 }
