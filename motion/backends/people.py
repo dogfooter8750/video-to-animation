@@ -32,7 +32,7 @@ from ..m0_input import detect_cuts_info
 from ..m2 import kp2d, person_prompt
 from ..m5 import export
 from ..paths import PINS, model_root
-from . import FrameIssue
+from . import FrameIssue, sam2_frames
 from .worker import check_file, checked_sources
 
 PREVIEW_LONG_SIDE = 960
@@ -155,8 +155,7 @@ def track(request, progress, torch, dtype):
                 raise ValueError("decode")
             data.tofile(folder / f"{i:05d}.jpg")
         with torch.inference_mode(), torch.autocast("cuda", dtype=dtype, enabled=dtype != torch.float32):
-            state = predictor.init_state(video_path=str(folder), offload_video_to_cpu=True,
-                                         offload_state_to_cpu=n * count > OFFLOAD_ABOVE)
+            state = sam2_frames.init_state(predictor, folder, offload_state_to_cpu=n * count > OFFLOAD_ABOVE)
             try:
                 picker = None
                 for k, row in enumerate(people, start=1):

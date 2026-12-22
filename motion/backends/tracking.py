@@ -17,7 +17,7 @@ from .. import models
 from ..io import inputs_hash, read_json, write_bytes_atomic, write_json
 from ..m0_input import iter_frames, read_clip
 from ..paths import PINS, VERSION, model_root
-from . import FrameIssue, quality
+from . import FrameIssue, quality, sam2_frames
 from .worker import checked_sources, check_file
 
 
@@ -261,7 +261,7 @@ def segment(predictor, folder, masks, prompt, advance, watch=None):
 
     n, h, w = masks.shape
     frame = prompt["frame"]
-    state = predictor.init_state(video_path=str(folder), offload_video_to_cpu=True)
+    state = sam2_frames.init_state(predictor, folder)
     try:
         candidate = None
         if len(prompt["points"]) == 1 and prompt["box"] is None:
