@@ -201,16 +201,25 @@ def test_lease_covers_whole_gpu_process_and_errors_release_it(tmp_path, monkeypa
     assert busy.value.code == "busy"
 
 
-@pytest.mark.parametrize("expanded,error,expected", [(False, "occluded", "nobody"), (False, "lost", "nobody"),
-                                                     (True, "occluded", "occluded"), (False, "cut", "cut")])
-def test_a_click_on_nobody_is_told_apart_from_a_lost_person(tmp_path, monkeypatch, expanded, error, expected):
+@pytest.mark.parametrize("expanded,picked,tracked,expected", [
+    (False, 0, {"error": "occluded", "frame": 4, "near": 4}, "nobody"),          # a clip with no one on it
+    (False, 0, {"error": "lost", "frame": 0, "near": 0}, "nobody"),              # two frames
+    (False, 0, {"error": "occluded", "frame": 106, "near": 106}, "occluded"),    # a person followed for a long while
+    (False, 0, {"error": "lost", "frame": 77, "near": 5}, "nobody"),             # gone at once, the longest gap far off
+    (False, 0, {"error": "lost", "frame": 8, "near": 11}, "lost"),               # one frame past "nearby"
+    (False, 10, {"error": "occluded", "frame": 12}, "nobody"),                   # without "near", from the picked frame
+    (False, 40, {"error": "occluded", "frame": 12}, "occluded"),
+    (True, 0, {"error": "occluded", "frame": 4, "near": 4}, "occluded"),         # a person was found at the click
+    (False, 0, {"error": "cut", "frame": 12}, "cut"),
+])
+def test_a_click_on_nobody_is_told_apart_from_a_lost_person(tmp_path, monkeypatch, expanded, picked, tracked, expected):
     monkeypatch.setenv("VTA_HOME", str(tmp_path))
     monkeypatch.setattr(local, "gpu_info", lambda: {"free": 3500})
-    monkeypatch.setattr(local, "execute", lambda request, *args: {"frames": 90, "expanded": expanded}
-                        if request["stage"] == "prompt" else {"error": error, "frame": 12})
+    monkeypatch.setattr(local, "execute", lambda request, *args: {"frames": 150, "expanded": expanded}
+                        if request["stage"] == "prompt" else dict(tracked))
     with pytest.raises(sessions.TrackingIssue) as failed:
-        local.LocalBackend().process("track", tmp_path, "run", {}, None, threading.Event())
-    assert failed.value.code == expected and failed.value.frame == 12
+        local.LocalBackend().process("track", tmp_path, "run", {"frame": picked}, None, threading.Event())
+    assert failed.value.code == expected and failed.value.frame == tracked["frame"]
 
 
 def test_resume_rejects_changed_fbx_and_verification(tmp_path):
@@ -313,3 +322,12 @@ def test_retry_worker_only_renders_and_checks_refined_files(tmp_path, monkeypatc
     with pytest.raises(ValueError, match="stale"):
         worker.run(request, lambda *args: None, {})
     assert sessions.read(tmp_path, "verified.json") == report
+
+
+def test_a_search_leaves_the_conversion_records_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "execute", lambda request, *args: {"found": 1})
+    records = tmp_path / "timings.json"
+    records.write_text('{"run": "now", "stages": {"prompt": {"expanded": false}}}', encoding="utf-8")
+    # A search the page stopped waiting for can end after the conversion has written its own records.
+    local.LocalBackend().process("find", tmp_path, "earlier", {"frame": 0}, None, threading.Event())
+    assert records.read_text(encoding="utf-8").startswith('{"run": "now"')

@@ -17,7 +17,7 @@ from ..doctor import gpu_info
 from .pressure import Pressure, shared_mib
 from ..models import atomic_json
 from ..paths import ROOT, child_env, env_python, home
-from ..sessions import TrackingIssue, acquire, owned_directory
+from ..sessions import TrackingIssue, acquire, missed_at_once, owned_directory
 from ..transfer import Problem
 
 GROUPS = {"prompt": "ui", "track": "track", "keypoints": "ui", "body": "body", "finish": "ui", "preview": "ui",
@@ -129,14 +129,16 @@ class LocalBackend:
                 info = execute(request, progress, cancel, TIMEOUTS[name])
             info["wall_s"] = round(time.monotonic() - begin, 3)
             stats["stages"][name] = info
-            atomic_json(stats_file, stats)
+            if name != "find":    # a look, not a step of the job: it can end after a conversion has written its records
+                atomic_json(stats_file, stats)
             if cancel.is_set():
                 return
             if "error" in info:
                 if "frame" in info:
                     reason = info["error"]
                     if (name == "track" and reason in ("lost", "occluded")
-                            and stats["stages"].get("prompt", {}).get("expanded") is False):
+                            and stats["stages"].get("prompt", {}).get("expanded") is False
+                            and missed_at_once(info.get("near"), info["frame"], selection["frame"])):
                         reason = "nobody"      # the click found no person, so there was no one to lose
-                    raise TrackingIssue(reason, info["frame"])
+                    raise TrackingIssue(reason, info["frame"], info.get("near"))
                 raise Problem(info["error"], 503)

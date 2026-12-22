@@ -178,3 +178,17 @@ def test_a_decided_loss_skips_the_round_trip(tmp_path, monkeypatch):
     with pytest.raises(FrameIssue) as raised:
         tracking.run(job, {"selection": {}, "control": str(tmp_path)}, lambda *a: None, torch, "fp32")
     assert raised.value.reason == "occluded" and calls == ["watched"]
+
+
+@pytest.mark.parametrize("gaps,picked,expected", [
+    ([(5, 200)], 0, ("lost", 102, 5)),                   # gone soon after the click; the frame offered is mid-gap
+    ([(106, 140)], 0, ("occluded", 106, 106)),           # followed for a long while first
+    ([(106, 140)], 200, ("occluded", 106, 60)),          # followed backwards from the click
+    ([(2, 3), (106, 140)], 0, ("occluded", 106, 106)),   # a gap short enough to fill in does not count
+    ([(0, 44)], 0, ("lost", 22, 0)),                     # the picked frame itself has no one
+])
+def test_a_lost_track_says_how_far_from_the_click_it_was_lost(gaps, picked, expected):
+    lost = [{"start": a, "end": b} for a, b in gaps]
+    with pytest.raises(FrameIssue) as failed:
+        tracking.check_loss(lost, N, FPS, picked)
+    assert (failed.value.reason, failed.value.frame, failed.value.near) == expected

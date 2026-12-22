@@ -84,7 +84,7 @@ Using a coding agent? Ask it to read [AGENT_SETUP.md](AGENT_SETUP.md). Folders, 
 
 1. Select **Choose file** or drop in a video you have permission to use: MP4, MOV, WebM, MKV or OGV, up to 5 minutes and 512 MiB.
 2. Change the start and end if you want another part, then select **Apply range**. One conversion covers up to 20 seconds or 600 frames.
-3. Click the person to follow. Click more people to convert them together.
+3. Click the person to follow. Click more people to convert them together. If no person is found where you clicked, the tool asks before starting whether to pick again or convert anyway.
 4. Try **Test 2 seconds** first, or select **Start conversion**.
 5. Compare the result with the input, check the marked frames, and save the files.
 

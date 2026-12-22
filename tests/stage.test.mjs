@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {preferred, screenFor, rangeInfo, shorterRange, fit, move, sampleFrames, canSave, awaitingFirstFrame} from "../web/stage.mjs";
 import {boxHit, downloadName, foundPeople, groupNeed, groupOf, groupShort, groupStep, inBox, maxPeople, nearest,
-  palette, personFiles, personWarnings, picks, request} from "../web/stage.mjs";
+  palette, personFiles, personWarnings, picks, request, unseen} from "../web/stage.mjs";
 
 test("language matching covers Taiwan and simplified browser preferences", () => {
   for (const code of ["zh-CN","zh-Hans","zh-TW","zh-Hant-HK"]) assert.equal(preferred([code]),"zh-Hant");
@@ -237,5 +237,32 @@ test("people strings share tokens in every language", async () => {
   }
   for (const code of Object.keys(all)) {
     for (const key of ["peopleMax", "rangeHelp"]) assert.match(all[code][key], /9/, key + " " + code);
+  }
+});
+
+test("only a picked spot with no one around it is asked about", () => {
+  const people = [{box:[.1,.1,.3,.9], point:[.2,.4]}];
+  // The same 8% margin the conversion uses to decide that a click is on a person: .016 beside this box.
+  assert.deepEqual(unseen([[.2,.5],[.6,.5],[.315,.5],[.318,.5]], people), [1,3]);
+  assert.deepEqual(unseen([[.2,.96]], people), []);
+  assert.deepEqual(unseen([[.2,.5]], []), [0]);
+});
+
+test("a conversion of spots without a person says which ones", () => {
+  const one = {frame:3, points:[[.6,.5]], exclude:[]};
+  assert.deepEqual(request(one), {frame:3, point:[.6,.5], exclude:[]});
+  assert.deepEqual(request(one,false,[1]), {frame:3, point:[.6,.5], exclude:[], unfound:[1]});
+  assert.deepEqual(request(one,true,[1]), {frame:3, point:[.6,.5], exclude:[], trial:true, unfound:[1]});
+  assert.deepEqual(request({frame:0, points:[[.2,.5],[.6,.5]], exclude:[]},false,[2]),
+    {frame:0, points:[[.2,.5],[.6,.5]], unfound:[2]});
+});
+
+test("the question about an empty spot and its warning are written in every language", async () => {
+  const {readFile} = await import("node:fs/promises");
+  for (const code of ["ko", "en", "ja", "zh-Hant"]) {
+    const words = JSON.parse(await readFile(new URL("../web/locales/" + code + ".json", import.meta.url), "utf8"));
+    for (const key of ["askNobody", "askNobodyPeople", "pickAgain", "convertAnyway", "unfoundResult",
+      "unfoundResultPeople", "listSeparator"]) assert.ok(words[key], code + " " + key);
+    for (const key of ["askNobodyPeople", "unfoundResultPeople"]) assert.match(words[key], /\{list\}/, code + " " + key);
   }
 });

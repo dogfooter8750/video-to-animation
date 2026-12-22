@@ -13,7 +13,7 @@ import pytest
 from motion import paths
 from motion.core import rot as R
 from motion.core import skeleton as sk
-from motion.group import MAX_PEOPLE, compose, crops, seed, stage, tracks, util
+from motion.group import MAX_PEOPLE, compose, crops, detect, seed, stage, tracks, util
 from motion.paths import group_job_bytes, job_bytes, person_bytes
 from motion.tool_paths import find_media_tool
 
@@ -820,3 +820,161 @@ def test_one_person_with_a_shirt_only_mask_does_not_ruin_the_camera_fit():
     assert not good["fallback"] and not bad["fallback"]
     assert abs(good["eye"] - eye) < .15
     assert abs(bad["eye"] - good["eye"]) < .15 and abs(bad["pitch_deg"] - good["pitch_deg"]) < 1.5
+
+
+def watched_finder(*people):
+    """A finder whose windows are only noted down. It sees each `(box, biggest window, score)` in a window that holds all
+    of the box and is small enough."""
+    finder, looked = detect.PoseFinder(runner=object()), []
+
+    def window(image, x0, y0, side):
+        looked.append((x0, y0, side))
+        return [detect.Cand(box=np.array(box, float), score=score, pts=np.zeros((17, 3))) for box, biggest, score in people
+                if side <= biggest and x0 <= box[0] and y0 <= box[1] and box[2] <= x0 + side and box[3] <= y0 + side]
+
+    finder.window = window
+    return finder, looked
+
+
+SCREEN = np.zeros((360, 640, 3), np.uint8)
+STANDING = ([200, 80, 320, 330], 1e9, .9)               # seen in any window that holds all of them
+FAR_AWAY = ([430, 220, 470, 300], 200, .9)              # only a small window sees them
+
+
+def boxes(found):
+    return [list(c.box) for c in found]
+
+
+def test_the_find_button_still_looks_everywhere():
+    finder, looked = watched_finder()
+    assert finder.scan(SCREEN) == [] and len(looked) == 51
+
+
+def test_a_search_at_a_spot_stops_once_someone_is_there():
+    finder, looked = watched_finder(STANDING)
+    assert boxes(finder.at(SCREEN, [(260, 200)])) == [STANDING[0]] and len(looked) == 1     # seen in the whole frame
+    finder, looked = watched_finder(FAR_AWAY)
+    assert boxes(finder.at(SCREEN, [(450, 260)])) == [FAR_AWAY[0]]
+    sees = [side <= 200 and x0 <= 430 and y0 <= 220 and 470 <= x0 + side and 300 <= y0 + side for x0, y0, side in looked]
+    assert sees.index(True) == len(looked) - 1 < 19                                  # the first that can see them is last
+
+
+def test_a_search_at_several_spots_goes_on_until_each_has_someone():
+    finder, looked = watched_finder(STANDING, FAR_AWAY)
+    assert boxes(finder.at(SCREEN, [(450, 260), (260, 200), (250, 300)])) == [FAR_AWAY[0], STANDING[0]]
+    assert all(x0 <= 450 < x0 + side and y0 <= 260 < y0 + side for x0, y0, side in looked[1:])     # the one still bare
+
+
+@pytest.mark.parametrize("spot", [(600, 300), (639, 359), (0, 0), (639, 0)])
+def test_a_search_at_an_empty_spot_starts_there_and_ends_everywhere(spot):
+    finder, looked = watched_finder()
+    assert finder.at(SCREEN, [spot]) == [] and len(set(looked)) == len(looked) == 51        # as the button does
+    here = [x0 <= spot[0] <= x0 + side and y0 <= spot[1] <= y0 + side for x0, y0, side in looked]
+    assert 1 < sum(here) < 20 and all(here[:sum(here)])
+
+
+def test_a_pose_that_reaches_out_of_its_window_is_found_where_it_reaches():
+    # Only small windows around the head see this person, and the model puts the legs far below them.
+    body = detect.Cand(box=np.array([430., 40, 470, 330]), score=.6, pts=np.zeros((17, 3)))
+    finder, looked = watched_finder()
+
+    def window(image, x0, y0, side):
+        looked.append((x0, y0, side))
+        return [body] if side < 200 and x0 <= 430 and 470 <= x0 + side and y0 <= 40 else []
+
+    finder.window = window
+    assert boxes(finder.scan(SCREEN)) == [list(body.box)]
+    looked.clear()
+    assert boxes(finder.at(SCREEN, [(450, 320)])) == [list(body.box)] and len(looked) < 51
+
+
+def test_a_tall_frame_is_not_searched_twice_in_the_same_window():
+    finder, looked = watched_finder()
+    assert finder.at(np.zeros((640, 360, 3), np.uint8), [(180, 320)]) == []
+    assert len(set(looked)) == len(looked) > 5
+
+
+def test_someone_beside_the_spot_does_not_end_the_search():
+    # The margin around a person is a share of that person, as on the screen, not of the frame.
+    big, small = ([100, 40, 300, 340], 1e9, .9), ([322, 200, 346, 260], 200, .6)
+    finder, _ = watched_finder(big, small)
+    assert boxes(finder.at(SCREEN, [(330, 230)])) == [small[0]]
+    assert boxes(finder.at(SCREEN, [(314, 230)])) == [big[0]]
+    # Half of this person is outside the picture. Only the visible part counts, because the screen knows no other.
+    finder, _ = watched_finder()
+    finder.whole = lambda image: [detect.Cand(box=np.array([-300., 40, 100, 340]), score=.9, pts=np.zeros((17, 3)))]
+    assert finder.at(SCREEN, [(115, 200)]) == [] and len(finder.at(SCREEN, [(106, 200)])) == 1
+
+
+def test_a_better_look_at_part_of_someone_does_not_hide_the_rest():
+    # Two detections of one person: the surer one ends at the hips, and the click is on the feet.
+    upper, whole = ([200, 80, 320, 200], 250, .9), ([200, 80, 320, 330], 400, .5)
+    finder, _ = watched_finder(upper, whole)
+    finder.whole = lambda image: finder.window(image, 100, 0, 240)
+    assert boxes(finder.scan(SCREEN)) == [upper[0]]
+    assert boxes(finder.at(SCREEN, [(260, 320)])) == [whole[0]]
+
+
+def one_person(**heights):
+    """A finder whose pose model sees one person, 40 px wide, in the whole frame and no one in a smaller window. The
+    heights are of the nose, shoulders, hips, knees, feet and hands (or of the left and the right one)."""
+    from types import SimpleNamespace as Namespace
+
+    joints = dict(nose=range(11), shoulders=(11, 12), hands=range(13, 23), hips=(23, 24), knees=(25, 26), feet=range(27, 33))
+    pose, looked = [None] * 33, []
+    for part, numbers in joints.items():
+        for i, number in enumerate(numbers):
+            y = heights[part][i % 2] if isinstance(heights[part], tuple) else heights[part]
+            pose[number] = Namespace(x=(300 + 40 * (i % 2)) / 640, y=(y + 140) / 640, visibility=1.)
+
+    def look(crop):
+        looked.append(crop)
+        return Namespace(pose_landmarks=[pose] if len(looked) == 1 else [])
+
+    return detect.PoseFinder(runner=Namespace(pose_lm=Namespace(detect=look), _image=lambda crop: crop))
+
+
+@pytest.mark.parametrize("heights", [
+    dict(nose=280, shoulders=240, hips=150, knees=90, feet=30, hands=330),                    # a handstand
+    dict(nose=230, shoulders=220, hips=150, knees=180, feet=260, hands=290),                  # bent over backwards
+    dict(nose=80, shoulders=110, hips=190, knees=(100, 250), feet=(40, 320), hands=150)])     # a high kick
+def test_a_click_on_any_part_of_the_body_is_on_that_person(heights):
+    for y in np.unique([value for value in heights.values() for value in np.atleast_1d(value)]):
+        assert len(one_person(**heights).at(SCREEN, [(320, y)])) == 1, y
+    assert one_person(**heights).at(SCREEN, [(500, 200)]) == []
+
+
+def test_the_find_button_keeps_its_box_from_the_head_to_the_feet():
+    upright = dict(nose=60, shoulders=100, hips=180, knees=250, feet=320, hands=20)
+    assert np.allclose(boxes(one_person(**upright).scan(SCREEN)), [[300, 46, 340, 320]])
+    assert np.allclose(boxes(one_person(**upright).at(SCREEN, [(320, 25)])), [[300, 20, 340, 320]])       # a raised hand
+
+
+def test_the_find_step_looks_at_the_spots_it_is_given(tmp_path, monkeypatch):
+    from motion.backends import people
+
+    seen = []
+
+    class Finder:
+        def __init__(self, num_poses):
+            pass
+
+        def scan(self, image):
+            seen.append("everywhere")
+            return []
+
+        def at(self, image, spots):
+            seen.append(spots)
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(people, "PoseFinder", Finder)
+    monkeypatch.setattr(people, "check_file", lambda name: None)
+    monkeypatch.setattr(people.video, "frame_at", lambda path, w, h, frame: SCREEN)
+    (tmp_path / "clip.json").write_text(json.dumps({"width": 641, "height": 361, "frames": 8, "sha256": "x"}),
+                                        encoding="utf-8")
+    for selection in ({"frame": 0, "points": [[.5, .25], [1, 1]]}, {"frame": 0}):
+        people.find({"folder": str(tmp_path), "selection": selection}, lambda *args: None)
+    assert seen == [[(320.0, 90.0), (640.0, 360.0)], "everywhere"]

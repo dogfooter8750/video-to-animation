@@ -130,14 +130,21 @@ def read_object_scores(state: dict, n: int) -> tuple[list, dict]:
     return scores, source
 
 
+def loss_distance(lost, fps: float, frame: int):
+    """Frames from the picked frame to the nearest lost stretch. A gap short enough to fill in counts only when the
+    picked frame is inside it."""
+    found = [v for v in lost if quality.lost_severity(v, fps) > 1 or v["start"] <= frame <= v["end"]] or lost
+    return min((max(v["start"] - frame, frame - v["end"], 0) for v in found), default=None)
+
+
 def check_loss(lost, n: int, fps: float, frame: int) -> None:
     """Stop the run for lost intervals it cannot repair."""
     failure = quality.lost_summary(lost, n, fps, frame)
     if failure:
-        raise FrameIssue("lost", failure["suggest_frame"])
+        raise FrameIssue("lost", failure["suggest_frame"], loss_distance(lost, fps, frame))
     for segment_info in lost:
         if quality.lost_severity(segment_info, fps) > 1:
-            raise FrameIssue("occluded", segment_info["start"])
+            raise FrameIssue("occluded", segment_info["start"], loss_distance(lost, fps, frame))
 
 
 class LossWatch:
@@ -277,7 +284,8 @@ def segment(predictor, folder, masks, prompt, advance, watch=None):
         if frame > 0:
             _propagate(predictor, state, masks, seen, advance, watch, start_frame_idx=frame, reverse=True)
         if not seen.all():
-            raise FrameIssue("lost", int(np.flatnonzero(~seen)[0]))
+            unseen = np.flatnonzero(~seen)
+            raise FrameIssue("lost", int(unseen[0]), int(np.abs(unseen - frame).min()))
         scores, _ = read_object_scores(state, n)
         return state, scores
     except BaseException:

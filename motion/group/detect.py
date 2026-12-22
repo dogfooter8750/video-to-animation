@@ -10,7 +10,7 @@ button: someone it misses (hidden, small, blurred) can always be added by clicki
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -19,6 +19,7 @@ SIDES = (1.0, .62, .42)            # scan window sizes as a share of the frame h
 BODY = list(range(11, 29))          # MediaPipe landmarks from the shoulders to the feet
 FEET = (27, 28, 29, 30, 31, 32)
 MIN_BODY_SCORE = .25
+MIN_HEIGHT = 24                     # pixels
 
 
 @dataclass
@@ -36,6 +37,14 @@ class Cand:
         if ok.sum() >= 2:
             return body[ok, :2].mean(0)
         return np.array([(self.box[0] + self.box[2]) / 2, self.box[1] + .38 * (self.box[3] - self.box[1])])
+
+    @property
+    def body(self):
+        """The box and every joint that shows. The box alone goes from the head down to the feet, so in a handstand or
+        a high kick a part of the body is outside it."""
+        joints = self.pts[self.pts[:, 2] >= .2, :2]
+        return np.array([*np.minimum(self.box[:2], joints.min(0, initial=np.inf)),
+                         *np.maximum(self.box[2:], joints.max(0, initial=-np.inf))])
 
 
 def iou(a, b):
@@ -79,6 +88,28 @@ def candidate(image, lm, vis):
     return Cand(box=box, score=score, pts=coco)
 
 
+def windows(w, h):
+    """The square windows that are searched in a frame, largest first: x0, y0, side."""
+    for share in SIDES:
+        side = h * share
+        step = side / 2
+        xs = np.arange(0, max(1., w - side) + step, step)
+        ys = np.arange(0, max(1., h - side) + step, step) if share < 1 else [0.]
+        for y in ys:
+            for x in xs:
+                yield min(float(x), max(0., w - side)), min(float(y), max(0., h - side)), side
+
+
+def holds(cand, spot, w, h):
+    """Is a spot (pixels) on this person? It has to agree with `unseen` in web/stage.mjs: the box inside the picture, and
+    around it the margin the conversion gives a click, which is a share of the box and not of the frame."""
+    from ..m2.person_prompt import CLICK_PAD
+
+    x0, y0, x1, y1 = np.clip(cand.box, 0, (w, h, w, h))
+    dx, dy = CLICK_PAD * (x1 - x0), CLICK_PAD * (y1 - y0)
+    return x0 - dx <= spot[0] <= x1 + dx and y0 - dy <= spot[1] <= y1 + dy
+
+
 class PoseFinder:
     """MediaPipe Pose Landmarker (heavy) on windows of a frame. Not thread safe; one finder per worker."""
 
@@ -104,7 +135,7 @@ class PoseFinder:
             lm = np.array([[p.x * out / k + x0, p.y * out / k + y0] for p in person])
             vis = np.array([p.visibility if p.visibility is not None else 0. for p in person])
             c = candidate(image, lm, vis)
-            if c.score >= MIN_BODY_SCORE and c.box[3] - c.box[1] >= 24:
+            if c.score >= MIN_BODY_SCORE and c.body[3] - c.body[1] >= MIN_HEIGHT:
                 cands.append(c)
         return cands
 
@@ -117,12 +148,31 @@ class PoseFinder:
         """Everyone that can be found in a frame, using windows of several sizes."""
         h, w = image.shape[:2]
         found = self.whole(image)
-        for share in SIDES:
-            side = h * share
-            step = side / 2
-            xs = np.arange(0, max(1., w - side) + step, step)
-            ys = np.arange(0, max(1., h - side) + step, step) if share < 1 else [0.]
-            for y in ys:
-                for x in xs:
-                    found += self.window(image, min(float(x), max(0., w - side)), min(float(y), max(0., h - side)), side)
-        return dedupe(found)
+        for left, top, side in windows(w, h):
+            found += self.window(image, left, top, side)
+        return dedupe([c for c in found if c.box[3] - c.box[1] >= MIN_HEIGHT])
+
+    def at(self, image, spots):
+        """Who is at these spots (pixels)? The best match for each spot that has someone, with a box of the whole body.
+
+        Quicker than `scan` where there is someone: the whole frame, then the windows that hold a spot still without
+        anyone, then the others, nearest first, because a pose can reach out of the window it is found in."""
+        h, w = image.shape[:2]
+
+        def look(cands):
+            return [replace(c, box=c.body) for c in cands]
+
+        def there(spot):
+            return max((c for c in found if holds(c, spot, w, h)), key=lambda c: c.score, default=None)
+
+        def away(window, spot):
+            (left, top, side), (x, y) = window, spot
+            return max(0., left - x, x - left - side, top - y, y - top - side) / side
+
+        found = look(self.whole(image))
+        rest = list(dict.fromkeys(windows(w, h)))                  # a tall frame repeats some of them
+        while rest and (bare := [spot for spot in spots if there(spot) is None]):
+            rest.sort(key=lambda window: min(away(window, spot) for spot in bare))
+            found += look(self.window(image, *rest.pop(0)))
+        best = [c for c in map(there, spots) if c is not None]
+        return list({id(c): c for c in best}.values())

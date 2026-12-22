@@ -239,5 +239,12 @@
   "contactsShort": "接地 JSON",
   "downloadAll": "すべて保存（ZIP）",
   "downloadStage": "ステージ全体の FBX（{count}人）",
-  "retryFailed": "失敗した人だけやり直す（{n}人）"
+  "retryFailed": "失敗した人だけやり直す（{n}人）",
+  "askNobody": "クリックした場所で人が見つかりませんでした。人をクリックしていれば、このまま変換して大丈夫です。",
+  "askNobodyPeople": "{list}番の場所で人が見つかりませんでした。人をクリックしていれば、このまま変換して大丈夫です。",
+  "pickAgain": "選び直す",
+  "convertAnyway": "このまま変換",
+  "unfoundResult": "クリックした場所で人が見つからないまま変換しました。保存前に結果をよく確認してください。",
+  "unfoundResultPeople": "{list}番は、クリックした場所で人が見つからないまま変換しました。保存前に結果をよく確認してください。",
+  "listSeparator": "、"
 }

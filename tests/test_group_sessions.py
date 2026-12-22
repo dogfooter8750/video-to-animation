@@ -39,6 +39,7 @@ class FakeGroup:
         self.hold = None                # (person number, Event): block that person's convert
         self.entered = threading.Event()
         self.selections = []
+        self.looked = []
         self.found = [{"box": [.1, .1, .3, .9], "point": [.2, .4], "score": .9}]
 
     def number(self, folder):
@@ -58,6 +59,7 @@ class FakeGroup:
             self.running -= 1
 
     def do_find(self, folder, run, selection, progress, cancel, who):
+        self.looked.append(dict(selection))
         atomic_json(folder / "find.json", {"frame": selection["frame"], "clip": digest(folder / "clip.mp4"),
                                            "people": self.found})
 
@@ -362,6 +364,16 @@ def test_the_find_button_suggests_people_without_changing_the_job(tmp_path, movi
         api.call(prefix + "find", {"frame": 3}, 403)
 
 
+def test_a_search_at_clicked_spots_tells_the_finder_where(tmp_path, movie):
+    fake = FakeGroup()
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "find", {"frame": 3, "points": [[.2, .4], [.7, .5]]})
+        assert fake.looked == [{"frame": 3, "points": [[.2, .4], [.7, .5]]}]
+        for bad in ([], [[.2]], [[2, 0]], "a", [[.1, .1]] * (MAX_PEOPLE + 1)):
+            api.call(prefix + "find", {"frame": 3, "points": bad}, 400)
+
+
 def test_find_needs_the_local_backend(tmp_path, movie):
     with running(tmp_path, None) as api:
         key, prefix, root = start(api, movie)
@@ -416,3 +428,56 @@ def test_downloads_follow_the_rights_gate_and_reject_changed_files(tmp_path, mov
             api.call(prefix + "files/" + name, status=403)                  # a name that is not a person's file
         for name in ("P1-motion", "p1-motion.fbx"):
             api.call(prefix + "files/" + name, status=404)
+
+
+def test_the_people_nobody_was_found_at_are_kept_for_the_result(tmp_path, movie):
+    fake = FakeGroup()
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        for bad in ([4], [2, 2], [0]):
+            api.call(prefix + "select", GROUP | {"unfound": bad}, 400)
+        api.call(prefix + "select", GROUP | {"unfound": [3, 2]})
+        assert api.wait(key, "done")["unfound"] == [2, 3]
+        assert all("unfound" not in selection for _, selection in fake.selections)
+
+
+def test_a_person_followed_for_a_while_is_lost_not_missing(tmp_path, movie):
+    class Clicks(FakeGroup):
+        def do_people(self, folder, run, selection, progress, cancel, who):
+            super().do_people(folder, run, selection, progress, cancel, who)
+            atomic_json(folder / "group" / "prompts.json",               # no one was found at any click
+                        {"frame": 0, "people": [{"box": None}, {"box": None}, {"box": None}]})
+
+    fake = Clicks()
+    fake.fail[1] = sessions.TrackingIssue("occluded", 20)                # followed for 20 frames
+    fake.fail[2] = sessions.TrackingIssue("lost", 20, 2)                 # gone at once, the longest gap later
+    fake.fail[3] = sessions.TrackingIssue("lost", 4)
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        failed = api.wait(key, "failed")
+        assert [p["error"] for p in failed["group"]["people"]] == ["occluded", "nobody", "nobody"]
+
+
+def test_a_search_still_looking_does_not_hold_up_the_start(tmp_path, movie):
+    gate = threading.Event()
+
+    class Slow(FakeGroup):
+        def do_find(self, folder, run, selection, progress, cancel, who):
+            gate.wait(8)
+            super().do_find(folder, run, selection, progress, cancel, who)
+
+    fake = Slow()
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        look = threading.Thread(target=api.call, args=(prefix + "find", {"frame": 0}))
+        look.start()
+        end = time.monotonic() + 8
+        while ("find", 0) not in fake.calls and time.monotonic() < end:
+            time.sleep(.02)
+        try:
+            api.call(prefix + "select", GROUP)          # the page stops waiting after twenty seconds and starts
+        finally:
+            gate.set()
+            look.join()
+        api.wait(key, "done")

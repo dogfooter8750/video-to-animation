@@ -39,7 +39,7 @@ Tracking computes in FP32. In the pose model only weights that can be restored e
 
 ## Several people
 
-**Pick.** Click each person in the frame you want. Each gets a numbered pin; click a pin or its chip ✕, or press Backspace, to remove one. Up to nine people. **Find people automatically** draws a box around everyone it finds in that frame; click a box to add or remove that person. One pick is converted exactly like a single person job.
+**Pick.** Click each person in the frame you want. Each gets a numbered pin; click a pin or its chip ✕, or press Backspace, to remove one. Up to nine people. **Find people automatically** draws a box around everyone it finds in that frame; click a box to add or remove that person. One pick is converted exactly like a single person job. Before converting, if a spot you clicked is not on any person found in that frame, the tool asks whether to pick again or convert anyway (also for the two second test). It does not block you, since unusual poses can be missed, and it starts without asking when the search fails or takes more than twenty seconds. A result converted anyway carries a one line warning.
 
 **Convert.** SAM 2 follows everyone together and the tool checks separately whether numbers swapped when people crossed or hid each other. Doubtful spans appear as ranges to review. Each person is then cropped (everyone else greyed out) and converted one after another, so GPU memory only needs to fit one. If one fails the others continue, and afterwards **Rerun only the failed** converts just those.
 

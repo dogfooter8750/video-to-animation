@@ -239,5 +239,12 @@
   "contactsShort": "接地 JSON",
   "downloadAll": "全部下載（ZIP）",
   "downloadStage": "整個舞台 FBX（{count} 人）",
-  "retryFailed": "只重做失敗的人（{n} 人）"
+  "retryFailed": "只重做失敗的人（{n} 人）",
+  "askNobody": "在點選的位置找不到人物。如果確實點在人物上，可以直接轉換。",
+  "askNobodyPeople": "{list} 號的點選位置找不到人物。如果確實點在人物上，可以直接轉換。",
+  "pickAgain": "重新選取",
+  "convertAnyway": "直接轉換",
+  "unfoundResult": "沒有在點選的位置找到人物就轉換了。儲存前請仔細檢查結果。",
+  "unfoundResultPeople": "{list} 號沒有在點選的位置找到人物就轉換了。儲存前請仔細檢查結果。",
+  "listSeparator": "、"
 }

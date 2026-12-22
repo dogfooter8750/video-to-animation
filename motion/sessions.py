@@ -54,6 +54,9 @@ MIN_GAP = 0.02   # picked points closer than this (share of the frame) are one p
 ACTIVE = {"queued", "running", "canceling"}
 HANDED_OVER = object()   # the preparing thread passed the job on to the conversions; it is not finished
 ISSUES = {"cut", "occluded", "lost", "nobody"}     # nobody: lost or hidden, and the click never found a person
+# "Nobody was there" is only said when tracking lost the spot this close to the picked frame. In the check of
+# 2026-12-22 the clips with no one on them lost it 0 and 4 frames away; a person who was followed first, 106 away.
+NOBODY_NEAR = 10
 WARNING_GROUPS = {
     "camera": {"camera_unreliable", "camera_moving", "root_path_unreliable", "depth_adjust_large"},
     "contact": {"contact_doubt", "no_ground_contact", "floor_degenerate", "ground_uneven"},
@@ -103,9 +106,22 @@ def output_name(root, name):
 class TrackingIssue(Problem):
     """A recoverable point in the prepared clip, indexed from zero."""
 
-    def __init__(self, reason, frame):
+    def __init__(self, reason, frame, near=None):
         super().__init__(reason if reason in ISSUES else "lost", 422)
-        self.frame = frame
+        self.frame, self.near = frame, near
+
+
+def missed_at_once(near, frame, picked):
+    """Did tracking lose the spot close to the picked frame? `near` is the distance it reports, when it does."""
+    return (near if near is not None else abs(frame - picked)) <= NOBODY_NEAR
+
+
+def unfound_numbers(value, count):
+    """The picks nobody was found at, when the user converts them all the same: numbers from 1."""
+    if (not isinstance(value, list) or not all(type(n) is int and 1 <= n <= count for n in value)
+            or len(set(value)) != len(value)):
+        raise Problem("point")
+    return sorted(value)
 
 
 # The fields of a stage record that go into the log. The worker keeps no messages or paths in them.
@@ -245,7 +261,7 @@ class Sessions:
         self.lock = threading.RLock()
         self.receiving = set()
         self.previewing = set()
-        self.finding = set()
+        self.finding = {}                         # job -> what ends its search
         self.digests = {}
         self.thumbing = threading.Lock()          # one small picture at a time, and none while a job is deleted
         self.stop = threading.Event()
@@ -380,7 +396,7 @@ class Sessions:
                         phase=data.get("phase"),
                         scenes=meta.get("scenes", []), memory=data.get("memory"), slow=data.get("slow", False),
                         trial=data.get("trial"),
-                        issue=data.get("issue"), kind=None, views=[])
+                        issue=data.get("issue"), unfound=data.get("unfound") or [], kind=None, views=[])
             safe["confirmed"] = rights_ok(root)
             if safe["confirmed"]:
                 safe["kind"] = read(root, "rights.json")["kind"]
@@ -464,6 +480,8 @@ class Sessions:
             raise Problem("busy", 409)
         if stage in ("track", "preview") and self.backend is None:
             raise Problem("backend_unavailable", 503)
+        if key in self.finding:
+            self.finding[key].set()               # the page waits a few seconds for a search, then starts without it
         run = doc["run"] if stage == "preview" else secrets.token_hex(16)
         self.save(key, doc, state="queued", stage=stage, run=run,
                   error=None, done=0, total=0, phase=stage, issue=None, memory=None, slow=False)
@@ -494,7 +512,8 @@ class Sessions:
                 if doc.get("group"):
                     from .group import flow
                     flow.reset(root)
-                for field in ("selection", "group", "frames", "fps", "width", "height", "clip_hash", "trial", "trial_pending"):
+                for field in ("selection", "unfound", "group", "frames", "fps", "width", "height", "clip_hash", "trial",
+                              "trial_pending"):
                     doc.pop(field, None)
                 doc["range"] = span
                 (root / "rights.json").unlink(missing_ok=True)
@@ -510,7 +529,7 @@ class Sessions:
                 if isinstance(payload, dict) and "points" in payload:
                     self.select_group(key, doc, root, state, payload)
                     return self.view(key)
-                fields(payload, ("frame", "point"), ("exclude", "trial"))
+                fields(payload, ("frame", "point"), ("exclude", "trial", "unfound"))
                 if type(payload.get("trial", False)) is not bool:
                     raise Problem("fields")
                 if state not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
@@ -518,11 +537,13 @@ class Sessions:
                 n, excluded = payload["frame"], payload.get("exclude", [])
                 if type(n) is not int or not 0 <= n < doc["frames"] or not isinstance(excluded, list) or len(excluded) > 8:
                     raise Problem("point")
+                unfound = unfound_numbers(payload.get("unfound", []), 1)
                 if doc.pop("group", None) is not None:
                     from .group import flow
                     flow.reset(root)          # the people folders, the stage file and the ZIP are no longer this job's result
                 doc["selection"] = {"point": coordinates(payload["point"]), "frame": n,
                                     "exclude": [coordinates(x) for x in excluded]}
+                doc["unfound"] = unfound          # kept beside the selection: it is only for the result's warning
                 stage = "track"
                 if payload.get("trial") and doc["range"]["end"] - doc["range"]["start"] > 2:
                     if self.backend is None or key in self.previewing:
@@ -588,7 +609,7 @@ class Sessions:
     def select_group(self, key, doc, root, state, payload):
         """Several people on one frame: `{"frame": n, "points": [[x, y], ...]}`, two to MAX_PEOPLE points."""
         from .group import flow
-        fields(payload, ("frame", "points"))
+        fields(payload, ("frame", "points"), ("unfound",))
         points, n = payload["points"], payload["frame"]
         if state not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
             raise Problem("state", 409)
@@ -599,36 +620,45 @@ class Sessions:
         for i, a in enumerate(points):
             if any(max(abs(a[0] - b[0]), abs(a[1] - b[1])) < MIN_GAP for b in points[:i]):
                 raise Problem("point")
+        unfound = unfound_numbers(payload.get("unfound", []), len(points))
         if self.backend is None:
             raise Problem("backend_unavailable", 503)
-        if key in self.active or key in self.previewing or key in self.finding:
+        if key in self.active or key in self.previewing:     # a search still looking does not touch these folders
             raise Problem("busy", 409)
         flow.reset(root)
+        doc["unfound"] = unfound
         doc["selection"] = {"frame": n, "points": points}
         doc["group"] = flow.new_state(doc["selection"])
         self.enqueue(key, doc, "track")
 
     def find(self, key, payload):
-        """Suggest the people on one frame (boxes and a click point each), for the find button. Nothing is stored in the job."""
-        fields(payload, ("frame",))
+        """Suggest the people on one frame (boxes and a click point each). Nothing is stored in the job.
+
+        The find button looks everywhere. With `points` (clicks about to be converted) it only looks who is at those."""
+        fields(payload, ("frame",), ("points",))
         with self.lock:
             doc, root = self.get(key), folder(self.jobs, key)
-            n = payload["frame"]
+            n, spots = payload["frame"], payload.get("points")
             if self.backend is None:
                 raise Problem("backend_unavailable", 503)
             if doc["state"] not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
                 raise Problem("state", 409)
             if type(n) is not int or not 0 <= n < doc["frames"]:
                 raise Problem("point")
+            if "points" in payload:
+                if not isinstance(spots, list) or not 1 <= len(spots) <= MAX_PEOPLE:
+                    raise Problem("point")
+                spots = [coordinates(spot) for spot in spots]
             if key in self.active or key in self.finding or len(self.finding) >= 1 or self.stop.is_set():
                 raise Problem("busy", 409)
             if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:
                 raise Problem("clip_changed", 409)
-            self.finding.add(key)
+            cancel = self.finding[key] = threading.Event()
         try:
             (root / "find.json").unlink(missing_ok=True)
-            self.backend.process("find", root, doc.get("run") or "find", {"frame": n}, lambda *args, **kwargs: None,
-                                 threading.Event())
+            self.backend.process("find", root, doc.get("run") or "find",
+                                 {"frame": n, "points": spots} if spots else {"frame": n},
+                                 lambda *args, **kwargs: None, cancel)
             data = read(root, "find.json")
             if data.get("frame") != n or data.get("clip") != doc["clip_hash"] or not isinstance(data.get("people"), list):
                 raise Problem("unverified", 403)
@@ -641,7 +671,7 @@ class Sessions:
             return {"frame": n, "people": people}
         finally:
             with self.lock:
-                self.finding.discard(key)
+                self.finding.pop(key, None)
 
     def _work(self, jobs):
         while (item := jobs.get()) is not None:
@@ -677,6 +707,8 @@ class Sessions:
     def _run(self, key, doc, cancel):
         root = folder(self.jobs, key)
         if doc["stage"] == "prepare":
+            while key in self.finding and not cancel.wait(.05):
+                pass                              # a search that is ending still has the clip open
             clip = prepare(root, doc["range"], self.limits, cancel)
             prepared = {"clip_hash": clip["sha256"], **{k: clip[k] for k in ("width", "height", "fps", "frames")}}
             if not doc.get("trial_pending") or doc["selection"]["frame"] >= clip["frames"]:

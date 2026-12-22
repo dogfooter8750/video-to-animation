@@ -239,5 +239,12 @@
   "contactsShort": "접지 JSON",
   "downloadAll": "모두 받기 (ZIP)",
   "downloadStage": "무대 전체 FBX ({count}명)",
-  "retryFailed": "실패한 사람만 다시 ({n}명)"
+  "retryFailed": "실패한 사람만 다시 ({n}명)",
+  "askNobody": "누른 자리에서 사람을 찾지 못했어요. 사람을 눌렀다면 그대로 변환해도 돼요.",
+  "askNobodyPeople": "{list}번 자리에서 사람을 찾지 못했어요. 사람을 눌렀다면 그대로 변환해도 돼요.",
+  "pickAgain": "다시 고르기",
+  "convertAnyway": "그대로 변환",
+  "unfoundResult": "누른 자리에서 사람을 찾지 못한 채 변환했어요. 저장 전에 결과를 잘 확인해 주세요.",
+  "unfoundResultPeople": "{list}번은 누른 자리에서 사람을 찾지 못한 채 변환했어요. 저장 전에 결과를 잘 확인해 주세요.",
+  "listSeparator": ", "
 }

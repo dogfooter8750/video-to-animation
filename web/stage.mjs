@@ -75,10 +75,11 @@ export function canSave(job, name) {
 // Several people. A single pick keeps the original request, so older servers and tests see no change.
 export const groupOf = job => (job?.group && job.group.count > 1 ? job.group : null);
 
-export function request(selection, trial = false) {
+export function request(selection, trial = false, unfound = []) {
   const {frame, points, exclude} = selection;
-  if (points.length > 1) return {frame, points};
-  const single = {frame, point: points[0], exclude};
+  const marked = unfound.length ? {unfound} : {};     // picks converted although nobody was found there
+  if (points.length > 1) return {frame, points, ...marked};
+  const single = {frame, point: points[0], exclude, ...marked};
   return trial ? {...single, trial: true} : single;
 }
 
@@ -93,6 +94,13 @@ export function nearest(points, point, size, radius = 18) {
 }
 
 export const inBox = (box, point) => point[0] >= box[0] && point[0] <= box[2] && point[1] >= box[1] && point[1] <= box[3];
+
+// The picks with no found person around them. The margin is the one the conversion itself uses to decide that a click
+// is on a person (CLICK_PAD in motion/m2/person_prompt.py).
+export const unseen = (points, people) => points.flatMap((point, i) => people.some(({box: [left, top, right, bottom]}) => {
+  const x = .08 * (right - left), y = .08 * (bottom - top);
+  return inBox([left - x, top - y, right + x, bottom + y], point);
+}) ? [] : [i]);
 
 // The smallest box wins where boxes overlap, so a person in front stays reachable.
 export function boxHit(people, point) {

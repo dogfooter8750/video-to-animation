@@ -53,11 +53,12 @@ def find(request, progress):
     root = Path(request["folder"])
     info, w, h, n = web_clip(root)
     frame = int(request["selection"]["frame"])
+    spots = request["selection"].get("points")      # the clicks, when the screen only asks whether someone is there
     check_file("mediapipe/" + kp2d.POSE_MODEL)
     image = video.frame_at(root / "clip.mp4", w, h, frame)
     finder = PoseFinder(num_poses=3)
     try:
-        found = finder.scan(image)
+        found = finder.at(image, [(x * (w - 1), y * (h - 1)) for x, y in spots]) if spots else finder.scan(image)
     finally:
         finder.close()
     found.sort(key=lambda c: -c.score)

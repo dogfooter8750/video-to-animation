@@ -239,5 +239,12 @@
   "contactsShort": "Contacts JSON",
   "downloadAll": "Download all (ZIP)",
   "downloadStage": "Whole stage FBX ({count} people)",
-  "retryFailed": "Rerun only the failed ({n})"
+  "retryFailed": "Rerun only the failed ({n})",
+  "askNobody": "No person was found where you clicked. If you did click a person, you can convert anyway.",
+  "askNobodyPeople": "No person was found at number {list}. If you did click a person, you can convert anyway.",
+  "pickAgain": "Pick again",
+  "convertAnyway": "Convert anyway",
+  "unfoundResult": "Converted without finding a person where you clicked. Check the result carefully before saving.",
+  "unfoundResultPeople": "Number {list}: converted without finding a person where you clicked. Check the result carefully before saving.",
+  "listSeparator": ", "
 }

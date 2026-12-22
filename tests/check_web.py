@@ -34,14 +34,30 @@ def ffmpeg(*args):
                    check=True, timeout=20, env=paths.child_env())
 
 
+# What the person finder sees: by default someone wherever one clicks, so that nothing is asked about.
+EVERYWHERE = [{"box": [0, 0, 1, 1], "point": [.5, .5], "score": .9}]
+LEFT = [{"box": [.05, .1, .35, .9], "point": [.2, .5], "score": .9}]
+
+
 class ScreenBackend(FakeBackend):
     def __init__(self):
         super().__init__(expected=None)
         self.fail_once = False
         self.nobody = False
         self.points = []
+        self.people, self.looks = EVERYWHERE, []      # looks: the frames the finder was asked about
+        self.find_fails = self.find_slow = False
 
     def process(self, stage, folder, run, selection, progress, cancel):
+        if stage == "find":
+            self.looks.append(selection["frame"])
+            if self.find_slow and cancel.wait(40):
+                return                                # the conversion has started without it
+            if self.find_fails:
+                raise sessions.Problem("processing", 503)
+            atomic_json(folder / "find.json", {"frame": selection["frame"], "clip": digest(folder / "clip.mp4"),
+                                               "people": self.people})
+            return
         if stage == "track":
             self.points.append(selection)
             if self.fail_once:
@@ -929,7 +945,8 @@ def check_people(browser, url, movie, width):
 
         # One person still sends the old request. Several send their points, in order.
         spot(page, .3, .5)
-        page.click("#convert")
+        with page.expect_response(re.compile(r"/select$")):   # a clicked spot is looked at first, then sent
+            page.click("#convert")
         wait(page, "#picked")
         name, body = fake.calls[-1]
         assert name == "select" and set(body) == {"frame", "point", "exclude"} and body["exclude"] == [], body
@@ -1064,6 +1081,159 @@ def check_people(browser, url, movie, width):
         context.close()
 
 
+def check_ask(browser, url, movie, backend, width):
+    """A click with no one around it is asked about first; a finder that fails or is slow is not waited for."""
+    ko = width > 700
+    context, page, errors, _ = open_page(browser, url, width, "ko-KR" if ko else "en-US")
+    sent, looked = [], []
+    page.on("request", lambda req: sent.append(req.post_data_json) if req.url.endswith("/select") else None)
+    page.on("request", lambda req: looked.append(req.post_data_json) if req.url.endswith("/find") else None)
+    ask = page.locator("#ask")
+
+    def again(x, y=.5):
+        page.click("#person-step")
+        wait(page, "#target")
+        expect(page.locator("#target")).to_be_focused()
+        spot(page, x, y)
+
+    def converted():
+        page.locator("#kind:enabled").wait_for(state="visible", timeout=35000)
+
+    def asked(button="#convert"):
+        page.click(button)
+        wait(page, "#ask")
+
+    try:
+        backend.people, started_before = LEFT, len(backend.points)
+        pick_file(page, movie)
+        spot(page, .7, .5)
+        asked()
+        expect(page.locator("#ask-text")).to_have_text(
+            "누른 자리에서 사람을 찾지 못했어요. 사람을 눌렀다면 그대로 변환해도 돼요." if ko else
+            "No person was found where you clicked. If you did click a person, you can convert anyway.")
+        expect(page.locator("#ask-again")).to_be_focused()
+        expect(page.locator("#ask-again")).to_have_class(re.compile(r"\bprimary\b"))
+        expect(page.locator("#convert")).to_be_hidden()
+        page.click("#convert-step")                 # the step leads to the question while it stands in for the button
+        expect(page.locator("#ask-again")).to_be_focused()
+        assert not sent and len(backend.points) == started_before
+        # The look before converting says where the clicks are, so that it can stop early.
+        assert len(looked) == 1 and abs(looked[0]["points"][0][0] - .7) < .02, looked
+        all_languages(page, "#selection")
+        page.click("#ask-again")
+        expect(ask).to_be_hidden()
+        assert not pins(page)
+        expect(page.locator("#target")).to_be_focused()
+
+        # Picking another spot answers the question too, and that spot is inside someone: no second question.
+        spot(page, .7, .5)
+        asked()
+        spot(page, .2, .5)
+        expect(ask).to_be_hidden()
+        assert len(pins(page)) == 1
+        page.click("#convert")
+        converted()
+        assert "unfound" not in sent[-1]
+        expect(page.locator("#unfound")).to_be_hidden()
+
+        # Converting anyway starts, and the result says so, also after a reload.
+        again(.7)
+        asked()
+        page.click("#ask-anyway")
+        converted()
+        assert sent[-1]["unfound"] == [1] and abs(sent[-1]["point"][0] - .7) < .02, sent[-1]
+        assert "unfound" not in backend.points[-1]
+        warning = ("누른 자리에서 사람을 찾지 못한 채 변환했어요. 저장 전에 결과를 잘 확인해 주세요." if ko else
+                   "Converted without finding a person where you clicked. Check the result carefully before saving.")
+        expect(page.locator("#unfound")).to_have_text(warning)
+        all_languages(page, "#results")
+        page.reload()
+        converted()
+        expect(page.locator("#unfound")).to_have_text(warning)
+
+        # People taken from the search are not asked about, and the search is not run again for them.
+        page.click("#person-step")
+        wait(page, "#target")
+        page.click("#find")
+        expect(page.locator("#boxes .box")).to_have_count(1)
+        spot(page, .25, .6)
+        page.click("#hide-boxes")
+        looks = len(backend.looks)
+        page.click("#convert")
+        converted()
+        assert len(backend.looks) == looks and "unfound" not in sent[-1]
+
+        # With the search's boxes on screen, a click outside them is asked about without looking again.
+        page.click("#person-step")
+        wait(page, "#target")
+        page.click("#find")
+        expect(page.locator("#boxes .box")).to_have_count(1)
+        looks = len(backend.looks)
+        spot(page, .7, .5)
+        asked()
+        assert len(backend.looks) == looks
+        page.click("#ask-again")
+
+        # A finder that fails starts the conversion as before.
+        backend.find_fails = True
+        page.click("#hide-boxes")
+        spot(page, .7, .5)
+        page.click("#convert")
+        converted()
+        assert "unfound" not in sent[-1]
+        backend.find_fails = False
+
+        # So does one that takes more than twenty seconds. The button says what it is waiting for.
+        backend.find_slow = True
+        again(.7)
+        begin = time.monotonic()
+        page.click("#convert")
+        expect(page.locator("#convert")).to_have_text("사람을 찾는 중…" if ko else "Finding people…")
+        expect(page.locator("#convert")).to_be_disabled()
+        expect(page.locator("#undo")).to_be_disabled()               # nor can the pick it is about be taken away
+        converted()
+        assert 19.5 < time.monotonic() - begin < 35 and "unfound" not in sent[-1]
+        backend.find_slow = False
+
+        # The two second test conversion asks the same question.
+        again(.7)
+        asked("#trial")
+        page.click("#ask-anyway")
+        converted()
+        assert sent[-1]["trial"] is True and sent[-1]["unfound"] == [1], sent[-1]
+        expect(page.locator("#unfound")).to_be_visible()
+
+        # With several people the question names the numbers, and only those are taken back.
+        page.click("#person-step")
+        wait(page, "#target")
+        for x, y in ((.2, .5), (.7, .5), (.85, .8)):
+            spot(page, x, y)
+        asked()
+        expect(page.locator("#ask-text")).to_have_text(
+            "2, 3번 자리에서 사람을 찾지 못했어요. 사람을 눌렀다면 그대로 변환해도 돼요." if ko else
+            "No person was found at number 2, 3. If you did click a person, you can convert anyway.")
+        all_languages(page, "#selection")
+        page.click("#ask-again")
+        assert pins(page) == ["1"]
+        spot(page, .7, .5)
+        asked()
+        job = context.request.get(url + "api/jobs/" + page.url.split("#job=")[1]).json()
+        page.route(re.compile(r".*/select$"), lambda route: route.fulfill(json=job))   # the group steps are not here
+        with page.expect_request(re.compile(r"/select$")) as got:
+            page.click("#ask-anyway")
+        body = got.value.post_data_json
+        assert body["unfound"] == [2] and len(body["points"]) == 2, body
+
+        assert not errors, errors
+        print("A spot with no one is asked about before converting", width, flush=True)
+    except Exception:
+        print("At failure", width, page.locator("body").inner_text()[:900], errors, flush=True)
+        raise
+    finally:
+        backend.people, backend.find_fails, backend.find_slow = EVERYWHERE, False, False
+        context.close()
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="stage-") as name, \
             patch.dict(os.environ, dict(TEMP=name, TMP=name, VTA_HOME=name, VTA_JOBS_DIR=name)):
@@ -1090,6 +1260,10 @@ def main():
                     for width in (1440, 390):
                         check_locales(browser, url, width)
                         workflow(browser, url, movie, backend, width)
+                backend = ScreenBackend()
+                with local_server(root / "ask", movie, backend) as url:
+                    for width in (1440, 390):
+                        check_ask(browser, url, movie, backend, width)
                 with local_server(root / "people", movie, ScreenBackend()) as url:
                     for width in (1440, 390):
                         check_people(browser, url, movie, width)

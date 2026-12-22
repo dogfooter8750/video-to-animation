@@ -100,12 +100,19 @@ class Flow:
             return False
 
     def fail(self, k, exc, frame=None):
+        from ..sessions import missed_at_once
+
         p = self.person(k)
         code = code_of(exc)
+        frame = frame if frame is not None else getattr(exc, "frame", None)
         if code in ("lost", "occluded", "nobody"):
             # What counts is the user's own click, not the point used inside this person's cropped video.
-            code = "nobody" if self.nobody(k) else "lost" if code == "nobody" else code
-        p.update(state="failed", error=code, frame=frame if frame is not None else getattr(exc, "frame", None))
+            if not self.nobody(k):
+                code = "lost" if code == "nobody" else code
+            elif (code == "nobody" or frame is None
+                    or missed_at_once(getattr(exc, "near", None), frame, self.selection["frame"])):
+                code = "nobody"
+        p.update(state="failed", error=code, frame=frame)
         self.save()
 
     def progress(self, default):

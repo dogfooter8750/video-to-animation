@@ -134,6 +134,7 @@ details[open] { flex-basis:100% }
 details[open] p { margin:0 0 8px }
 details button { display:inline-flex }
 .alert { background:#31261e; color:var(--sun); padding:10px 14px; border-radius:var(--radius); font-size:14px }
+#ask { display:grid; gap:10px }
 #fail-info small { flex:1 1 220px }
 #not-ready { width:100%; margin-bottom:12px; text-align:start; border-color:var(--sun) }
 #checks .bad { color:var(--sun) }

@@ -131,6 +131,8 @@ def main():
         run(request, progress, result)
     except FrameIssue as exc:
         result.update(error=exc.reason, frame=exc.frame)
+        if exc.near is not None:
+            result["near"] = exc.near
     except models.PreparationError:
         result.update(error="damaged")
     except Exception as exc:

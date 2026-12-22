@@ -127,11 +127,18 @@
               <small id="find-note" role="status"></small>
             </div>
             <div class="row" id="chips" hidden></div>
-            <div class="row actions">
+            <div class="row actions" id="pick-row">
               <span id="picked" role="status"></span>
               <button id="undo" class="ghost small" data-t="undo"></button>
               <button id="exclude" aria-pressed="false" data-t="exclude"></button>
               <button id="convert" class="primary" data-t="next"></button>
+            </div>
+            <div id="ask" hidden>
+              <div class="alert" id="ask-text" role="alert"></div>
+              <div class="row actions">
+                <button id="ask-again" class="primary" data-t="pickAgain"></button>
+                <button id="ask-anyway" data-t="convertAnyway"></button>
+              </div>
             </div>
             <details id="advanced">
               <summary data-t="advanced"></summary>
@@ -168,6 +175,7 @@
             </div>
           </div>
           <div id="results" class="control" hidden>
+            <div class="alert" id="unfound" role="status" hidden></div>
             <div id="preview-recovery" class="row" hidden>
               <small id="preview-notice" role="status"></small>
               <button id="render" class="small" data-t="retryPreview"></button>

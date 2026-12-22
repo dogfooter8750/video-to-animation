@@ -685,3 +685,45 @@ def test_closing_around_the_handover_does_not_hang_and_leaves_it_interrupted(tmp
         api.call(f"jobs/{key}/resume", {})
         api.wait(key, "done")
 
+
+def test_a_conversion_without_a_person_at_the_click_is_marked(tmp_path, movie):
+    fake = FakeBackend()                                     # it checks that the backend's selection stays as it was
+    with running(tmp_path, fake) as api:
+        key = api.create(movie)
+        route = "jobs/" + key + "/"
+        for bad in ([0], [2], [1, 1], [True], "1", {"1": 1}):
+            api.call(route + "select", PICK | {"unfound": bad}, 400)
+        api.call(route + "select", PICK | {"unfound": [1]})
+        assert api.wait(key, "done")["unfound"] == [1]
+        api.call(route + "select", PICK)
+        assert api.wait(key, "done")["unfound"] == []
+        api.call(route + "select", PICK | {"unfound": [1]})
+        api.wait(key, "done")
+        api.call(route + "range", {"start": .1, "end": .9})
+        assert api.wait(key, "needs_user")["unfound"] == []
+
+
+def test_a_search_left_behind_ends_before_the_clip_is_cut_again(tmp_path, movie):
+    """The page waits twenty seconds for a search and then starts. The two second test replaces the clip the search reads."""
+    looking, told = threading.Event(), []
+
+    class Slow(Busy):
+        def process(self, stage, folder, run, selection, progress, cancel):
+            if stage != "find":
+                return super().process(stage, folder, run, selection, progress, cancel)
+            with (folder / "clip.mp4").open("rb"):
+                looking.set()
+                told.append(cancel.wait(6))
+                time.sleep(.3)                                    # ending the search's own process takes a moment
+
+    with running(tmp_path, Slow()) as api:
+        key = long_job(api, three_seconds(tmp_path, movie))
+        search = threading.Thread(target=api.call, args=(f"jobs/{key}/find", {"frame": 0}, 404))
+        search.start()
+        try:
+            assert looking.wait(5)
+            api.call(f"jobs/{key}/select", TRIAL)
+            assert api.wait(key, "done")["frames"] == 60
+        finally:
+            search.join()
+        assert told == [True] and not api.app.sessions.finding

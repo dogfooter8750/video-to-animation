@@ -3,8 +3,8 @@
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
 import {active, awaitingFirstFrame, canSave, downloadName, foundPeople, groupNeed, groupOf, groupPhases, groupShort, groupStep, maxPeople,
-  modes, palette, personFiles, personWarnings, phases, picks, preferred, rangeInfo, request, screenFor,
-  shorterRange} from "./stage.mjs";
+  modes, nearest, palette, personFiles, personWarnings, phases, picks, preferred, rangeInfo, request, screenFor,
+  shorterRange, unseen} from "./stage.mjs";
 import {createJob, download, jobs, jobPath, json, proxy} from "./intake.js";
 import {Player} from "./player.js";
 import {studio} from "./sample.js";
@@ -19,6 +19,10 @@ let copy, diagnostics, status, job, selection, pendingDelete, timer, found, tabl
 let screen = "opening", view = "", excluding = false, busy = false, generation = 0, errorKey, misses = 0, finding = false;
 let showing = false, noClip = false;
 let sending = null;       // the file being copied: how far it got and the way to stop it
+let asking = null;        // the question before converting: nobody was found at some of the picked spots
+let checking = null;      // the button that is waiting for that look
+const searched = new WeakSet();       // picked points that the search supplied, so someone is there
+const FIND_WAIT = 20000;       // 4 to 9 seconds on a GTX 1660 SUPER PC, more when it is busy
 let ui;
 function t(key, values = {}) {
   const template = ui?.[key] ?? copy?.en?.[key] ?? copy?.ko?.[key];
@@ -27,6 +31,7 @@ function t(key, values = {}) {
 }
 const decimal = value => Number(value.toFixed(3)).toLocaleString($("lang").value,{maximumFractionDigits:3});
 const span = (seconds,frames) => t("selected",{seconds:decimal(seconds), frames});
+const listed = numbers => numbers.join(t("listSeparator"));
 const issueText = issue => t("problemTime",{time:decimal(issue.frame / job.fps), n:issue.frame+1});
 const activeRange = () => rangeInfo(job,$("from").value,$("to").value);
 const changing = () => screen === "selection" && activeRange().changed;
@@ -184,6 +189,7 @@ function showSelection() {
     t("picked",{n:selection.frame+1,count:selection.exclude.length}));
   text("left-tag",count > 1 ? t("peopleSet",{count}) : t(picked ? "personSet" : "original"));
   visible("undo",!!picked);
+  $("undo").disabled = busy;
   pressed("exclude",excluding);
   // Exclusion points belong to a single pick. With several people, remove or add people instead.
   $("exclude").disabled = busy || !picked || count > 1 || selection.exclude.length >= 8;
@@ -206,6 +212,29 @@ function showSelection() {
   visible("unavailable",!job.available);
   player.pins(picked || null);
   player.boxes(selectable ? found : null,picked || null);
+  const asked = asking = question();      // any change of the pick or the range answers it
+  visible("ask",!!asked);
+  visible("pick-row",!asked);
+  if (asked) {
+    visible("trial",false);
+    text("ask-text",selection.points.length > 1 ? t("askNobodyPeople",{list:listed(asked.missing)}) : t("askNobody"));
+  }
+  if (checking === "convert") text("convert",t("finding"));
+  text("trial",t(checking === "trial" ? "finding" : "trial"));
+}
+
+const askKey = () => JSON.stringify([selection?.frame, selection?.points, selection?.exclude]);
+const question = () => asking && screen === "selection" && !changing() && asking.key === askKey() ? asking : null;
+
+// "Pick again" takes back only the spots nobody was found at.
+function pickAgain() {
+  const asked = question();
+  asking = null;
+  if (!asked) return;
+  selection.points = selection.points.filter((_,i) => !asked.missing.includes(i + 1));
+  excluding = false;
+  if (!selection.points.length) clearChoice(true);
+  showError(null);
 }
 
 // Chips and the automatic search share one list of people.
@@ -430,6 +459,9 @@ function results() {
   visible("right-tag",compare);
   text("right-tag",group ? t("stageTag",{count:made}) : t(sticks ? "sticks" : "estimated"));
   review();
+  const unfound = (job?.unfound || []).filter(n => !group || group.people.some(p => p.n === n && p.state === "done"));
+  visible("unfound",!sample && unfound.length > 0);
+  if (unfound.length) text("unfound",group ? t("unfoundResultPeople",{list:listed(unfound)}) : t("unfoundResult"));
   visible("side",!!job?.views.includes("side") && job.views.includes("compare"));
   $("side").disabled = busy;
   pressed("side",side);
@@ -533,6 +565,12 @@ function render() {
 
 function choose(frame, point) {
   if (busy || screen !== "selection" || changing()) return;
+  const asked = question();
+  if (asked) {                             // a click on the picture is already picking again
+    const pin = frame === selection.frame ? nearest(selection.points,point,player.size()) : -1;
+    pickAgain();
+    if (asked.missing.includes(pin + 1)) return render();
+  }
   if (excluding) {
     if (frame !== selection.frame) {
       player.seek(selection.frame);
@@ -556,6 +594,10 @@ function choose(frame, point) {
     if (next.change === "full") {
       showError("peopleMax");
       return;
+    }
+    if (next.change === "add" && found?.frame === frame) {
+      const added = next.points.at(-1);
+      if (found.people.some(person => person.point === added)) searched.add(added);
     }
     selection = next.points.length ? {frame, points:next.points, exclude:[]} : null;
   }
@@ -774,18 +816,45 @@ function start(input) {
   }).then(() => {if (controller.signal.aborted) $("pick").focus()});
 }
 
-function action(name, payload = {}) {
+async function send(name, payload = {}) {
+  const next = await json(jobPath(job,name),payload);
+  player.pause();
+  if (name === "range" || name === "render" || payload.trial) {
+    if (name === "range" || payload.trial) clearChoice();
+    player.reset();
+    view = "";
+    noClip = false;
+  }
+  await accept(next);
+}
+
+const action = (name, payload) => perform(() => send(name,payload));
+
+// The numbers of the picks nobody is found at. It looks once, with the search behind "find people". A search that
+// fails or takes long says nothing, and the conversion starts as it did before there was a question.
+async function unfoundPicks() {
+  const {frame, points} = selection;
+  const clicked = points.map((point,i) => searched.has(point) ? null : i).filter(i => i !== null);
+  if (!clicked.length) return [];
+  let people = found?.frame === frame ? found.people : null;
+  if (!people) {
+    const search = json(jobPath(job,"find"),{frame, points:clicked.map(i => points[i])})   // there first, to be quick
+      .then(data => foundPeople(data,frame).people).catch(() => null);
+    people = await Promise.race([search,new Promise(done => setTimeout(done,FIND_WAIT,null))]);
+  }
+  return people ? unseen(clicked.map(i => points[i]),people).map(k => clicked[k] + 1) : [];
+}
+
+// Asked, not refused: the search can miss someone in an unusual pose.
+function convert(trial) {
   return perform(async () => {
-    const next = await json(jobPath(job,name),payload);
-    player.pause();
-    if (name === "range" || name === "render" || payload.trial) {
-      if (name === "range" || payload.trial) clearChoice();
-      player.reset();
-      view = "";
-      noClip = false;
-    }
-    await accept(next);
-  });
+    checking = trial ? "trial" : "convert";
+    render();
+    let missing;
+    try {missing = await unfoundPicks()} finally {checking = null}
+    if (missing.length) asking = {key:askKey(), missing, trial};
+    else await send("select",request(selection,trial));
+  }).then(() => {if (question()) $("ask-again").focus()});
 }
 
 async function edit(shorten = false) {
@@ -948,7 +1017,14 @@ function bind() {
   };
   $("measure").onclick = $("remeasure").onclick = measure;
   $("space-check").onclick = $("recheck").onclick = recheck;
-  $("trial").onclick = () => action("select",request(selection,true));
+  $("trial").onclick = () => convert(true);
+  $("ask-again").onclick = () => {pickAgain(); render(); $("target").focus()};
+  $("ask-anyway").onclick = () => {
+    const asked = question();
+    if (!asked) return;
+    asking = null;
+    action("select",request(selection,asked.trial,asked.missing));
+  };
   $("find").onclick = findPeople;
   $("hide-boxes").onclick = () => {found = null; render(); $("target").focus()};
   $("scenes").onchange = () => {
@@ -967,7 +1043,7 @@ function bind() {
     render();
     $("target").focus();
   };
-  $("convert").onclick = () => action("select",request(selection));
+  $("convert").onclick = () => convert(false);
   $("stop").onclick = () => action("cancel");
   $("resume").onclick = () => action("resume");
   $("log").onclick = () => perform(() => download(job,"log"));
@@ -981,7 +1057,7 @@ function bind() {
     $("from").focus();
   };
   $("person-step").onclick = () => screen === "selection" && !changing() ? $("target").focus() : edit();
-  $("convert-step").onclick = () => $("convert").focus();
+  $("convert-step").onclick = () => $(question() ? "ask-again" : "convert").focus();
   $("result-step").onclick = () => {
     if (screen === "results") $("sync").focus();
     else perform(() => accept(job));

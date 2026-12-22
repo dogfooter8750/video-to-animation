@@ -8,5 +8,6 @@
 class FrameIssue(Exception):
     """A user-correctable problem at a zero-based frame of the normalized clip."""
 
-    def __init__(self, reason, frame):
+    def __init__(self, reason, frame, near=None):
         self.reason, self.frame = reason, int(frame)
+        self.near = near      # tracking only: frames from the picked frame to the nearest one it lost
