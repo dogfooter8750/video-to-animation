@@ -8,6 +8,8 @@
   "startTime": "Start (s)",
   "endTime": "End (s)",
   "preparing": "Checking the video.",
+  "copying": "Copying the video · {percent}%",
+  "cancel": "Cancel",
   "shorter": "Choose up to 20 seconds or 600 frames, whichever is shorter. At 60 fps the limit is 10 seconds.",
   "again": "Timed out. Prepare the video again.",
   "space": "Free up space in the work folder.",

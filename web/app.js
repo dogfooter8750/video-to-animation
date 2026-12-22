@@ -18,6 +18,7 @@ const panels = ["selection","progress","recover","results"];
 let copy, diagnostics, status, job, selection, pendingDelete, timer, found, tableKey, alerted = "";
 let screen = "opening", view = "", excluding = false, busy = false, generation = 0, errorKey, misses = 0, finding = false;
 let showing = false, noClip = false;
+let sending = null;       // the file being copied: how far it got and the way to stop it
 let ui;
 function t(key, values = {}) {
   const template = ui?.[key] ?? copy?.en?.[key] ?? copy?.ko?.[key];
@@ -526,6 +527,7 @@ function render() {
     visible("left-tag",player.loaded);
     visible("buffer",!player.loaded && !errorKey && screen !== "recover" && !(noClip && screen === "progress"));
   }
+  showCopy();
   deck();
 }
 
@@ -728,14 +730,48 @@ async function perform(action) {
   }
 }
 
+// The words say how far the copy got only after a second, so a short copy does not flash.
+function follow(controller) {
+  const state = sending = {percent:0, shown:false, controller};
+  setTimeout(() => {
+    state.shown = true;
+    if (sending === state) render();
+  },1000);
+  return {signal:controller.signal, progress(sent, total) {
+    if (sending !== state) return;
+    const percent = Math.floor(sent * 100 / total);
+    if (sent >= total) sending = null;
+    else if (percent === state.percent) return;
+    else state.percent = percent;
+    if (state.shown) render();
+  }};
+}
+
+function showCopy() {
+  const words = sending?.shown ? t("copying",{percent:sending.percent}) : "";
+  const note = words || t("preparing");
+  // The note is announced by screen readers, so it is only written when it changes.
+  if ($("buffer-text").textContent !== note) text("buffer-text",note);
+  if (words) text("title",words);
+  visible("cancel",!!words);
+}
+
 function start(input) {
   if (!input || screen !== "opening") return;
+  const controller = new AbortController();
   perform(async () => {
     clearJob();
     screen = "progress";
+    const options = input instanceof File ? follow(controller) : undefined;
     render();
-    await accept(await createJob(input));
-  });
+    try {
+      await accept(await createJob(input,options));
+    } catch (err) {
+      // The cancel button ends the copy. That is not a failure to report.
+      if (!controller.signal.aborted) throw err;
+      screen = "opening";
+    } finally {sending = null}
+  }).then(() => {if (controller.signal.aborted) $("pick").focus()});
 }
 
 function action(name, payload = {}) {
@@ -853,6 +889,7 @@ async function historyList() {
 function bind() {
   $("file").onchange = () => start($("file").files[0]);
   $("pick").onclick = () => $("file").click();
+  $("cancel").onclick = () => sending?.controller.abort();
   $("url-form").onsubmit = e => {e.preventDefault(); start($("link").value.trim())};
   const drop = $("drop");
   drop.ondragover = () => drop.classList.add("over");

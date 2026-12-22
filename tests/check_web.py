@@ -9,6 +9,7 @@ the HTTP tests' FakeBackend are used. No capture or model is needed.
 """
 from contextlib import contextmanager
 import base64
+import json
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
@@ -540,6 +542,118 @@ def check_drop(browser, url, movie):
     print("Drop, pointer selection and missing backend", flush=True)
 
 
+def check_copy(browser, url, movie, app):
+    """A long copy says how far it got and can be cancelled. Nothing half copied stays behind."""
+    words = json.loads((paths.ROOT / "web/locales/ko.json").read_text(encoding="utf-8"))
+    checking = words["preparing"]
+    copying = re.compile(r"^영상을 복사하고 있어요 · \d{1,2}%$")
+    big = movie.with_name("big.mp4")
+    padding = 4 * 1024 ** 2                    # an unused box at the end leaves the video as it was
+    big.write_bytes(movie.read_bytes() + padding.to_bytes(4, "big") + b"free" + bytes(padding - 8))
+    context, page, errors, _ = open_page(browser, url, 390, "ko-KR")
+    sent = []
+    page.on("request", lambda req: sent.append(req.headers) if req.url.endswith("/api/uploads") else None)
+    network = context.new_cdp_session(page)
+    uploads = app.sessions.uploads
+    note, cancel = page.locator("#buffer-text"), page.locator("#cancel")
+
+    def speed(bytes_per_second):
+        network.send("Network.emulateNetworkConditions", {"offline": False, "latency": 0,
+                     "downloadThroughput": -1, "uploadThroughput": bytes_per_second})
+
+    def percent():
+        return int(note.text_content().rsplit(" ", 1)[1].rstrip("%"))
+
+    def started(file):
+        page.set_input_files("#file", str(file))
+
+    try:
+        network.send("Network.enable")
+        speed(512 * 1024)
+        started(big)
+        # For the first second the screen says what it always said, so a short copy does not flash.
+        expect(note).to_have_text(checking)
+        expect(cancel).to_be_hidden()
+        expect(note).to_have_text(copying)
+        expect(page.locator("#title")).to_have_text(copying)
+        expect(cancel).to_have_text("취소")
+        expect(cancel).to_be_enabled()
+        before = percent()
+        page.wait_for_timeout(1500)
+        assert before < percent() < 100, (before, percent())
+        all_languages(page, "#workspace")
+        press(page, "#cancel")
+        wait(page, "#opening")
+        expect(page.locator("#error")).to_be_hidden()
+        expect(page.locator("#pick")).to_be_focused()
+        end = time.monotonic() + 8
+        while (list(uploads.iterdir()) or app.sessions.receiving) and time.monotonic() < end:
+            page.wait_for_timeout(50)
+        assert not list(uploads.iterdir()) and not app.sessions.receiving
+        assert not context.request.get(url + "api/jobs").json()["jobs"]
+
+        # The same file again. Once all of it is sent the words are the old ones and there is nothing to cancel.
+        real = sessions.inspect_video
+
+        def late(*args):
+            time.sleep(2)
+            return real(*args)
+
+        speed(1024 ** 2)
+        with patch.object(sessions, "inspect_video", late):
+            started(big)
+            expect(note).to_have_text(copying)
+            expect(note).to_have_text(checking)
+            expect(cancel).to_be_hidden()
+            expect(page.locator("#target")).to_be_hidden()
+            wait(page, "#target")
+        expect(cancel).to_be_hidden()
+        assert sent and all(h.get("x-vta-request") == "1" and h.get("content-type") == "application/octet-stream"
+                            for h in sent)
+
+        # A short copy never shows the new words.
+        speed(-1)
+        page.click("#home")
+        page.evaluate("""() => {
+            const note = document.getElementById('buffer-text');
+            window.said = [];
+            new MutationObserver(() => window.said.push(note.textContent)).observe(note, {childList: true});
+        }""")
+        started(movie)
+        wait(page, "#target")
+        said = page.evaluate("window.said")
+        assert not [text for text in said if "복사" in text], said
+
+        # The reasons for a refusal and a stopped program are reported as before.
+        def refused(key, file):
+            page.click("#home")
+            wait(page, "#drop")
+            started(file)
+            expect(page.locator("#error")).to_have_text(words[key])
+            expect(page.locator("#opening")).to_be_visible()
+            expect(cancel).to_be_hidden()
+
+        text_file = movie.with_name("note.mp4")
+        text_file.write_text("plain text", encoding="utf-8")
+        refused("format", text_file)
+        huge = movie.with_name("huge.mp4")
+        with huge.open("wb") as out:
+            out.truncate(512 * 1024 ** 2 + 1)
+        refused("limits", huge)
+        page.route("**/api/uploads", lambda route: route.fulfill(
+            status=413, content_type="application/json", body='{"error":"too_large"}'))
+        refused("limits", movie)
+        page.unroute("**/api/uploads")
+        page.route("**/api/uploads", lambda route: route.abort())
+        refused("failed", movie)
+        page.route("**/status.json", lambda route: route.abort())
+        refused("offline", movie)
+        assert not errors, errors
+        print("A long copy shows its progress and can be cancelled; refusals read as before", flush=True)
+    finally:
+        context.close()
+
+
 GIB = 1024 ** 3
 POINTS = [[.2, .5], [.5, .5], [.8, .5]]
 WARNINGS = [{"kind": "swap", "person": 1, "start": 1, "end": 4}, {"kind": "filled", "person": 3, "start": 5, "end": 8}]
@@ -981,6 +1095,8 @@ def main():
                         check_people(browser, url, movie, width)
                 with local_server(root / "local", movie, None) as url:
                     check_drop(browser, url, movie)
+                with local_server(root / "copy", movie, ScreenBackend(), apps=apps) as url:
+                    check_copy(browser, url, movie, apps[-1])
                 backend = ScreenBackend()
                 with local_server(root / "stopped", movie, backend, apps=apps) as url:
                     check_stopped(browser, url, movie, backend, apps[-1])

@@ -81,7 +81,10 @@
             </button>
             <span id="left-tag" class="tag"></span>
             <span id="right-tag" class="tag" hidden></span>
-            <span id="buffer" role="status" data-t="preparing"></span>
+            <div id="buffer">
+              <span id="buffer-text" role="status" data-t="preparing"></span>
+              <button id="cancel" class="small" type="button" data-t="cancel" hidden></button>
+            </div>
           </div>
           <div id="transport" class="row" hidden>
             <button class="ghost small" id="play" data-label="play"></button>

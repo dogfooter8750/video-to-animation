@@ -6,8 +6,10 @@
 from contextlib import contextmanager
 import http.client
 import json
+import os
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -488,6 +490,37 @@ def test_a_slow_copy_from_this_pc_is_not_cut_off(tmp_path, movie):
             assert conn.getresponse().status == 201
         finally:
             conn.close()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_an_upload_broken_off_midway_leaves_nothing_behind(tmp_path, movie, reset):
+    # The cancel button closes the connection in the middle of a copy.
+    with running(tmp_path) as api:
+        conn = http.client.HTTPConnection(api.app.address, timeout=10)
+        try:
+            conn.putrequest("POST", "/api/uploads", skip_accept_encoding=True)
+            for name, value in (("Origin", "http://" + api.app.address), ("X-VTA-Request", "1"),
+                                ("Content-Type", "application/octet-stream"), ("Content-Length", str(len(movie)))):
+                conn.putheader(name, value)
+            conn.endheaders()
+            conn.send(movie[:100])
+            uploads = api.app.sessions.uploads
+            end = time.monotonic() + 8
+            while not list(uploads.glob("*/stream.part")) and time.monotonic() < end:
+                time.sleep(.02)
+            assert list(uploads.glob("*/stream.part"))
+            if reset:
+                # Close with a reset instead of a polite end, as a browser that aborts may do.
+                size = "HH" if os.name == "nt" else "ii"
+                conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack(size, 1, 0))
+        finally:
+            conn.close()
+        end = time.monotonic() + 8
+        while (list(uploads.iterdir()) or api.app.sessions.receiving) and time.monotonic() < end:
+            time.sleep(.02)
+        assert not list(uploads.iterdir()) and not api.app.sessions.receiving
+        # Its place among the two uploads at a time is free again.
+        api.call("uploads", movie, 201)
 
 
 def test_the_check_gets_time_in_proportion_to_the_video(monkeypatch):

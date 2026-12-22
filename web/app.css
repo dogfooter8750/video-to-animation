@@ -86,7 +86,7 @@ h2 { font-size:17px; line-height:1.42 }
 #screen { position:relative; flex:1; min-height:220px; width:100%; display:grid; place-items:center; overflow:hidden; border-radius:var(--radius) }
 #video,#demo,#target { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; margin:auto }
 #demo { gap:6px }
-#buffer { text-align:center; background:var(--paper); border-radius:6px; padding:12px 20px; z-index:2 }
+#buffer { display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; background:var(--paper); border-radius:6px; padding:12px 20px; z-index:2 }
 .tag { position:absolute; top:11px; left:12px; pointer-events:none; background:#0e161fe6; color:white; border-radius:6px; font-size:13px; padding:6px 10px }
 .tag::before { content:""; background:var(--good); width:7px; height:7px; border-radius:50% }
 #right-tag { left:calc(50% + 12px) }
