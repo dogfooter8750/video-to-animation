@@ -43,7 +43,7 @@ const player = new Player(t, choose, fail);
 function fail(err) {
   showError(({range:"shorter",expired:"again",disk:"space",too_large:"limits",duration:"limits",
     tools:"tools",url:"direct",address:"direct",playlist:"direct",timeout:"again",network:"direct",
-    rate:"rate",busy:"busy",preview:"previewError",unverified:"unverified",missing:"missing",connect:"connect",
+    rate:"rate",busy:"busy",state:"busy",preview:"previewError",unverified:"unverified",missing:"missing",connect:"connect",
     backend_unavailable:"unavailable",fullscreen:"fullError",rights:"rightsHelp",
     unavailable:"unverified",format:"format",video:"format",codec:"codec",dimensions:"dimensions",
     fps:"fps",still:"still",page:"page",offline:"offline",

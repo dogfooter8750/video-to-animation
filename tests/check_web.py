@@ -524,6 +524,33 @@ def check_status_reads(browser, url, movie, backend, app):
         context.close()
 
 
+def check_tabs(browser, url, movie, backend):
+    """One video open in two tabs. Starting it in the second while the first converts says to wait, and then it starts."""
+    context, first, _, _ = open_page(browser, url, 390, "ko-KR")
+    backend.hold.set()
+    try:
+        pick_file(first, movie)
+        first.click("#target")
+        second = context.new_page()
+        second.goto(first.url)                        # the address names the job
+        wait(second, "#target")
+        second.click("#target")
+        first.click("#convert")
+        wait(first, "#stop:enabled")
+        second.click("#convert")
+        expect(second.locator("#error")).to_have_text("다른 작업을 마친 뒤 다시 시도해 주세요.")
+        layout(second, "#selection")
+        backend.hold.clear()
+        wait(first, "#kind:enabled")
+        second.click("#convert")
+        wait(second, "#kind:enabled")
+        expect(second.locator("#error")).to_be_hidden()
+        print("The same video in two tabs", flush=True)
+    finally:
+        backend.hold.clear()
+        context.close()
+
+
 # Drags a file over an element and drops it. True when the page cancelled both, so the browser does nothing.
 DROP = """([encoded, selector])=>{
     const data = new DataTransfer();
@@ -1295,6 +1322,7 @@ def main():
                 backend = ScreenBackend()
                 with local_server(root / "opened", movie, backend) as url:
                     check_late(browser, url, movie)
+                    check_tabs(browser, url, movie, backend)
                 backend = ScreenBackend()
                 with local_server(root / "jobs", movie, backend) as url:
                     for width in (1440, 390):
