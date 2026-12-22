@@ -4,8 +4,10 @@
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """No Internet access, login, credentials or external servers."""
 from email.message import Message
+import http.client
 import io
 import socket
+import ssl
 import threading
 import time
 
@@ -189,3 +191,46 @@ def test_timeout_and_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(tx, "remaining", lambda path: 0)
     with pytest.raises(tx.Problem, match="disk"):
         tx.transfer(io.BytesIO(b"x"), tmp_path / "missing", 1, tx.Limits(), time.monotonic() + 1, threading.Event())
+
+
+@pytest.mark.parametrize("where", ["name", "connect", "certificate", "reply"])
+def test_a_site_that_cannot_be_reached_is_named_as_such(monkeypatch, tmp_path, where):
+    failure = {"name": socket.gaierror, "connect": TimeoutError, "certificate": ssl.SSLCertVerificationError,
+               "reply": http.client.RemoteDisconnected}[where]
+
+    def fail(*args, **kwargs):
+        raise failure("no")
+
+    class Endpoint:
+        sock = None
+
+        def __init__(self, host, address, deadline):
+            pass
+
+        connect = fail if where in ("connect", "certificate") else lambda self: None
+        getresponse = fail if where == "reply" else lambda self: None
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def close(self):
+            pass
+
+    if where == "name":
+        monkeypatch.setattr(socket, "getaddrinfo", fail)
+    else:
+        monkeypatch.setattr(tx, "resolve", lambda host, deadline: host)
+        monkeypatch.setattr(tx, "PinnedHTTPS", Endpoint)
+    with pytest.raises(tx.Problem) as caught:
+        tx.Downloader(tx.Limits()).fetch("https://films.example.org/video", tmp_path / "part", threading.Event())
+    assert caught.value.code == "connect" and not list(tmp_path.iterdir())
+
+
+def test_a_site_that_answers_with_an_error_was_reached(https, tmp_path):
+    responses, _ = https
+    response = Response(b"no")
+    response.status = 404
+    responses.append(response)
+    with pytest.raises(tx.Problem) as caught:
+        tx.Downloader(tx.Limits()).fetch("https://example.org/gone", tmp_path / "part", threading.Event())
+    assert caught.value.code == "network"

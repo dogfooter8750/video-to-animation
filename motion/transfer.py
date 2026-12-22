@@ -154,9 +154,10 @@ def resolve(host, deadline):
     try:
         records = answers.get(timeout=min(10, left(deadline)))
     except queue.Empty:
-        raise Problem("timeout", 408) from None
+        left(deadline)
+        raise Problem("connect", 502) from None
     if not records:
-        raise Problem("network", 502)
+        raise Problem("connect", 502)
     for family, _, _, _, addr in records:
         if family not in (socket.AF_INET, socket.AF_INET6) or addr[1] != 443:
             raise Problem("address")
@@ -235,14 +236,20 @@ class Downloader:
                 connection = PinnedHTTPS(host, resolve(host, deadline), deadline)
                 timer = None
                 try:
-                    connection.connect()
-                    # Covers slow response headers as well as trickled body bytes.
-                    timer = threading.Timer(left(deadline), interrupt, args=(connection.sock,))
-                    timer.daemon = True
-                    timer.start()
-                    connection.request("GET", resource, headers={"Accept": "video/*, application/octet-stream",
-                                                                "Accept-Encoding": "identity", "Connection": "close"})
-                    with connection.getresponse() as response:
+                    try:
+                        connection.connect()
+                        # Covers slow response headers as well as trickled body bytes.
+                        timer = threading.Timer(left(deadline), interrupt, args=(connection.sock,))
+                        timer.daemon = True
+                        timer.start()
+                        connection.request("GET", resource, headers={
+                            "Accept": "video/*, application/octet-stream", "Accept-Encoding": "identity",
+                            "Connection": "close"})
+                        answer = connection.getresponse()
+                    except (http.client.HTTPException, OSError):
+                        left(deadline)          # the whole time running out stays "timeout"
+                        raise Problem("connect", 502) from None
+                    with answer as response:
                         if response.status in (301, 302, 303, 307, 308):
                             locations = response.headers.get_all("Location", [])
                             if (hop == self.limits.redirects or len(locations) != 1 or not locations[0]

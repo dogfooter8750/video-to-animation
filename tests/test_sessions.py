@@ -727,3 +727,48 @@ def test_a_search_left_behind_ends_before_the_clip_is_cut_again(tmp_path, movie)
         finally:
             search.join()
         assert told == [True] and not api.app.sessions.finding
+
+
+@pytest.mark.parametrize("name,codecs", [
+    ("long-sound.mkv", ["-c:v", "libx264", "-c:a", "aac"]),
+    ("streamed.mkv", ["-c:v", "libx264", "-c:a", "aac"]),
+    ("long-sound.webm", ["-c:v", "libvpx", "-c:a", "libopus"]),
+    ("long-sound.mp4", ["-c:v", "libx264", "-c:a", "aac"]),
+])
+def test_sound_that_outlasts_the_picture_does_not_count(tmp_path, movie, name, codecs):
+    path, tool = tmp_path / name, [find_media_tool("ffmpeg"), "-nostdin", "-v", "error"]
+    run = dict(env=paths.child_env(), check=True, timeout=30, stdout=subprocess.PIPE)
+    subprocess.run([*tool, "-f", "lavfi", "-i", "testsrc2=s=192x108:r=30:d=1", "-f", "lavfi", "-i", "sine=d=3",
+                    *codecs, str(path)], **run)
+    if name == "streamed.mkv":        # copied through a pipe, the file keeps its length and the picture loses its label
+        path.write_bytes(subprocess.run([*tool, "-i", str(path), "-c", "copy", "-f", "matroska", "pipe:1"], **run).stdout)
+    assert inspect_video(path, transfer.Limits(), threading.Event())["seconds"] == pytest.approx(1, abs=.05)
+    # The five minute limit is about the picture too: three seconds of sound do not count against two.
+    assert inspect_video(path, transfer.Limits(source_seconds=2), threading.Event())["seconds"] == pytest.approx(1, abs=.05)
+    with pytest.raises(transfer.Problem, match="duration"):
+        inspect_video(path, transfer.Limits(source_seconds=.5), threading.Event())
+    with running(tmp_path) as api:
+        api.create(path.read_bytes())                        # a range is cut from it like from any other video
+
+
+def test_a_picture_that_says_it_is_too_long_is_not_decoded(tmp_path, movie, monkeypatch):
+    """Going through five minutes of a long recording only to refuse it takes a minute or more."""
+    (tmp_path / "one.mp4").write_bytes(movie)
+    path, tool = tmp_path / "recording.mkv", web_media.media
+    subprocess.run([find_media_tool("ffmpeg"), "-nostdin", "-v", "error", "-i", str(tmp_path / "one.mp4"),
+                    "-c", "copy", str(path)], env=paths.child_env(), check=True, timeout=20)
+
+    def media(name, *args, **kwargs):
+        assert name == "ffprobe", "decoded"
+        return tool(name, *args, **kwargs)
+
+    monkeypatch.setattr(web_media, "media", media)
+    with pytest.raises(transfer.Problem, match="duration"):
+        inspect_video(path, transfer.Limits(source_seconds=.5), threading.Event())
+
+
+def test_an_unreachable_address_has_its_own_message():
+    assert 'connect:"connect"' in (paths.ROOT / "web/app.js").read_text(encoding="utf-8")
+    for language in ("ko", "en", "ja", "zh-Hant"):
+        words = json.loads((paths.ROOT / f"web/locales/{language}.json").read_text(encoding="utf-8"))
+        assert words.get("connect") and words["connect"] != words["direct"], language

@@ -246,5 +246,6 @@
   "convertAnyway": "このまま変換",
   "unfoundResult": "クリックした場所で人が見つからないまま変換しました。保存前に結果をよく確認してください。",
   "unfoundResultPeople": "{list}番は、クリックした場所で人が見つからないまま変換しました。保存前に結果をよく確認してください。",
-  "listSeparator": "、"
+  "listSeparator": "、",
+  "connect": "このURLのサイトに接続できませんでした。インターネット接続とURLを確認してください。"
 }

@@ -99,6 +99,8 @@ def local_server(root, movie, backend, free=None, apps=None):
               "models": {}, "checks": {"models":False, "ffmpeg":True, "cuda_body":None}}
 
     def fake_url(self, url, path, stop):
+        if url == "https://nowhere.example.org/movie":
+            raise transfer.Problem("connect", 502)
         if url != "https://example.org/movie":
             raise transfer.Problem("url")
         return path.write_bytes(movie.read_bytes())
@@ -1081,6 +1083,22 @@ def check_people(browser, url, movie, width):
         context.close()
 
 
+def check_unreachable(browser, url):
+    """An address whose site cannot be reached is not told to use HTTPS."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    try:
+        page.fill("#link", "https://nowhere.example.org/movie")
+        page.click("#fetchLink")
+        expect(page.locator("#error")).to_have_text("이 주소의 사이트에 연결하지 못했어요. 인터넷 연결과 주소를 확인해 주세요.")
+        page.select_option("#lang", "en")
+        expect(page.locator("#error")).to_have_text(
+            "Couldn't connect to that site. Check your internet connection and the address.")
+        assert not errors, errors
+        print("A site that cannot be reached is named", flush=True)
+    finally:
+        context.close()
+
+
 def check_ask(browser, url, movie, backend, width):
     """A click with no one around it is asked about first; a finder that fails or is slow is not waited for."""
     ko = width > 700
@@ -1269,6 +1287,7 @@ def main():
                         check_people(browser, url, movie, width)
                 with local_server(root / "local", movie, None) as url:
                     check_drop(browser, url, movie)
+                    check_unreachable(browser, url)
                 with local_server(root / "copy", movie, ScreenBackend(), apps=apps) as url:
                     check_copy(browser, url, movie, apps[-1])
                 backend = ScreenBackend()

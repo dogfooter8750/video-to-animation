@@ -246,5 +246,6 @@
   "convertAnyway": "直接轉換",
   "unfoundResult": "沒有在點選的位置找到人物就轉換了。儲存前請仔細檢查結果。",
   "unfoundResultPeople": "{list} 號沒有在點選的位置找到人物就轉換了。儲存前請仔細檢查結果。",
-  "listSeparator": "、"
+  "listSeparator": "、",
+  "connect": "無法連上該網址的網站。請檢查網路連線和網址。"
 }

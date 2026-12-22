@@ -246,5 +246,6 @@
   "convertAnyway": "Convert anyway",
   "unfoundResult": "Converted without finding a person where you clicked. Check the result carefully before saving.",
   "unfoundResultPeople": "Number {list}: converted without finding a person where you clicked. Check the result carefully before saving.",
-  "listSeparator": ", "
+  "listSeparator": ", ",
+  "connect": "Couldn't connect to that site. Check your internet connection and the address."
 }

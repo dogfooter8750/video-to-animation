@@ -246,5 +246,6 @@
   "convertAnyway": "그대로 변환",
   "unfoundResult": "누른 자리에서 사람을 찾지 못한 채 변환했어요. 저장 전에 결과를 잘 확인해 주세요.",
   "unfoundResultPeople": "{list}번은 누른 자리에서 사람을 찾지 못한 채 변환했어요. 저장 전에 결과를 잘 확인해 주세요.",
-  "listSeparator": ", "
+  "listSeparator": ", ",
+  "connect": "이 주소의 사이트에 연결하지 못했어요. 인터넷 연결과 주소를 확인해 주세요."
 }

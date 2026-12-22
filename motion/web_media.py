@@ -81,10 +81,19 @@ def source_args(path):
             "-max_alloc", str(256 * MIB), "-threads", "2", *fmt, "-i", str(path)]
 
 
+def labelled(stream):
+    """The length an MKV or WebM writes on its picture as text, in seconds. 0 without one."""
+    try:
+        hours, minutes, seconds = stream["tags"]["DURATION"].split(":")
+        return 3600 * int(hours) + 60 * int(minutes) + float(seconds)
+    except (KeyError, ValueError):
+        return 0
+
+
 def probe(path, deadline, cancel, limits, *, count=False):
     args = ["-select_streams", "V:0", "-show_entries",
             "stream=width,height,codec_name,avg_frame_rate,r_frame_rate,duration,nb_read_frames:"
-            "stream_side_data=rotation:format=duration", "-of", "json"]
+            "stream_tags=DURATION:stream_side_data=rotation:format=duration", "-of", "json"]
     if count:
         args.append("-count_frames")
     raw = media("ffprobe", [*args, *source_args(path)], deadline, cancel)
@@ -101,15 +110,20 @@ def probe(path, deadline, cancel, limits, *, count=False):
                 width, height = height, width
                 break
         rates = [stream.get(k) for k in ("avg_frame_rate", "r_frame_rate")]
+        # MKV and WebM often give only the length of the whole file, which longer sound stretches.
+        own = stream.get("duration") not in (None, "N/A")
         fps = Fraction(next(v for v in rates if v and v != "0/0")).limit_denominator(1001)
         durations = [float(v) for v in (stream.get("duration"), info.get("format", {}).get("duration"))
                      if v not in (None, "N/A")]
         if not 1 <= fps <= 240:
             raise Problem("fps", 422)
-        if not durations or not all(0 < d <= limits.source_seconds for d in durations):
+        if not durations or durations[0] <= 0 or (
+                durations[0] > limits.source_seconds and (own or labelled(stream) > limits.source_seconds)):
             raise Problem("duration", 422)
         data = {"width": width, "height": height, "seconds": durations[0], "fps": float(fps),
                 "rate": str(fps), "sha256": digest(path)}
+        if not own:
+            data["whole"] = True
         if count:
             data["frames"] = int(stream["nb_read_frames"])
         return data
@@ -120,8 +134,9 @@ def probe(path, deadline, cancel, limits, *, count=False):
 def inspect_video(path, limits, cancel):
     deadline = time.monotonic() + limits.probe_timeout
     meta = probe(path, deadline, cancel, limits)
+    whole = meta.pop("whole", False)      # then the picture's length is the one that comes out of decoding it
     # Decoding takes longer the longer the video is, so it gets time in proportion.
-    deadline = time.monotonic() + limits.probe_timeout + 4 * meta["seconds"]
+    deadline = time.monotonic() + limits.probe_timeout + 4 * min(meta["seconds"], limits.source_seconds)
     # Decode the selected stream. Reject lying metadata and still image containers.
     out = media("ffmpeg", ["-nostdin", "-xerror", "-nostats", "-progress", "pipe:1",
                            *source_args(path), "-map", "0:V:0", "-an", "-sn", "-dn",
@@ -135,15 +150,17 @@ def inspect_video(path, limits, cancel):
         frames = int(stats["frame"])
     except (KeyError, ValueError):
         raise Problem("video", 422) from None
+    # A picture can be shorter than its file, never longer. A length of its own has to match what decodes.
+    off = seconds - meta["seconds"] if whole else abs(seconds - meta["seconds"])
     if (not 2 <= frames <= 240 * limits.source_seconds or not 0 < seconds <= limits.source_seconds + .01
-            or abs(seconds - meta["seconds"]) > max(.5, 2 / meta["fps"])):
+            or off > max(.5, 2 / meta["fps"])):
         raise Problem("duration", 422)
     # Some FFmpeg versions report the last frame's start in out_time_us.
     # Keep that frame only when the decoded count and rate confirm the duration.
     if (abs(seconds - (frames - 1) / meta["fps"]) <= .001
-            and abs(meta["seconds"] - frames / meta["fps"]) <= .001):
-        seconds = meta["seconds"]
-    meta["seconds"] = min(meta["seconds"], seconds)
+            and (whole or abs(meta["seconds"] - frames / meta["fps"]) <= .001)):
+        seconds = frames / meta["fps"] if whole else meta["seconds"]
+    meta["seconds"] = seconds if whole else min(meta["seconds"], seconds)
     return meta
 
 

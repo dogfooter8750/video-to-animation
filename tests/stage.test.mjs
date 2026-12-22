@@ -262,7 +262,7 @@ test("the question about an empty spot and its warning are written in every lang
   for (const code of ["ko", "en", "ja", "zh-Hant"]) {
     const words = JSON.parse(await readFile(new URL("../web/locales/" + code + ".json", import.meta.url), "utf8"));
     for (const key of ["askNobody", "askNobodyPeople", "pickAgain", "convertAnyway", "unfoundResult",
-      "unfoundResultPeople", "listSeparator"]) assert.ok(words[key], code + " " + key);
+      "unfoundResultPeople", "listSeparator", "connect"]) assert.ok(words[key], code + " " + key);
     for (const key of ["askNobodyPeople", "unfoundResultPeople"]) assert.match(words[key], /\{list\}/, code + " " + key);
   }
 });
