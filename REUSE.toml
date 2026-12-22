@@ -27,3 +27,17 @@ path = [
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 dogfooter and contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# Result videos for the project page. They are not under the AGPL or GPL: each keeps the license
+# of its source video. Sources and changes are listed in CREDITS.md.
+[[annotations]]
+path = ["docs/media/tricking.mp4", "docs/media/tricking.webp"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Kixxx (Wikimedia Commons)", "2026 dogfooter and contributors"]
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = ["docs/media/bigstar-group.mp4", "docs/media/bigstar-group.webp"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Brave Entertainment", "2026 dogfooter and contributors"]
+SPDX-License-Identifier = "CC-BY-3.0"

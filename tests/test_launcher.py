@@ -155,8 +155,10 @@ def test_loopback_status_legal_files_and_source(monkeypatch):
             code, headers, body = request("/source.zip")
             assert code == 200 and headers["Content-Type"] == "application/zip"
             with zipfile.ZipFile(io.BytesIO(body)) as package:
-                assert set(package.namelist()) == set(gate.manifest()) | {gate.RECORD}
-                assert all(package.read(name) == (paths.ROOT / name).read_bytes() for name in package.namelist())
+                sources = {name: digest for name, digest in gate.manifest().items() if not gate.is_media(name)}
+                assert set(package.namelist()) == set(sources) | {gate.RECORD}
+                assert package.read(gate.RECORD) == gate.canonical(sources)
+                assert all(package.read(name) == (paths.ROOT / name).read_bytes() for name in sources)
 
             def stale():
                 raise ValueError()

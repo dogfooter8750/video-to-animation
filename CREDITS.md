@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 dogfooter and contributors -->
+<!-- AGPL section 7(b) attribution applies. See NOTICE. -->
+# 결과 영상 출처 / Video credits
+
+`docs/media/`의 MP4와 움직이는 그림(WebP)은 이 저장소의 AGPL · GPL 대상이 아닙니다. 편마다 원본 영상의 라이선스를 따르며 [REUSE.toml](REUSE.toml)에도 적었습니다. 원본 영상 파일은 저장소에 넣지 않았습니다. 안무 권리와 출연자 동의는 확인하지 않았습니다.
+
+The files in `docs/media/` are not covered by the AGPL or GPL of this repository; each keeps the license of its source video. Choreography rights and performer consent have not been verified.
+
+## 트릭킹 / Tricking
+
+- 파일: [docs/media/tricking.mp4](docs/media/tricking.mp4), [docs/media/tricking.webp](docs/media/tricking.webp)
+- 제목: TPowell tricking
+- 올린 사람: Kixxx (Wikimedia Commons, 본인 촬영으로 표시)
+- 원본: https://commons.wikimedia.org/wiki/File:TPowell_tricking.ogv
+- 라이선스: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) ([본문](LICENSES/CC0-1.0.txt))
+- 바꾼 점: 0.4~5.4초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 이 도구가 만든 동작을 입힌 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다. 움직이는 그림은 초당 20장입니다.
+
+## BIGSTAR 다섯 명 / Five people
+
+- 파일: [docs/media/bigstar-group.mp4](docs/media/bigstar-group.mp4), [docs/media/bigstar-group.webp](docs/media/bigstar-group.webp)
+- 제목: 달빛소나타 안무 연습 영상 - 빅스타 / Full moon shine Dance Practice - BIGSTAR
+- 올린 사람: Brave Entertainment (YouTube)
+- 원본: https://www.youtube.com/watch?v=T4vr8mA4hoY
+- 라이선스: [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) ([본문](LICENSES/CC-BY-3.0.txt)). YouTube의 "크리에이티브 커먼즈 저작자 표시 라이선스(재사용 허용)" 표시를 따랐습니다. 영상은 2015년에 올라왔습니다.
+- 바꾼 점: 45.38~52.92초를 잘랐고 소리를 뺐습니다. 왼쪽에 원본, 오른쪽에 이 도구의 여러 명 변환이 만든 다섯 마네킹 무대를 놓고 크기를 줄였습니다. 움직이는 그림은 초당 15장입니다.

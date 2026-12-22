@@ -7,6 +7,28 @@
 
 A local tool that reads the motion of one person, or of several people in the same clip (up to 9), and turns it into humanoid FBX files: one pair per person, plus one stage FBX that keeps their original formation.
 
+## 결과 영상 / Results
+
+왼쪽이 넣은 영상, 오른쪽이 이 도구가 만든 동작을 입힌 기본 마네킹입니다. 그림을 누르면 MP4 파일로 갑니다. 출처와 라이선스는 [CREDITS.md](CREDITS.md)에 적었습니다.
+
+Left: the input clip. Right: the default mannequin with the motion this tool made. See [CREDITS.md](CREDITS.md).
+
+[![트릭킹하는 사람과 같은 동작의 마네킹](docs/media/tricking.webp)](docs/media/tricking.mp4)
+
+### 다섯 명 / Five people
+
+[![다섯 명의 안무 연습과 다섯 마네킹](docs/media/bigstar-group.webp)](docs/media/bigstar-group.mp4)
+
+원본: ["달빛소나타 안무 연습 영상 - 빅스타"](https://www.youtube.com/watch?v=T4vr8mA4hoY) · Brave Entertainment · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · 소리를 빼고 구간을 잘라 마네킹 영상을 옆에 붙였습니다.
+
+### 잘 안 되는 것 / Limits
+
+- 짧게 뛰는 동작은 높이가 눌립니다.
+- 빠르게 도는 동작에서는 따라가던 사람을 놓칠 수 있습니다.
+- 변환에는 시간이 걸립니다. GTX 1660 SUPER(6 GiB) · Windows에서, 이 PC를 다른 작업과 나눠 쓰며 트릭킹 5초(300프레임)에 14분 33초, 다섯 명 7.5초(226프레임)에 계산만 약 60분이 걸렸습니다.
+
+Short jumps come out flatter and fast spins can lose the person. Measured on a shared GTX 1660 SUPER: 14 min 33 s for a 5 s clip, about 60 min of computing for five people and 7.5 s.
+
 ## 영상 준비와 저장 위치
 
 **파일 선택**으로 영상을 열거나 화면에 끌어 놓으면 이 PC의 작업 폴더에 사본을 저장합니다. **주소로 받기**를 누르면 해당 사이트와 이동한 대상에 이 PC에서 직접 요청합니다. 다운로드와 이용이 허용된 영상만 사용하세요. 사이트 주소, 재생목록, 로그인이 필요한 페이지는 지원하지 않습니다.

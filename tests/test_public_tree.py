@@ -76,9 +76,12 @@ def test_project_license_coverage():
     names = set(gate.manifest()) | {gate.RECORD}
     names -= {"LICENSE", "LICENSES/GPL-3.0-or-later.txt", "LICENSES/Apache-2.0.txt", "NOTICE",
               "LICENSES/AGPL-3.0-or-later.txt"}
+    # License texts and result videos are covered by their own license files and test_showcase.py.
+    names = {n for n in names if not n.startswith(("LICENSES/", "docs/media/"))}
     assert (gate.ROOT / "LICENSES/AGPL-3.0-or-later.txt").read_bytes() == (gate.ROOT / "LICENSE").read_bytes()
     with (gate.ROOT / "REUSE.toml").open("rb") as file:
-        annotation, = tomllib.load(file)["annotations"]
+        annotation, *videos = tomllib.load(file)["annotations"]
+    assert all(name.startswith("docs/media/") for video in videos for name in video["path"])
     assert annotation["SPDX-License-Identifier"] == "AGPL-3.0-or-later"
     assert annotation["SPDX-FileCopyrightText"] == "2026 dogfooter and contributors"
     external_headers = set(annotation["path"])

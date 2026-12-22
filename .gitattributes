@@ -4,3 +4,5 @@
 * text=auto eol=lf
 *.fbx binary
 *.blend binary
+*.mp4 binary
+*.webp binary

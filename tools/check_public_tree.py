@@ -18,6 +18,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 RECORD = "tools/public-files.json"
 BINARY = {"assets/mannequin/mannequin.blend": b"BLENDER", "assets/mannequin/mannequin.fbx": b"Kaydara FBX Binary"}
+# Result videos for the project page. They keep their source licenses and stay out of the source zip.
+MEDIA = re.compile(r"docs/media/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:mp4|webp)")
+PICTURE_LIMIT, MEDIA_LIMIT = 5_000_000, 25_000_000
+# Allowed children of the MP4 boxes that can describe the movie, such as the encoder name.
+MOVIE_BOXES = {b"moov": {b"mvhd", b"trak", b"udta"}, b"udta": {b"meta"}, b"meta": {b"hdlr", b"ilst"},
+               b"ilst": {b"\xa9too"}}
 EMAIL = re.compile(r"[\w.!#$%&'*+/=?^{}|~-]+@[\w.-]+\.[A-Za-z]{2,}", re.ASCII)
 # Public send-only address of the assistant co-author trailer in commit messages.
 PUBLIC_EMAILS = {"noreply" + "@anthropic.com"}
@@ -57,8 +63,78 @@ def findings(text: str) -> set[str]:
     return issues
 
 
+def is_media(name: str) -> bool:
+    return MEDIA.fullmatch(name) is not None
+
+
+def boxes(data, start, end):
+    while start < end:
+        size, kind, head = int.from_bytes(data[start:start + 4], "big"), data[start + 4:start + 8], 8
+        if size == 1:
+            size, head = int.from_bytes(data[start + 8:start + 16], "big"), 16
+        if size < head or start + size > end:
+            raise ValueError("box")
+        yield kind, start + head, start + size
+        start += size
+
+
+def mp4_texts(data):
+    """Refuse unexpected containers and tags. Return the text worth scanning."""
+    def movie(kind, start, end):
+        if kind in MOVIE_BOXES:
+            for child, body, stop in boxes(data, start + (4 if kind == b"meta" else 0), end):
+                if child not in MOVIE_BOXES[kind]:
+                    raise ValueError("tag")
+                movie(child, body, stop)
+        elif kind in (b"trak", b"mdia", b"minf", b"stbl"):
+            for child, body, stop in boxes(data, start, end):
+                if child in (b"udta", b"meta", b"uuid"):
+                    raise ValueError("tag")
+                movie(child, body, stop)
+
+    top = list(boxes(data, 0, len(data)))
+    kinds = [kind for kind, _, _ in top]
+    if kinds[:1] != [b"ftyp"] or set(kinds) - {b"ftyp", b"moov", b"mdat", b"free"} or kinds.count(b"moov") != 1:
+        raise ValueError("layout")
+    texts = []
+    for kind, body, stop in top:
+        if kind == b"moov":
+            movie(kind, body, stop)
+        # Compressed picture data holds short printable runs by chance, so require long ones there.
+        shortest = 32 if kind == b"mdat" else 4
+        texts += [m.group().decode("ascii") for m in re.finditer(rb"[\x20-\x7e]{%d,}" % shortest, data[body:stop])]
+    return texts
+
+
+def webp_texts(data):
+    """Refuse metadata chunks (EXIF, XMP, color profile) and trailing bytes. Pictures carry no text."""
+    def chunks(start, end, allowed):
+        while start < end:
+            kind, size = data[start:start + 4], int.from_bytes(data[start + 4:start + 8], "little")
+            if kind not in allowed or start + 8 + size > end:
+                raise ValueError("chunk")
+            if kind == b"ANMF":
+                chunks(start + 24, start + 8 + size, {b"ALPH", b"VP8 ", b"VP8L"})
+            start += 8 + size + (size & 1)
+        if start != end:
+            raise ValueError("chunk")
+
+    if data[:4] != b"RIFF" or data[8:12] != b"WEBP" or int.from_bytes(data[4:8], "little") != len(data) - 8:
+        raise ValueError("layout")
+    chunks(12, len(data), {b"VP8X", b"ANIM", b"ANMF", b"VP8 ", b"VP8L", b"ALPH"})
+    return []
+
+
 def scan(name: str, data: bytes) -> set[str]:
     issues = findings(name)
+    if is_media(name):
+        try:
+            texts = mp4_texts(data) if name.endswith(".mp4") else webp_texts(data)
+        except ValueError:
+            return issues | {"bad-media"}
+        for text in texts:
+            issues.update(findings(text))
+        return issues
     if FORBIDDEN.search(name):
         issues.add("forbidden-file")
     if name in BINARY or b"\0" in data:
@@ -100,8 +176,8 @@ def listed_file(root, name):
 
 
 def archive(root=ROOT):
-    """Never pack Git data, work folders, cached models or arbitrary local edits."""
-    pins = manifest(root)
+    """Never pack Git data, work folders, cached models, result videos or arbitrary local edits."""
+    pins = {name: digest for name, digest in manifest(root).items() if not is_media(name)}
     result = io.BytesIO()
     with zipfile.ZipFile(result, "w", compression=zipfile.ZIP_DEFLATED) as out:
         for name, expected in pins.items():
@@ -146,11 +222,16 @@ def checkout(root, pins, refresh=False):
             if not refresh and data != canonical(pins):
                 issues.append((name, "noncanonical"))
         elif actual != pins[name]:
-            if refresh and name not in BINARY:
+            if refresh and name not in BINARY and not is_media(name):
                 pins[name] = actual
             else:
                 issues.append((name, "unreviewed-change"))
     issues.extend((name, "missing") for name in pins.keys() - names)
+    media = {name: (root / name).stat().st_size for name in names if is_media(name)}
+    issues.extend((name, "media-too-large") for name, size in media.items()
+                  if name.endswith(".webp") and size > PICTURE_LIMIT)
+    if sum(media.values()) > MEDIA_LIMIT:
+        issues.append(("docs/media", "media-too-large"))
     if not issues and refresh:
         (root / RECORD).write_bytes(canonical(pins))
     return issues
@@ -203,7 +284,8 @@ def main():
     for name, tag in sorted(issues):
         label = name if not findings(name) else "<redacted>"
         print(f"{tag}: {label}")
-    print(f"Release: {len(pins)+1} files, {len(BINARY)} binaries, {len(issues)} findings")
+    print(f"Release: {len(pins)+1} files, {len(BINARY)} binaries, {sum(map(is_media, pins))} result videos, "
+          f"{len(issues)} findings")
     return 1 if issues else 0
 
 
