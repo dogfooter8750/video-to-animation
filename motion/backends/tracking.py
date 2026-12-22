@@ -82,6 +82,30 @@ def frame_stats(masks, scores, rt_iou) -> list[dict]:
     return out
 
 
+def _score(out) -> float | None:
+    """The object score logit of one frame output, or `None` when it cannot be read."""
+    v = out.get(SCORE_KEY) if isinstance(out, dict) else None
+    if v is None:
+        return None
+    try:
+        x = v.reshape(-1)[0] if hasattr(v, "reshape") else v      # 텐서 [1,1] · numpy · 스칼라
+        if hasattr(x, "float"):                                    # bfloat16 텐서는 float 으로 바꿔야 .item() 이 안전하다
+            x = x.float()
+        return float(x.item() if hasattr(x, "item") else x)
+    except Exception:  # noqa: BLE001 — 읽을 수 없는 값은 None 으로 둔다
+        return None
+
+
+def frame_score(state: dict, i: int) -> float | None:
+    """`read_object_scores` for one frame, cheap enough to call while tracking."""
+    for holder in (state.get("output_dict") or {}, (state.get("output_dict_per_obj") or {}).get(0) or {}):
+        for key in ("cond_frame_outputs", "non_cond_frame_outputs"):
+            score = _score((holder.get(key) or {}).get(i))
+            if score is not None:
+                return score
+    return None
+
+
 def read_object_scores(state: dict, n: int) -> tuple[list, dict]:
     """프레임별 `object_score_logits`(로짓). 읽은 곳을 센 `source` 도 돌려준다. 칸이 없는 프레임은 `None`.
 
@@ -95,17 +119,10 @@ def read_object_scores(state: dict, n: int) -> tuple[list, dict]:
             for i, out in (container.get(key) or {}).items():
                 if not (0 <= int(i) < n) or scores[int(i)] is not None:
                     continue
-                v = out.get(SCORE_KEY) if isinstance(out, dict) else None
-                if v is None:
-                    continue
-                try:
-                    x = v.reshape(-1)[0] if hasattr(v, "reshape") else v      # 텐서 [1,1] · numpy · 스칼라
-                    if hasattr(x, "float"):                                    # bfloat16 텐서는 float 으로 바꿔야 .item() 이 안전하다
-                        x = x.float()
-                    scores[int(i)] = float(x.item() if hasattr(x, "item") else x)
+                score = _score(out)
+                if score is not None:
+                    scores[int(i)] = score
                     source[f"{label}.{tag}"] += 1
-                except Exception:  # noqa: BLE001 — 읽을 수 없는 값은 None 으로 둔다
-                    pass
 
     grab(state.get("output_dict") or {}, "output_dict")
     if any(s is None for s in scores):
@@ -113,7 +130,40 @@ def read_object_scores(state: dict, n: int) -> tuple[list, dict]:
     return scores, source
 
 
-def _propagate(predictor, state, masks, seen, advance=None, **kw) -> int:
+def check_loss(lost, n: int, fps: float, frame: int) -> None:
+    """Stop the run for lost intervals it cannot repair."""
+    failure = quality.lost_summary(lost, n, fps, frame)
+    if failure:
+        raise FrameIssue("lost", failure["suggest_frame"])
+    for segment_info in lost:
+        if quality.lost_severity(segment_info, fps) > 1:
+            raise FrameIssue("occluded", segment_info["start"])
+
+
+class LossWatch:
+    """Raise during propagation as soon as the finished tracking can no longer succeed.
+
+    It only raises for an interval that is already too long to fill in, so a short gap that
+    recovers goes on as before.
+    """
+
+    def __init__(self, n: int, width: int, height: int, fps: float, frame: int):
+        self.n, self.size, self.fps, self.frame = n, (width, height), fps, frame
+        self.stats: list = [None] * n
+        self.lo = self.hi = None
+
+    def __call__(self, i: int, mask, score) -> None:
+        self.stats[i] = {**frame_stats(mask[None], [score], None)[0], "i": i}
+        self.lo = i if self.lo is None else min(self.lo, i)
+        self.hi = i if self.hi is None else max(self.hi, i)
+        lost = quality.settled_losses(self.stats, self.lo, self.hi, self.n, self.fps, self.size)
+        # Report a gap once its first frame is certain: while frames before it are unknown it may still grow back.
+        gap = quality.PARAMS["bridge_gap"]
+        if any(quality.lost_severity(v, self.fps) > 1 and (not self.lo or v["start"] - self.lo > gap) for v in lost):
+            check_loss(lost, self.n, self.fps, self.frame)
+
+
+def _propagate(predictor, state, masks, seen, advance=None, watch=None, **kw) -> int:
     """`propagate_in_video` 를 돌려 `masks[frame]` 을 채운다(로짓 > 0). 채운 프레임 수."""
     k = 0
     for fi, _ids, vm in predictor.propagate_in_video(state, **kw):
@@ -121,6 +171,8 @@ def _propagate(predictor, state, masks, seen, advance=None, **kw) -> int:
         seen[fi] = True
         if advance:
             advance(int(seen.sum()), len(seen))
+        if watch:
+            watch(fi, masks[fi], frame_score(state, fi))
         k += 1
     return k
 
@@ -204,7 +256,7 @@ def pick_candidate(predictor, frames_dir: Path, frame: int, point, w: int, h: in
     return info, (None if chosen is None else masks[chosen])
 
 
-def segment(predictor, folder, masks, prompt, advance):
+def segment(predictor, folder, masks, prompt, advance, watch=None):
     import torch
 
     n, h, w = masks.shape
@@ -221,9 +273,9 @@ def segment(predictor, folder, masks, prompt, advance):
         else:
             predictor.add_new_mask(state, frame_idx=frame, obj_id=OBJ_ID, mask=torch.from_numpy(candidate))
         seen = np.zeros(n, dtype=bool)
-        _propagate(predictor, state, masks, seen, advance, start_frame_idx=frame)
+        _propagate(predictor, state, masks, seen, advance, watch, start_frame_idx=frame)
         if frame > 0:
-            _propagate(predictor, state, masks, seen, advance, start_frame_idx=frame, reverse=True)
+            _propagate(predictor, state, masks, seen, advance, watch, start_frame_idx=frame, reverse=True)
         if not seen.all():
             raise FrameIssue("lost", int(np.flatnonzero(~seen)[0]))
         scores, _ = read_object_scores(state, n)
@@ -290,10 +342,11 @@ def run(job, request, progress, torch, dtype):
                 raise ValueError("decode")
             data.tofile(folder / f"{i:05d}.jpg")
         with torch.inference_mode(), torch.autocast("cuda", dtype=dtype, enabled=dtype != torch.float32):
-            state, scores = segment(predictor, folder, masks, prompt, progress)
+            state, scores = segment(predictor, folder, masks, prompt, progress, LossWatch(n, w, h, fps, frame))
             hists = [quality.mask_hist(image, mask) for image, mask in zip(iter_frames(job), masks)]
             result = {"prompt_frame": frame, "width": w, "height": h, "frames": frame_stats(masks, scores, None)}
             analysis = quality.analyze(result, hists, fps)
+            check_loss(analysis["lost"], n, fps, frame)     # the round trip only adds identity flags
             verify = bool(analysis["lost"] or quality.identity_signals(analysis["frames"]))
             if verify:
                 valid = masks.any(axis=(1, 2)) & np.array([s is None or s > 0 for s in scores])
@@ -303,12 +356,7 @@ def run(job, request, progress, torch, dtype):
             predictor.reset_state(state)
 
     lost = analysis["lost"]
-    failure = quality.lost_summary(lost, n, fps, frame)
-    if failure:
-        raise FrameIssue("lost", failure["suggest_frame"])
-    for segment_info in lost:
-        if quality.lost_severity(segment_info, fps) > 1:
-            raise FrameIssue("occluded", segment_info["start"])
+    check_loss(lost, n, fps, frame)
     mask_path = job.path("m1/masks.npz")
     write_bytes_atomic(mask_path, pack_masks(masks))
     save_camera_masks(job, masks)

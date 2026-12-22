@@ -219,6 +219,28 @@ def hist_dist_series(hists: list, prompt_frame: int, bad: list[bool], alpha: flo
     return out
 
 
+#: Rules that need no neighbouring frame, so a flag they raise during tracking already holds.
+SETTLED_AT_ONCE = {"no_object", "fragmented"}
+
+
+def settled_losses(stats: list, lo: int, hi: int, n_frames: int, fps: float, frame_size=None,
+                   params: dict | None = None) -> list[dict]:
+    """Lost intervals that are already certain while frames `lo`..`hi` of `n_frames` are tracked.
+
+    Only flags the full check can never take back are counted. A missing object (no score, or under
+    the absolute minimum area) and a broken up mask count at once. Area jumps and border cuts count
+    where the window around the frame is complete. Colour and round trip identity checks come
+    later and only add flags.
+    """
+    p = {**PARAMS, **(params or {}), "min_area_frac": 0.0}     # the median area is not known yet
+    window = max(1, int(round(p["window_s"] * fps)))
+    flags = frame_flags(stats[lo:hi + 1], fps, frame_size, p)
+    for i in range(lo, hi + 1):
+        if (lo and i - window < lo) or (hi < n_frames - 1 and i + window > hi):
+            flags[i - lo] = [rule for rule in flags[i - lo] if rule in SETTLED_AT_ONCE]
+    return [{**v, "start": v["start"] + lo, "end": v["end"] + lo} for v in lost_intervals(flags, p)]
+
+
 def analyze(res: dict, hists: list, fps: float, params: dict | None = None) -> dict:
     """추적 결과(`res`)와 프레임별 색 분포로 `hist_dist` · `flags` · `lost` 를 채운다. 돌려주는 값 = `track.json` 에 들어갈 `frames` · `lost` · `prompt_frame`."""
     frames = [dict(s) for s in res["frames"]]
