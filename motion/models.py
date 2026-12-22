@@ -103,9 +103,58 @@ def rig_state() -> str:
     return "damaged"
 
 
-def inventory(*, public_only=False) -> dict[str, str]:
-    result = {name: state(model_root() / name, pin) for name, pin in PINS["files"].items()
-              if not public_only or "revision" not in pin}
+CHECKED = "checked.json"          # size and time of the model files whose hash has been confirmed
+
+
+def checked_record() -> dict:
+    try:
+        data = json.loads((model_root() / CHECKED).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def stamp(path: Path, pin: dict):
+    """Size, time and expected hash of a model file, or None when there is no plain file."""
+    try:
+        if path.is_symlink():
+            return None
+        info = path.stat()
+        return [info.st_size, info.st_mtime_ns, pin["sha256"]]
+    except OSError:
+        return None
+
+
+def inventory(*, public_only=False, quick=False, on_hash=None) -> dict[str, str]:
+    """State of every pinned input.
+
+    `quick` takes a model file as ready when its size and time are the same as when its hash was
+    last confirmed. Only the start of the tool asks for that: `models`, `doctor` and the worker
+    that loads a file always read all of it. `on_hash` is called once before the first read.
+    """
+    record, result = checked_record(), {}
+    before = dict(record)
+    for name, pin in PINS["files"].items():
+        if public_only and "revision" in pin:
+            continue
+        path = model_root() / name
+        now = stamp(path, pin)
+        if quick and now and record.get(name) == now:
+            result[name] = "ready"
+            continue
+        if on_hash and now:
+            on_hash()
+            on_hash = None
+        result[name] = state(path, pin)
+        if result[name] == "ready" and now:
+            record[name] = now
+        else:
+            record.pop(name, None)
+    if record != before:
+        try:
+            atomic_json(model_root() / CHECKED, record)
+        except OSError:
+            pass                        # the next start reads the files again
     for key, spec in PINS["sources"].items():
         if not public_only or key == "sam2":
             result[key] = source_state(source_dir(key), spec)

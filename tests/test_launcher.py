@@ -3,9 +3,11 @@
 # AGPL section 7(b) attribution applies. See NOTICE.
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Exercise setup planning, offline diagnostics and the loopback HTTP contract."""
+import hashlib
 import http.client
 import io
 import json
+import os
 import subprocess
 import threading
 import webbrowser
@@ -218,3 +220,31 @@ def test_a_second_start_shows_the_running_address(monkeypatch, capsys):
     assert written == url and url in second.out and opened == [url]
     assert "이미 켜져 있어요" in tampered.err and "example.org" not in tampered.out + tampered.err
     assert not record.exists()
+
+
+def test_start_reads_an_unchanged_model_only_once(monkeypatch, capsys):
+    pin = {"bytes": 3, "sha256": hashlib.sha256(b"one").hexdigest()}
+    monkeypatch.setitem(models.PINS, "files", {"small/model.bin": pin})
+    monkeypatch.setitem(models.PINS, "sources", {})
+    monkeypatch.setattr(server, "start", lambda status, **options: None)
+    monkeypatch.setattr(doctor, "media", lambda *a, **kw: None)
+    read, digest = [], models.digest
+    monkeypatch.setattr(models, "digest", lambda path: read.append(path.name) or digest(path))
+    path = models.model_root() / "small/model.bin"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"one")
+
+    def start():
+        read.clear()
+        assert cli.main(["start", "--no-browser"]) == 0
+        return read == ["model.bin"], "모델 파일을 확인하고 있어요" in capsys.readouterr().out
+
+    assert start() == (True, True)              # read and said so
+    assert start() == (False, False)            # same size and time: nothing to read
+    read.clear()
+    assert models.inventory()["small/model.bin"] == "ready" and read == ["model.bin"]      # models, doctor
+    later = path.stat().st_mtime_ns + 2_000_000_000
+    path.write_bytes(b"two")
+    os.utime(path, ns=(later, later))
+    assert start() == (True, True)
+    assert models.inventory(quick=True)["small/model.bin"] == "damaged"

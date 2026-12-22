@@ -82,10 +82,10 @@ def hardware_checks(gpu, ram):
             "ram": ram >= 15}
 
 
-def diagnostics(*, deep=False, frames=600):
+def diagnostics(*, deep=False, frames=600, quick_models=False, on_hash=None):
     gpu, ram = gpu_info(), ram_gib()
     checks = hardware_checks(gpu, ram)
-    statuses = models.inventory()
+    statuses = models.inventory(quick=quick_models, on_hash=on_hash)
     available = models.remaining(home())
     work_free = remaining(work_root())
     tmp_free = remaining(Path(tempfile.gettempdir()))

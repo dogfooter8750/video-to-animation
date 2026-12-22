@@ -103,7 +103,10 @@ def main(argv=None):
         elif args.command == "start":
             from .server import start
             # Lock at launch only if not even one frame fits. Each job checks its own length.
-            start(diagnostics(frames=1), launch=not args.no_browser, experimental=args.experimental_gpu)
+            def reading():
+                print("모델 파일을 확인하고 있어요. 디스크가 느리면 몇 분 걸릴 수 있어요.", flush=True)
+            start(diagnostics(frames=1, quick_models=True, on_hash=reading), launch=not args.no_browser,
+                  experimental=args.experimental_gpu)
         return 0
     except models.PreparationError as exc:
         message = MESSAGES.get(str(exc), "준비를 끝내지 못했어요.")
