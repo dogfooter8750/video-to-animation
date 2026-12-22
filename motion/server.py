@@ -22,7 +22,7 @@ from .sessions import Sessions, fields
 from .transfer import MIB, Problem, left, length_of
 
 # How long a refused request is still read, so that its sender gets the answer (see drop_body).
-REFUSED_SECONDS = 20    # the largest file the screen sends, 512 MiB, from a drive that reads 26 MiB/s
+REFUSED_SECONDS = 60    # the largest file the screen sends, 512 MiB, at 9 MiB/s: a slow drive or a busy PC
 FOREIGN_SECONDS = 1     # sent by the page of another site
 SILENT_SECONDS = 2      # nothing more arrives
 
