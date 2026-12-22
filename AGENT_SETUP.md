@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 dogfooter and contributors -->
 <!-- AGPL section 7(b) attribution applies. See NOTICE. -->
-# Set up Video to Humanoid FBX with a coding agent
+# Set up Video to Animation with a coding agent
 
 Run from the checkout root as the current user. Use **native Windows 11** by default on Windows. If the user chose WSL2, stay inside the same Linux distribution for setup, login, downloads and launch. Keep the same environment across commands, even when switching terminals.
 

@@ -96,6 +96,7 @@ function language() {
   ui = {...diagnostics[code], ...copy[code]};
   document.documentElement.lang = code;
   document.title = t("brand");
+  visible("brand-en",t("brand") !== $("brand-en").textContent);
   document.querySelectorAll("[data-t]").forEach(el => {el.textContent = t(el.dataset.t)});
   document.querySelectorAll("[data-label]").forEach(el => el.setAttribute("aria-label",t(el.dataset.label)));
   $("link").placeholder = t("paste");

@@ -5,6 +5,7 @@
 """Result videos on the project page: where they may live, what they may carry and how they are credited."""
 import hashlib
 import io
+import posixpath
 import re
 import struct
 import tomllib
@@ -103,17 +104,39 @@ def test_videos_stay_out_of_the_source_zip_and_are_never_refreshed(tmp_path):
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 
-@pytest.mark.parametrize("page", ["README.md", "CREDITS.md"])
+@pytest.mark.parametrize("page", ["README.md", "README.ko.md", "CREDITS.md", "docs/guide.md", "docs/guide.ko.md",
+                                  "docs/measurements.md", "docs/measurements.ko.md"])
 def test_every_link_and_picture_on_the_page_exists(page):
     names = set(gate.manifest()) | {gate.RECORD}
     text = (gate.ROOT / page).read_text(encoding="utf-8")
     links = [target for target in LINK.findall(text) if "://" not in target and not target.startswith("#")]
     assert links
     for target in links:
-        target = target.split("#")[0]
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(page), target.split("#")[0]))
         if target.startswith("docs/media/") and not (gate.ROOT / "docs/media").exists():
             continue                                    # the source zip has no videos
         assert target in names and (gate.ROOT / target).is_file(), target
+
+
+@pytest.mark.parametrize("page,other", [("README.md", "[한국어](README.ko.md)"),
+                                        ("README.ko.md", "[English](README.md)")])
+def test_each_readme_starts_with_the_other_language_and_one_name(page, other):
+    lines = [line for line in (gate.ROOT / page).read_text(encoding="utf-8").splitlines()
+             if line.strip() and not line.startswith("<!--")]
+    assert lines[:2] == [other, "# Video to Animation"]
+
+
+def test_the_old_names_are_gone():
+    for name in ("README.md", "README.ko.md", "AGENT_SETUP.md"):
+        text = (gate.ROOT / name).read_text(encoding="utf-8")
+        assert "Humanoid FBX" not in text and "현재 개발판" not in text, name
+
+
+def test_a_translated_screen_name_shows_the_english_name_beside_it():
+    page = (gate.ROOT / "web/index.html").read_text(encoding="utf-8")
+    script = (gate.ROOT / "web/app.js").read_text(encoding="utf-8")
+    assert '<small id="brand-en" lang="en">Video to Animation</small>' in page
+    assert 'visible("brand-en",t("brand") !== $("brand-en").textContent)' in script
 
 
 def test_each_video_keeps_its_source_license_and_a_credit():
@@ -137,10 +160,11 @@ def test_each_video_keeps_its_source_license_and_a_credit():
         assert name in credits, name
 
 
-def test_attribution_stands_right_below_the_shared_license_video():
+@pytest.mark.parametrize("page", ["README.md", "README.ko.md"])
+def test_attribution_stands_right_below_the_shared_license_video(page):
     if not (gate.ROOT / "docs/media").exists():
         pytest.skip("the source zip has no videos")
-    lines = [line for line in (gate.ROOT / "README.md").read_text(encoding="utf-8").splitlines() if line.strip()]
+    lines = [line for line in (gate.ROOT / page).read_text(encoding="utf-8").splitlines() if line.strip()]
     at = next(i for i, line in enumerate(lines) if "docs/media/bigstar-group.mp4" in line)
     credit = lines[at + 1]
     for part in ("Brave Entertainment", "CC BY", "https://www.youtube.com/watch?v=T4vr8mA4hoY",
