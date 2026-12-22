@@ -3,7 +3,7 @@
 # AGPL section 7(b) attribution applies. See NOTICE.
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Run the real HTTP, FFmpeg and queue path with deterministic test output."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, suppress
 import http.client
 import json
 import os
@@ -336,6 +336,54 @@ def test_request_boundary_and_partial_cleanup(tmp_path):
                 peer.shutdown(socket.SHUT_WR)
                 assert f" {status} ".encode() in peer.recv(512)
         assert not list(api.app.sessions.uploads.iterdir())
+
+
+@pytest.mark.parametrize("case,status,error", [("disk", 507, "disk"), ("disk while copying", 507, "disk"),
+                                               ("large", 413, "too_large"), ("busy", 429, "busy")])
+def test_refusal_reaches_a_client_that_is_still_sending(tmp_path, monkeypatch, case, status, error):
+    # A browser looks for the answer after it has sent the whole file. The server used to close before that.
+    def file():
+        for _ in range(4):
+            yield bytes(transfer.MIB)
+            time.sleep(.1)
+
+    room = iter([paths.GIB] * 3)
+    if case.startswith("disk"):
+        monkeypatch.setattr(transfer, "remaining", lambda _: next(room, 0) if "copying" in case else 0)
+    limits = transfer.Limits(source_bytes=transfer.MIB) if case == "large" else transfer.Limits()
+    with running(tmp_path, limits=limits) as api:
+        if case == "busy":
+            api.app.sessions.receiving.update(["one", "two"])
+        conn = http.client.HTTPConnection(api.app.address, timeout=8)
+        with closing(conn):
+            conn.request("POST", "/api/uploads", file(), {
+                "Origin": "http://" + api.app.address, "X-VTA-Request": "1", "Content-Type": "application/octet-stream",
+                "Content-Length": str(4 * transfer.MIB)})
+            answer = conn.getresponse()
+            assert (answer.status, json.loads(answer.read())) == (status, {"error": error})
+        api.app.sessions.receiving.difference_update(["one", "two"])
+        assert not api.app.sessions.receiving and not list(api.app.sessions.uploads.iterdir())
+
+
+@pytest.mark.parametrize("case", ["keeps sending", "says nothing", "other site"])
+def test_refused_client_cannot_hold_the_server(tmp_path, monkeypatch, case):
+    short = {"keeps sending": "REFUSED_SECONDS", "says nothing": "SILENT_SECONDS", "other site": "FOREIGN_SECONDS"}[case]
+    for name in ("REFUSED_SECONDS", "SILENT_SECONDS", "FOREIGN_SECONDS"):
+        monkeypatch.setattr(server, name, .3 if name == short else 60)
+    monkeypatch.setattr(transfer, "remaining", lambda _: 0)
+    with running(tmp_path) as api, socket.create_connection(api.app.server_address, timeout=4) as peer:
+        origin = "https://example.org" if case == "other site" else "http://" + api.app.address
+        peer.sendall((f"POST /api/uploads HTTP/1.1\r\nHost: {api.app.address}\r\nOrigin: {origin}\r\n"
+                      "X-VTA-Request: 1\r\nContent-Type: application/octet-stream\r\n"
+                      f"Content-Length: {400 * transfer.MIB}\r\n\r\n").encode())
+        assert (b" 403 " if case == "other site" else b" 507 ") in peer.recv(512)
+        end = time.monotonic() + 8
+        while api.app.capacity._value < 12 and time.monotonic() < end:     # its place among the 12 connections
+            if case != "says nothing":
+                with suppress(OSError):
+                    peer.sendall(bytes(4096))
+            time.sleep(.01)
+        assert api.app.capacity._value == 12
 
 
 def test_expiry_and_orphans(tmp_path, movie):

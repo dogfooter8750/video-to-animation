@@ -658,6 +658,10 @@ def check_copy(browser, url, movie, app):
         with huge.open("wb") as out:
             out.truncate(512 * 1024 ** 2 + 1)
         refused("limits", huge)
+        # Too little room on the drive. The answer comes while the browser is still sending the file.
+        with patch.object(transfer, "remaining", lambda _: 0):
+            for _ in range(3):
+                refused("space", big)
         page.route("**/api/uploads", lambda route: route.fulfill(
             status=413, content_type="application/json", body='{"error":"too_large"}'))
         refused("limits", movie)

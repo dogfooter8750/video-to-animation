@@ -9,6 +9,7 @@ import json
 import math
 import re
 import shutil
+import socket
 import threading
 import time
 import webbrowser
@@ -19,6 +20,11 @@ from tools.check_public_tree import archive
 from .paths import ROOT, say
 from .sessions import Sessions, fields
 from .transfer import MIB, Problem, left, length_of
+
+# How long a refused request is still read, so that its sender gets the answer (see drop_body).
+REFUSED_SECONDS = 20    # the largest file the screen sends, 512 MiB, from a drive that reads 26 MiB/s
+FOREIGN_SECONDS = 1     # sent by the page of another site
+SILENT_SECONDS = 2      # nothing more arrives
 
 ASSETS = {
     "/": ("web/index.html", "text/html; charset=utf-8"),
@@ -101,8 +107,22 @@ class Handler(BaseHTTPRequestHandler):
             code, status = "storage", 500
         try:
             self.json_response({"error": code}, status)
+            if write:
+                self.drop_body(FOREIGN_SECONDS if code == "origin" else REFUSED_SECONDS)
         except OSError:
             pass
+
+    def drop_body(self, seconds):
+        """Read and drop what the client still sends. It looks for the answer only after that.
+
+        Closing with unread data resets the connection, and the answer is lost with it.
+        """
+        self.connection.shutdown(socket.SHUT_WR)
+        end, block = time.monotonic() + seconds, bytearray(256 * 1024)
+        while (wait := end - time.monotonic()) > 0 and not self.server.sessions.stop.is_set():
+            self.connection.settimeout(min(SILENT_SECONDS, wait))
+            if not self.connection.recv_into(block):
+                break
 
     def post(self):
         service = self.server.sessions
