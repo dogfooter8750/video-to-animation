@@ -38,10 +38,9 @@ def test_detection_in_text_and_binary(value, kind):
 
 def test_approved_and_forbidden_patterns():
     assert not gate.findings("test" + "@users.noreply.github.com")
-    # The assistant co-author trailer in commit messages is a public send-only address.
-    assert not gate.findings("Co-Authored-By: Claude <noreply" + "@anthropic.com>")
-    assert "email" in gate.findings("person" + "@anthropic.com")
-    assert "email" in gate.findings("noreply" + "@anthropic.com.example.org")
+    # Every other address counts, a send-only one too.
+    assert "email" in gate.findings("Name <noreply" + "@example.org>")
+    assert "email" in gate.findings("test" + "@users.noreply.github.com.example.org")
     assert not gate.findings("nvidia-curand==" + "10." + "4.2.66 " + chr(92))
     assert "forbidden-file" in gate.scan("untracked/example.ckpt", b"")
     assert "unknown-binary" in gate.scan("readme.md", b"\0")
