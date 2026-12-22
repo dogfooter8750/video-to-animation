@@ -134,5 +134,9 @@ class LocalBackend:
                 return
             if "error" in info:
                 if "frame" in info:
-                    raise TrackingIssue(info["error"], info["frame"])
+                    reason = info["error"]
+                    if (name == "track" and reason in ("lost", "occluded")
+                            and stats["stages"].get("prompt", {}).get("expanded") is False):
+                        reason = "nobody"      # the click found no person, so there was no one to lose
+                    raise TrackingIssue(reason, info["frame"])
                 raise Problem(info["error"], 503)

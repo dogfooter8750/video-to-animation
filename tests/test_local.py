@@ -201,6 +201,18 @@ def test_lease_covers_whole_gpu_process_and_errors_release_it(tmp_path, monkeypa
     assert busy.value.code == "busy"
 
 
+@pytest.mark.parametrize("expanded,error,expected", [(False, "occluded", "nobody"), (False, "lost", "nobody"),
+                                                     (True, "occluded", "occluded"), (False, "cut", "cut")])
+def test_a_click_on_nobody_is_told_apart_from_a_lost_person(tmp_path, monkeypatch, expanded, error, expected):
+    monkeypatch.setenv("VTA_HOME", str(tmp_path))
+    monkeypatch.setattr(local, "gpu_info", lambda: {"free": 3500})
+    monkeypatch.setattr(local, "execute", lambda request, *args: {"frames": 90, "expanded": expanded}
+                        if request["stage"] == "prompt" else {"error": error, "frame": 12})
+    with pytest.raises(sessions.TrackingIssue) as failed:
+        local.LocalBackend().process("track", tmp_path, "run", {}, None, threading.Event())
+    assert failed.value.code == expected and failed.value.frame == 12
+
+
 def test_resume_rejects_changed_fbx_and_verification(tmp_path):
     files = {"root": tmp_path / "motion.fbx", "verify": tmp_path / "verify.json"}
     for p in files.values():

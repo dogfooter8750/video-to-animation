@@ -23,7 +23,7 @@
 | GET `/api/jobs/{id}/files/{name}` | 출처와 이용 권한을 확인했을 때만 정규화한 `clip`을 받을 수 있다. `motion`, `inplace`, `contacts`, `compare`, 여러 명이면 `stage`(무대 전체 FBX)와 `all`(모두 받기 ZIP), 사람별 `p{번호}-motion`·`p{번호}-inplace`·`p{번호}-contacts`는 완료된 이번 실행의 검증 기록에 있는 파일만 허용한다(번호는 1부터). 원본과 내부 기록은 제공하지 않는다. 권한 확인 없이 받는 이름은 둘이다. `thumb`은 준비한 클립의 첫 장면을 가로 160픽셀 JPEG로 준다. `log`는 상태, 단계, 오류 코드, 영상 크기와 걸린 시간, PC 환경만 담은 JSON이며 파일 이름과 경로는 담지 않는다. |
 | POST `/api/jobs/{id}/delete` | `{"confirm":true}`를 보내면 해당 작업의 로컬 사본과 결과를 지운다. 진행 중이거나 미리보기를 만드는 동안은 거절한다. |
 
-개별 응답의 `seconds`와 `source_fps`는 원본 기준이다. `phase`는 구간 준비부터 추적, 변환, 보정, 검사, 미리보기까지 현재 단계를 표시한다. 변환 중에는 `progress(done, total, phase)`로 세부 단계를 알릴 수 있다. 추적 중 `TrackingIssue("occluded", 12)`를 보고하면 화면은 `issue`의 종류와 구간 내 0부터 센 프레임 번호로 문제 장면을 연다. 종류는 `lost`, `occluded`, `cut`을 지원한다.
+개별 응답의 `seconds`와 `source_fps`는 원본 기준이다. `phase`는 구간 준비부터 추적, 변환, 보정, 검사, 미리보기까지 현재 단계를 표시한다. 변환 중에는 `progress(done, total, phase)`로 세부 단계를 알릴 수 있다. 추적 중 `TrackingIssue("occluded", 12)`를 보고하면 화면은 `issue`의 종류와 구간 내 0부터 센 프레임 번호로 문제 장면을 연다. 종류는 `lost`, `occluded`, `cut`, `nobody`를 지원한다. `nobody`는 누른 점에서 사람을 찾지 못한 채로 놓치거나 가려졌을 때이며, 추적 방법과 결과는 같고 안내만 다르다.
 
 완료된 작업의 `views`에는 비교 영상과 옆모습의 제공 여부가 담긴다. 백엔드는 `verified.json`의 선택 항목인 `warning`에 `{"kind":"cut","frame":3}` 같은 경고를, `side`에 `side.mp4`의 SHA-256을 기록할 수 있다. 미리보기는 인코딩 전후에 해시와 실행 번호를 검사한다. 파일 저장은 별도로 권한 확인과 검증을 거친다.
 

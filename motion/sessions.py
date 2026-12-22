@@ -52,7 +52,7 @@ KNOWN = {**OUTPUTS, **STAGE_OUTPUTS}
 PERSON_FILE = re.compile(r"p([1-9])-(motion|inplace|contacts)")
 MIN_GAP = 0.02   # picked points closer than this (share of the frame) are one person clicked twice
 ACTIVE = {"queued", "running", "canceling"}
-ISSUES = {"cut", "occluded", "lost"}
+ISSUES = {"cut", "occluded", "lost", "nobody"}     # nobody: lost or hidden, and the click never found a person
 WARNING_GROUPS = {
     "camera": {"camera_unreliable", "camera_moving", "root_path_unreliable", "depth_adjust_large"},
     "contact": {"contact_doubt", "no_ground_contact", "floor_degenerate", "ground_uneven"},

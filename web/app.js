@@ -251,6 +251,7 @@ function groupHeadline(group) {
 }
 
 function failReason(person) {
+  if (person.error === "nobody") return t("personNobody");      // no frame number: there was no one to lose
   const key = ({lost:"personLost",occluded:"personOccluded",cut:"personCut",memory:"memoryError",
     disk:"space"})[person.error] || "personProcessing";
   const frame = Number.isInteger(person.frame) ? t("personFrame",{n:person.frame + 1}) : "";
@@ -358,12 +359,13 @@ function showProgress() {
 function recovery() {
   const interrupted = ["canceled","interrupted"].includes(job.state);
   const reason = job.issue?.kind;
-  title(interrupted ? "stopped" : reason ? "lostTitle" : "failedTitle",
-        interrupted ? "stopInfo" : reason || ({disk:"space",tools:"tools",unverified:"unverified",
+  const nobody = (reason || job.error) === "nobody";          // several people who all fail carry only the error
+  title(interrupted ? "stopped" : nobody ? "nobodyTitle" : reason ? "lostTitle" : "failedTitle",
+        interrupted ? "stopInfo" : nobody ? "nobody" : reason || ({disk:"space",tools:"tools",unverified:"unverified",
           backend_unavailable:"unavailable",memory:"memoryError",damaged:"damaged",
           busy:"busy"})[job.error] || "retryHint");
   text("left-tag",reason ? issueText(job.issue) : t("original"));
-  visible("issue",!!reason);
+  visible("issue",!!reason && !nobody);                       // cutting a frame out would not help here
   if (reason) text("issue",issueText(job.issue)+" · "+t("issueHelp"));
   const group = groupOf(job);
   showPeopleRows($("people-fail"),group || {people:[]},true);

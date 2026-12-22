@@ -36,6 +36,7 @@ class ScreenBackend(FakeBackend):
     def __init__(self):
         super().__init__(expected=None)
         self.fail_once = False
+        self.nobody = False
         self.points = []
 
     def process(self, stage, folder, run, selection, progress, cancel):
@@ -44,6 +45,8 @@ class ScreenBackend(FakeBackend):
             if self.fail_once:
                 self.fail_once = False
                 raise sessions.TrackingIssue("occluded", 12)
+            if self.nobody:
+                raise sessions.TrackingIssue("nobody", 0)
         super().process(stage, folder, run, selection, progress, cancel)
         if stage == "convert" and not cancel.is_set():
             # Distinct test patterns for the two comparison panels and the optional side view.
@@ -678,10 +681,20 @@ def check_failure(browser, url, movie, backend):
             page.click("#log")
         assert got.value.suggested_filename == "vta-log.json"
         assert '"error": "processing"' in Path(got.value.path()).read_text(encoding="utf-8")
+        # A click on an empty spot says so instead of blaming something in the way.
+        backend.error, backend.nobody = False, True
+        page.click("#reselect")
+        wait(page, "#target")
+        page.click("#target")
+        page.click("#convert")
+        expect(page.locator("#title")).to_have_text("누른 자리에서 사람을 찾지 못했어요")
+        expect(page.locator("#hint")).to_have_text("사람 몸 가운데를 다시 눌러 주세요.")
+        expect(page.locator("#issue")).to_be_hidden()
+        all_languages(page, "#recover")
         assert not errors, errors
         print("A failure names its stage and gives a log", flush=True)
     finally:
-        backend.error = False
+        backend.error = backend.nobody = False
         context.close()
 
 
@@ -847,6 +860,14 @@ def check_people(browser, url, movie, width):
         expect(page.locator("#title")).to_have_text("3명 중 3번째를 변환하고 있어요" if ko else "Converting person 3 of 3")
         assert page.locator("#stop").is_enabled()
         all_languages(page, "#progress")
+
+        # A click that found nobody is named as such on that person's row, without a frame number.
+        group = crowd(("done", "failed", "running"), current=3)
+        group["people"][1]["error"] = "nobody"
+        fake.override = crowd_view(group)
+        expect(page.locator("#people-list li.failed .note")).to_have_text(
+            "실패 · 누른 자리에서 사람을 찾지 못했어요. 사람 몸 가운데를 다시 눌러 주세요." if ko else
+            "Failed · No person was found where you clicked. Click the middle of the person's body again.")
 
         # Done with one failure: table, review list, stage tag, downloads behind the rights check.
         group = crowd(("done", "failed", "done"), step="done", current=None, warnings=WARNINGS)

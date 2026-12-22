@@ -92,9 +92,20 @@ class Flow:
     def person(self, k):
         return self.g["people"][k]
 
+    def nobody(self, k):
+        """Did the click on person k find no one? The people step keeps a box only for a person it found."""
+        try:
+            return read(layout.group_dir(self.root), "prompts.json")["people"][k]["box"] is None
+        except (Problem, OSError, ValueError, KeyError, IndexError, TypeError):
+            return False
+
     def fail(self, k, exc, frame=None):
         p = self.person(k)
-        p.update(state="failed", error=code_of(exc), frame=frame if frame is not None else getattr(exc, "frame", None))
+        code = code_of(exc)
+        if code in ("lost", "occluded", "nobody"):
+            # What counts is the user's own click, not the point used inside this person's cropped video.
+            code = "nobody" if self.nobody(k) else "lost" if code == "nobody" else code
+        p.update(state="failed", error=code, frame=frame if frame is not None else getattr(exc, "frame", None))
         self.save()
 
     def progress(self, default):
@@ -135,7 +146,8 @@ class Flow:
         for k, p in enumerate(self.g["people"]):
             row = scene.get(str(k + 1), {})
             if row.get("state") != "ok":
-                p.update(state="failed", error="lost", frame=row.get("frame", self.selection["frame"]))
+                p.update(state="failed", error="nobody" if self.nobody(k) else "lost",
+                         frame=row.get("frame", self.selection["frame"]))
         track = read(layout.group_dir(self.root), "track.json")
         self.g["warnings"] = [w for w in track.get("warnings", []) if w.get("kind") in ("swap", "cross", "lost")][:LIMIT]
         atomic_json(layout.group_dir(self.root) / "selection.json",

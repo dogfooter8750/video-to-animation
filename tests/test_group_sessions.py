@@ -235,6 +235,24 @@ def test_a_person_who_cannot_be_cropped_is_reported_and_cannot_be_retried(tmp_pa
         api.call(prefix + "retry", {}, 409)
 
 
+def test_a_click_on_nobody_is_said_for_that_person_only(tmp_path, movie):
+    class Clicks(FakeGroup):
+        def do_people(self, folder, run, selection, progress, cancel, who):
+            super().do_people(folder, run, selection, progress, cancel, who)
+            atomic_json(folder / "group" / "prompts.json",               # a person was found at the first click only
+                        {"frame": 0, "people": [{"box": [0, 0, 1, 1]}, {"box": None}, {"box": None}]})
+
+    fake = Clicks()
+    fake.lost.add(3)                                                    # never cropped
+    fake.fail[2] = sessions.TrackingIssue("occluded", 7)                # cropped, then lost
+    fake.fail[1] = sessions.TrackingIssue("nobody", 4)                  # found at the click, not again in the crop
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP)
+        failed = api.wait(key, "failed")
+        assert [p["error"] for p in failed["group"]["people"]] == ["lost", "nobody", "nobody"]
+
+
 def test_when_everyone_fails_the_job_fails_with_the_first_reason(tmp_path, movie):
     fake = FakeGroup()
     for n in (1, 2, 3):
