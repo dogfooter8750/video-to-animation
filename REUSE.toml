@@ -9,6 +9,7 @@ version = 1
 # https://github.com/facebookresearch/MHR/tree/137525d1f27011afe65e475b9b3071518d43f954
 [[annotations]]
 path = [
+    "NOTICE",
     "assets/mannequin/bones.txt",
     "assets/mannequin/mannequin.blend",
     "assets/mannequin/mannequin.fbx",

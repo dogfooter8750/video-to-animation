@@ -4,6 +4,7 @@
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 import hashlib
 import io
+import re
 import tomllib
 import zipfile
 
@@ -69,26 +70,34 @@ def test_allowlist_change_and_zip_boundary(tmp_path):
 
 def test_project_license_coverage():
     names = set(gate.manifest()) | {gate.RECORD}
-    names -= {"LICENSE", "LICENSES/GPL-3.0-or-later.txt", "LICENSES/Apache-2.0.txt", "NOTICE"}
+    names -= {"LICENSE", "LICENSES/GPL-3.0-or-later.txt", "LICENSES/Apache-2.0.txt", "NOTICE",
+              "LICENSES/AGPL-3.0-or-later.txt"}
+    assert (gate.ROOT / "LICENSES/AGPL-3.0-or-later.txt").read_bytes() == (gate.ROOT / "LICENSE").read_bytes()
     with (gate.ROOT / "REUSE.toml").open("rb") as file:
         annotation, = tomllib.load(file)["annotations"]
     assert annotation["SPDX-License-Identifier"] == "AGPL-3.0-or-later"
     assert annotation["SPDX-FileCopyrightText"] == "2026 dogfooter and contributors"
     external_headers = set(annotation["path"])
     assert external_headers == {name for name in names if name.endswith(".json")} | set(gate.BINARY) | {
-        "assets/mannequin/bones.txt"
+        "assets/mannequin/bones.txt", "NOTICE"
     }
     permission = "AGPL section 7 additional permission for specified Meta components. See NOTICE."
     for name in names - external_headers:
         head = gate.listed_file(gate.ROOT, name)[:400].decode("utf-8", "ignore")
         if name == "mappings/mhr_skeleton.txt":
+            # REUSE-IgnoreStart
             assert "SPDX-License-Identifier: Apache-2.0" in head
             assert "Meta Platforms, Inc. and affiliates" in head
             assert "AGPL" not in head
+            # REUSE-IgnoreEnd
             continue
         blender = name.startswith("blender/") or name == "assets/mannequin/make_mannequin.py"
         license_id = "GPL-3.0-or-later" if blender else "AGPL-3.0-or-later"
-        assert f"SPDX-License-Identifier: {license_id}" in head, name
+        # The identifier ends its line (or comment), otherwise REUSE cannot read it.
+        # REUSE-IgnoreStart
+        line = rf"SPDX-License-Identifier: {re.escape(license_id)}[ \t]*(?:-->|\*/)?\r?$"
+        # REUSE-IgnoreEnd
+        assert re.search(line, head, re.M), name
         code = name.endswith((".py", ".sh", ".ps1", ".js", ".mjs", ".css", ".html"))
         assert (permission in head) == (code and not blender), name
         if not blender:

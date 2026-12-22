@@ -1,4 +1,6 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-or-later | Copyright 2026 dogfooter and contributors | AGPL section 7(b) attribution applies. See NOTICE. -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 dogfooter and contributors -->
+<!-- AGPL section 7(b) attribution applies. See NOTICE. -->
 # Video to Animation
 
 영상 속 한 사람 또는 여러 사람(최대 9명)의 동작을 읽어 휴머노이드 FBX로 만드는 로컬 도구입니다. **현재 개발판**은 PC에서 인물을 추적하고 3D 자세를 추정한 뒤, 이동 포함·제자리 FBX를 사람마다 만듭니다. 여러 명이면 원래 대형대로 한 무대에 모은 FBX도 함께 만듭니다. 모델이 없어도 **예제 열기**로 두 동작을 함께 재생하고 기본 마네킹을 받을 수 있습니다.

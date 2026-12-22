@@ -1,4 +1,6 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-or-later | Copyright 2026 dogfooter and contributors | AGPL section 7(b) attribution applies. See NOTICE. -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 dogfooter and contributors -->
+<!-- AGPL section 7(b) attribution applies. See NOTICE. -->
 # 외부 모델과 프로그램
 
 이 저장소의 [LICENSE](LICENSE)와 [NOTICE](NOTICE)는 외부 공급자가 제공하는 자료의 라이선스를 바꾸지 않습니다. 저장소와 소스 ZIP에는 아래 MHR 관절표와 해당 라이선스를 포함합니다. 외부 코드, 가중치, 드라이버와 실행 파일은 사용자가 별도로 준비합니다. 별도의 배포판이나 서비스를 만들 때는 각 공급자의 최신 조건과 실제 포함 파일을 확인하세요.

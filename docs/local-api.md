@@ -1,4 +1,6 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-or-later | Copyright 2026 dogfooter and contributors | AGPL section 7(b) attribution applies. See NOTICE. -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 dogfooter and contributors -->
+<!-- AGPL section 7(b) attribution applies. See NOTICE. -->
 # 로컬 영상 준비 API
 
 `start`가 표시하는 IPv4 루프백 주소만 사용한다. 요청의 Host는 해당 주소와 포트로 제한한다. 쓰기 요청은 같은 주소의 Origin, `X-VTA-Request: 1`, 단일 Content-Length가 필요하다. 전송 인코딩과 압축 본문은 받지 않는다. 업로드를 제외한 쓰기는 UTF-8 JSON 객체로 1 MiB까지 허용한다. 오류는 HTTP 상태와 `{"error":"..." }`만 전달한다.
