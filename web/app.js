@@ -587,11 +587,19 @@ async function findPeople() {
   });
 }
 
+// A reload keeps the open job (in the address) and the chosen language (in a cookie, because the
+// port, and with it the page's own storage, changes at every start).
+function remember() {
+  history.replaceState(null,"",job ? "#job=" + job.id : location.pathname);
+}
+const savedLanguage = () => document.cookie.match(/(?:^|; )vta-lang=([A-Za-z-]+)/)?.[1];
+
 function clearJob() {
   generation++;
   clearTimeout(timer);
   player.reset();
   job = null;
+  remember();
   view = "";
   misses = 0;
   noClip = false;
@@ -638,6 +646,7 @@ async function showRunning() {
 async function accept(data) {
   const before = screen;
   job = data;
+  remember();
   screen = screenFor(job);
   if (screen === "selection") {
     rangeValues();
@@ -865,7 +874,10 @@ function bind() {
     render();
     $("headline").focus();
   });
-  $("lang").onchange = language;
+  $("lang").onchange = () => {
+    document.cookie = "vta-lang=" + $("lang").value + ";path=/;max-age=31536000;SameSite=Strict";
+    language();
+  };
   $("new").onclick = $("home").onclick = home;
   $("recent").onclick = historyList;
   $("system").onclick = $("not-ready").onclick = () => $("diagnostics").showModal();
@@ -956,7 +968,7 @@ async function main() {
   diagnostics = await json("/copy.json");
   status = {};
   for (const code of available) $("lang").add(new Option(copy[code].languageName,code));
-  const browser = preferred(navigator.languages);
+  const browser = savedLanguage() || preferred(navigator.languages);
   $("lang").value = copy[browser] ? browser : available.find(code => copy[code] === fallback);
   studio();
   bind();
@@ -966,6 +978,11 @@ async function main() {
     status = await json("/status.json");
     diagnosticPanel();
   } catch {showError("statusError")}
+  const id = location.hash.match(/^#job=([0-9a-f]{32})$/)?.[1];
+  if (id) await perform(async () => {
+    try {await accept(await json(jobPath({id})))}
+    catch (err) {remember(); throw err}       // deleted since: drop it from the address
+  });
 }
 main().catch(() => {
   const locale = copy?.[preferred(navigator.languages)] || copy?.en || copy?.ko;

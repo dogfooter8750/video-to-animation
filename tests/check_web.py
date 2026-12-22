@@ -298,7 +298,7 @@ def workflow(browser, url, movie, backend, width):
             assert data == b"[]" if key == "contacts" else data.startswith(b"Kaydara")
             item.delete()
 
-        page.reload()
+        page.goto(url)
         wait(page, "#opening")
         press(page, "#recent")
         wait(page, "#jobs .row button")
@@ -396,7 +396,7 @@ def check_waiting(browser, url, movie, backend, app):
             page.click("#stop")
             wait(page, "#resume:enabled")
 
-            page.reload()
+            page.goto(url)
             wait(page, "#opening")
             page.click("#recent")
             gate.clear()
@@ -426,7 +426,7 @@ def check_waiting(browser, url, movie, backend, app):
             page.keyboard.press("Escape")
 
             # While a history entry is still loading, the start buttons wait.
-            page.reload()
+            page.goto(url)
             wait(page, "#opening")
             page.click("#recent")
             read = app.sessions.view
@@ -627,7 +627,15 @@ def check_running(browser, url, movie, backend):
         expect(page.locator("#video")).to_be_visible()
         expect(page.locator("#buffer")).to_be_hidden()
 
+        # A reload keeps the job and the chosen language.
+        page.select_option("#lang", "ja")
         page.reload()
+        wait(page, "#stop:enabled")
+        expect(page.locator("#lang")).to_have_value("ja")
+        expect(page.locator("#video")).to_be_visible()
+        page.select_option("#lang", "ko")
+
+        page.goto(url)
         wait(page, "#opening")
         page.click("#recent")
         page.click("#jobs .row button:first-child")
@@ -637,6 +645,12 @@ def check_running(browser, url, movie, backend):
         page.click("#stop")
         wait(page, "#resume:enabled")
         assert not errors, errors
+        # An address left over from a deleted job goes back to the first screen.
+        page.goto("about:blank")
+        page.goto(url + "#job=" + "0" * 32)
+        wait(page, "#error")
+        wait(page, "#opening")
+        assert page.url == url
         print("A running job shows its clip", flush=True)
     finally:
         backend.hold.clear()
@@ -868,7 +882,7 @@ def check_people(browser, url, movie, width):
         all_languages(page, "#results")
 
         # The page can be reopened from the job view alone, including after a total failure.
-        page.reload()
+        page.goto(url)
         wait(page, "#opening")
         press(page, "#recent")
         wait(page, "#jobs .row button")
@@ -878,7 +892,7 @@ def check_people(browser, url, movie, width):
         expect(page.locator("#download-stage")).to_contain_text("3")
         fake.override = {**crowd_view(crowd(("failed", "failed", "failed"), step="persons", current=None),
                                       state="failed"), "error": "processing"}
-        page.reload()
+        page.goto(url)
         wait(page, "#opening")
         press(page, "#recent")
         press(page, "#jobs .row button:first-child")
