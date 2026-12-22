@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORD = "tools/public-files.json"
 BINARY = {"assets/mannequin/mannequin.blend": b"BLENDER", "assets/mannequin/mannequin.fbx": b"Kaydara FBX Binary"}
 EMAIL = re.compile(r"[\w.!#$%&'*+/=?^{}|~-]+@[\w.-]+\.[A-Za-z]{2,}", re.ASCII)
+# Public send-only address of the assistant co-author trailer in commit messages.
+PUBLIC_EMAILS = {"noreply" + "@anthropic.com"}
 PRIVATE = re.compile(
     r"(?<![\w.])(?:(?:10|100)\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)"
     r"(?:\.\d{1,3}){2}(?![\d.])|(?<!\w)(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[0-9a-f:]*:", re.I)
@@ -47,7 +49,8 @@ def findings(text: str) -> set[str]:
     # The pinned Windows cuRAND release has four numeric version components.
     if PRIVATE.search(re.sub(r"(?im)^\s*[\x22']?nvidia-curand==\d+\.\d+\.\d+\.\d+(?=[.*\s])", "", text)):
         issues.add("private-address")
-    if any(m.group().lower().split("@")[-1] != "users.noreply.github.com" for m in EMAIL.finditer(text)):
+    if any(m.group().lower().split("@")[-1] != "users.noreply.github.com"
+           and m.group().lower() not in PUBLIC_EMAILS for m in EMAIL.finditer(text)):
         issues.add("email")
     if any(expr.search(text) for expr in SECRETS):
         issues.add("credential")
