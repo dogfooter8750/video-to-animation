@@ -46,6 +46,21 @@ def test_screen_copy_and_substitutions():
                 assert not re.search("[가-힣]", line)
 
 
+def test_one_word_names_a_frame_and_scene_means_a_cut():
+    words = {lang: json.loads((paths.ROOT / f"web/locales/{lang}.json").read_text(encoding="utf-8"))
+             for lang in ("ko", "ja", "zh-Hant")}
+    cuts = {"cut", "personCut", "scenes", "scene"}          # these are about the shot changing
+    for key, line in words["ko"].items():
+        assert "프레임" not in line, key
+        assert key in cuts or "장면" not in line, key
+    for key, line in words["ja"].items():
+        assert key in cuts or "場面" not in line, key
+    for key, line in words["zh-Hant"].items():
+        assert not re.search("(?<!影)格(?!式)", line), key
+    for key in ("peopleFrame", "findNone"):
+        assert "畫面" not in words["zh-Hant"][key], key
+
+
 def test_preview_is_a_separate_bounded_proxy(tmp_path, movie):
     with running(tmp_path) as api:
         key = api.create(movie)
