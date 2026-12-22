@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -204,6 +205,29 @@ def test_the_linux_locale_picks_the_terminal_language(monkeypatch, lang, expecte
     monkeypatch.delenv("LC_MESSAGES", raising=False)
     monkeypatch.setenv("LANG", lang)
     assert paths.korean() is expected
+
+
+@pytest.mark.parametrize("script,lang", [("run.ps1", ""), ("run.sh", "en_US.UTF-8"), ("run.sh", "ko_KR.UTF-8")])
+def test_a_missing_uv_is_named_in_one_line(tmp_path, script, lang):
+    shell = shutil.which("powershell" if script == "run.ps1" else "sh")
+    if not shell or (script == "run.ps1" and os.name != "nt"):
+        pytest.skip("no shell for this launcher")
+    bare = [os.path.dirname(shell)]                 # nothing on this PATH provides uv
+    if os.name == "nt":
+        bare.append(os.path.join(os.environ["SystemRoot"], "System32"))
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("PATH", "LANG", "LC_ALL", "LC_MESSAGES")}
+    env.update(PATH=os.pathsep.join(bare), VTA_HOME=str(tmp_path / "empty"), LANG=lang)
+    command = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] if script == "run.ps1" else [shell]
+    for word in ("setup", "doctor"):                # both ways into uv
+        done = subprocess.run([*command, str(paths.ROOT / script), word], env=env, capture_output=True, timeout=60)
+        text = (done.stdout + done.stderr).decode("utf-8", "replace")
+        assert done.returncode == 2, text
+        assert len([line for line in text.splitlines() if line.strip()]) == 1, text
+        assert "https://docs.astral.sh/uv/" in text
+        if lang:
+            assert ("먼저" in text) is lang.startswith("ko"), text
+    raw = (paths.ROOT / "run.ps1").read_bytes()
+    assert raw.isascii() or raw.startswith(b"\xef\xbb\xbf")     # Windows PowerShell reads it as UTF-8
 
 
 def test_local_input_only(tmp_path):
