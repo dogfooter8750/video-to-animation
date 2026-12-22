@@ -89,6 +89,8 @@
   "shorten": "Shorten clip",
   "failedTitle": "Couldn’t finish the job",
   "retryHint": "Try again or choose a shorter clip.",
+  "log": "Download log",
+  "stoppedAt": "Stopped at: {phase}. Attach the log if you report the problem.",
   "resultTitle": "Compare and save",
   "resultHelp": "Play the original and the mannequin together.",
   "original": "Original",

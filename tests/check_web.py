@@ -643,6 +643,30 @@ def check_running(browser, url, movie, backend):
         context.close()
 
 
+def check_failure(browser, url, movie, backend):
+    """A failure says where it stopped, offers one main button and a log to report it with."""
+    context, page, errors, _ = open_page(browser, url, 390, "ko-KR")
+    try:
+        pick_file(page, movie)
+        backend.error = True
+        page.click("#target")
+        page.click("#convert")
+        wait(page, "#log:enabled")
+        expect(page.locator("#stopped-at")).to_contain_text("사람 추적")
+        expect(page.locator("#resume")).to_have_class(re.compile(r"\bprimary\b"))
+        expect(page.locator("#reselect")).not_to_have_class(re.compile(r"\bprimary\b"))
+        all_languages(page, "#recover")
+        with page.expect_download() as got:
+            page.click("#log")
+        assert got.value.suggested_filename == "vta-log.json"
+        assert '"error": "processing"' in Path(got.value.path()).read_text(encoding="utf-8")
+        assert not errors, errors
+        print("A failure names its stage and gives a log", flush=True)
+    finally:
+        backend.error = False
+        context.close()
+
+
 def check_stopped(browser, url, movie, backend, app):
     """A stopped app is named as such, not blamed on the file or the address."""
     context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
@@ -894,6 +918,7 @@ def main():
                     check_waiting(browser, url, movie, backend, apps[-1])
                     check_status_reads(browser, url, movie, backend, apps[-1])
                     check_running(browser, url, movie, backend)
+                    check_failure(browser, url, movie, backend)
                 backend = ScreenBackend()
                 with local_server(root / "jobs", movie, backend) as url:
                     for width in (1440, 390):

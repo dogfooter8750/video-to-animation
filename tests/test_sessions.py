@@ -498,3 +498,23 @@ def test_the_check_gets_time_in_proportion_to_the_video(monkeypatch):
                         limits.append(deadline - time.monotonic()) or "frame=9000\nout_time_us=300000000")
     inspect_video(None, transfer.Limits(), threading.Event())
     assert limits[0] > 1000
+
+
+def test_the_failure_log_needs_no_rights_and_carries_no_paths(tmp_path, movie):
+    fake = FakeBackend()
+    fake.error = True
+    with running(tmp_path, backend=fake) as api:
+        key = api.create(movie)
+        api.call("jobs/" + key + "/select", PICK)
+        api.wait(key, "failed")
+        folder = api.app.sessions.jobs / key
+        stage = {"error": "processing", "failure": "RuntimeError", "trace": [["body.py", "run", 10]], "note": str(folder)}
+        atomic_json(folder / "timings.json", {"run": "x", "stages": {"body": stage}})
+        atomic_json(folder / "people/p2/timings.json", {"run": "x", "stages": {"track": {"error": "memory"}}})
+        raw = api.call("jobs/" + key + "/files/log")
+        log = json.loads(raw)
+        assert (log["state"], log["stage"], log["error"]) == ("failed", "track", "processing")
+        assert log["stages"]["body"] == {k: v for k, v in stage.items() if k != "note"}
+        assert log["stages"]["p2/track"] == {"error": "memory"}
+        text = raw.decode("utf-8")
+        assert tmp_path.name not in text and key not in text and log["version"] and "gpu" in log

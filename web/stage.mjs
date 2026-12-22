@@ -139,5 +139,5 @@ export function personWarnings(group, n) {
 }
 
 export function downloadName(name) {
-  return name === "all" ? "people.zip" : name.endsWith("contacts") ? name + ".json" : name + ".fbx";
+  return name === "log" ? "vta-log.json" : name === "all" ? "people.zip" : name.endsWith("contacts") ? name + ".json" : name + ".fbx";
 }

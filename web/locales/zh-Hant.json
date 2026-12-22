@@ -89,6 +89,8 @@
   "shorten": "縮短片段",
   "failedTitle": "無法完成工作",
   "retryHint": "請重試或選取較短的片段。",
+  "log": "下載記錄",
+  "stoppedAt": "停在的步驟：{phase}。回報問題時請附上這份記錄。",
   "resultTitle": "比較並儲存動作",
   "resultHelp": "同步播放原始影片和人偶動作。",
   "original": "原始影片",

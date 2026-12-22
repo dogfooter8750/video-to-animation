@@ -372,6 +372,12 @@ function recovery() {
   if (short()) text("hint",spaceText());
   else if (job.error === "disk" && job.space) text("hint",t("spaceReady"));
   visible("recheck",short());
+  const failed = job.state === "failed";
+  visible("fail-info",failed);
+  if (failed) text("stopped-at",t("stoppedAt",{phase:phaseName(job.phase || job.stage)}));
+  // One main button: starting again where that is possible, otherwise choosing again.
+  $("reselect").classList.toggle("primary",$("resume").hidden);
+  $("log").disabled = busy;
   // perform() drops clicks while it works, so these wait until it has finished.
   text("resume",t(busy ? "readying" : "resume"));
   $("resume").disabled = busy || short();
@@ -904,6 +910,7 @@ function bind() {
   $("convert").onclick = () => action("select",request(selection));
   $("stop").onclick = () => action("cancel");
   $("resume").onclick = () => action("resume");
+  $("log").onclick = () => perform(() => download(job,"log"));
   $("retry-people").onclick = () => action("retry");
   $("download-all").onclick = $("download-stage").onclick = e => saveFile(e.currentTarget.dataset.file);
   $("render").onclick = () => action("render");

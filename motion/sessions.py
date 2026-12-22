@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
+import io
+import json
 from pathlib import Path
+import platform
 import queue
 import re
 import secrets
@@ -17,9 +20,10 @@ import threading
 import time
 from typing import Protocol
 
+from .doctor import gpu_info
 from .models import atomic_json, digest
 from .group import MAX_PEOPLE
-from .paths import FRAME_BYTES, ROOT, AlreadyRunning, job_bytes, person_bytes, remaining, work_root
+from .paths import FRAME_BYTES, ROOT, VERSION, AlreadyRunning, job_bytes, person_bytes, remaining, work_root
 from .transfer import Downloader, Limits, Problem, transfer
 from .web_media import inspect_video, interval, number, prepare, preview_video, read, regular
 
@@ -100,6 +104,11 @@ class TrackingIssue(Problem):
     def __init__(self, reason, frame):
         super().__init__(reason if reason in ISSUES else "lost", 422)
         self.frame = frame
+
+
+# The fields of a stage record that go into the log. The worker keeps no messages or paths in them.
+REPORTED = ("error", "exit", "failure", "trace", "frame", "wall_s", "compute_s", "precision", "torch",
+            "allocated_mib", "reserved_mib", "peak_ram_mib", "free_before_mib", "free_after_mib", "shared_slow")
 
 
 def issue(reason, frame, frames):
@@ -734,8 +743,31 @@ class Sessions:
             with self.lock:
                 self.previewing.discard(key)
 
+    def report(self, key):
+        """What to attach when asking for help: no file names, folders, addresses or pictures."""
+        with self.lock:
+            root, doc = folder(self.jobs, key), self.get(key)
+        data = {field: doc.get(field) for field in ("state", "stage", "phase", "error", "issue", "done", "total",
+                                                    "frames", "fps", "width", "height", "range")}
+        data["stages"] = {}
+        people = sorted(root.glob("people/p*/timings.json"))
+        for path, prefix in [(root / "timings.json", ""), (root / "group/timings.json", "group/"),
+                             *((path, path.parent.name + "/") for path in people)]:
+            try:
+                for stage, info in json.loads(path.read_bytes())["stages"].items():
+                    data["stages"][prefix + stage] = {k: info[k] for k in REPORTED if k in info}
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+        data.update(version=VERSION, system=platform.system() + " " + platform.release(),
+                    python=platform.python_version(), gpu=gpu_info())
+        return json.dumps(data, indent=2).encode()
+
     @contextmanager
     def download(self, key, name):
+        if name == "log":              # a failed job has no confirmed rights, and the log holds nothing of the video
+            body = self.report(key)
+            yield io.BytesIO(body), len(body), "application/json", "vta-log.json"
+            return
         # Verify on each request and send from the same file handle that was hashed.
         with self.lock:
             root, doc = folder(self.jobs, key), self.get(key)

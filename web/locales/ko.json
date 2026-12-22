@@ -89,6 +89,8 @@
   "shorten": "구간 줄이기",
   "failedTitle": "작업을 마치지 못했어요",
   "retryHint": "다시 시작하거나 더 짧은 구간을 골라 주세요.",
+  "log": "기록 받기",
+  "stoppedAt": "멈춘 단계: {phase}. 문제를 알릴 때는 기록을 함께 보내 주세요.",
   "resultTitle": "동작을 비교하고 저장하세요",
   "resultHelp": "원본과 마네킹을 함께 재생해 보세요.",
   "original": "원본",
