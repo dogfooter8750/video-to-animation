@@ -135,7 +135,7 @@
   "targets/mannequin26.json": "3c8d96c2ff0e11a89639aa47b46817101725c7bf621ad99264bf3a7d20a3b0bb",
   "tests/check_gpu_web.py": "6111ed7e15cbb986c8a80908cc1f8bbad7cf4efe25c2da4324065fce41995203",
   "tests/check_web.py": "5108e160ab497ed8a1170e4b1c802665e7183883d24f59c2600f0777ba367717",
-  "tests/stage.test.mjs": "a41693463d3f5ea60056889393ffa78e965d8370ff7f5dd756c93fd5debc8dbb",
+  "tests/stage.test.mjs": "cf1e5f236319a3ac63ad136fe5630be2a3ad46c7b74fc4aeda4d3a45e3cc2949",
   "tests/test_camera.py": "50ee77566d7dca58692f22f9437a1f8422c87bbd5a08436e94035c411669c015",
   "tests/test_filters.py": "b84f5ef75a82f722a4fbad052dbc21ad1b783117ac4c1cd2a0dbb0f92a5d3c97",
   "tests/test_fixes.py": "606485e69a588a9068ae300d47556aba955db2abc1ef327e16f4d65ce126182d",
@@ -172,5 +172,5 @@
   "web/mark.svg": "e62cb034da0d04c265620b04244c3a70a6e9f6dc20497691099ee4282cfc9ec7",
   "web/player.js": "7b1ef3e166ca738706778990061313440422a279ab900a9374d989fa76b193e8",
   "web/sample.js": "85cc157f6fe51fae3fe3327807fe7658f80e13d78189033f6ad2f5b8032b3f36",
-  "web/stage.mjs": "203e1826a889785f179f7235133a8952a0b1e3b4c60f0a3e27e0d7d134feffc8"
+  "web/stage.mjs": "81398d287fa1714c70dd065cd3b42846f2ced15110efa808addc93555f74b921"
 }

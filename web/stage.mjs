@@ -40,9 +40,10 @@ export function rangeInfo(job, from, to) {
 export function shorterRange(job) {
   let {start, end} = job.range;
   const frame = job.issue?.frame;
-  if (frame === 0 && job.frames > 1) start += 1 / job.fps;
-  else end = start + (frame ? frame / job.fps : (end - start) / 2);
-  return {start:+start.toFixed(6), end:+end.toFixed(6)};
+  // The boxes show two decimals. Round inwards so that the frame where tracking stopped stays out.
+  if (frame === 0 && job.frames > 1) start = Math.ceil((start + 1 / job.fps) * 100 - 1e-4) / 100;
+  else end = Math.floor((start + (frame ? frame / job.fps : (end - start) / 2)) * 100 + 1e-4) / 100;
+  return {start, end};
 }
 
 export function fit(width, height, imageWidth, imageHeight) {

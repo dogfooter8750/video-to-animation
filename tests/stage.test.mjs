@@ -48,7 +48,21 @@ test("shortening skips a bad first frame and preserves the source offset", () =>
   const job = {range:{start:7,end:12},frames:150,fps:30};
   assert.deepEqual(shorterRange(job),{start:7,end:9.5});
   assert.deepEqual(shorterRange({...job,issue:{frame:12}}),{start:7,end:7.4});
-  assert.deepEqual(shorterRange({...job,issue:{frame:0}}),{start:7.033333,end:12});
+  assert.deepEqual(shorterRange({...job,issue:{frame:0}}),{start:7.04,end:12});
+});
+
+test("a shortened range fits its two-decimal boxes and still ends before the lost frame", () => {
+  const job = {range:{start:0,end:5},seconds:5,source_rate:"30",frames:150,fps:30};
+  assert.deepEqual(shorterRange({...job,issue:{frame:142}}),{start:0,end:4.73});
+  assert.equal(rangeInfo(job,"0","4.73").frames,142);                    // frames 0..141, the lost one stays out
+  assert.deepEqual(shorterRange({...job,issue:{frame:141}}),{start:0,end:4.7});
+  for (const fps of [24,30,60]) {
+    for (let frame = 1; frame < 5 * fps; frame++) {
+      const cut = shorterRange({range:{start:0,end:5},frames:5*fps,fps,issue:{frame}});
+      const info = rangeInfo({range:{start:0,end:5},seconds:5,source_rate:String(fps)},String(cut.start),String(cut.end));
+      assert.ok(String(cut.end).length <= 4 && info.frames <= frame && info.valid, `${fps} fps, frame ${frame}`);
+    }
+  }
 });
 
 test("the picker fits the displayed video inside the letterbox", () => {
