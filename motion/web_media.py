@@ -120,6 +120,8 @@ def probe(path, deadline, cancel, limits, *, count=False):
 def inspect_video(path, limits, cancel):
     deadline = time.monotonic() + limits.probe_timeout
     meta = probe(path, deadline, cancel, limits)
+    # Decoding takes longer the longer the video is, so it gets time in proportion.
+    deadline = time.monotonic() + limits.probe_timeout + 4 * meta["seconds"]
     # Decode the selected stream. Reject lying metadata and still image containers.
     out = media("ffmpeg", ["-nostdin", "-xerror", "-nostats", "-progress", "pipe:1",
                            *source_args(path), "-map", "0:V:0", "-an", "-sn", "-dn",

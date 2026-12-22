@@ -30,7 +30,7 @@ class Limits:
     reserve: int = 512 * MIB
     transfer_timeout: int = 120
     probe_timeout: int = 45
-    clip_timeout: int = 120
+    clip_timeout: int = 300
     expiry: int = 3600
     redirects: int = 3
     requests_per_minute: int = 12

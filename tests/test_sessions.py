@@ -470,3 +470,31 @@ def test_each_intake_reason_has_its_own_message():
         words = json.loads((paths.ROOT / f"web/locales/{language}.json").read_text(encoding="utf-8"))
         texts = [words.get(code) for code in (*REASONS, "format", "limits")]
         assert all(texts) and len(set(texts)) == len(texts), language
+
+
+def test_a_slow_copy_from_this_pc_is_not_cut_off(tmp_path, movie):
+    # The total limit is for downloads. A copy on this PC only fails when nothing arrives for a while.
+    with running(tmp_path, limits=transfer.Limits(transfer_timeout=1)) as api:
+        conn = http.client.HTTPConnection(api.app.address, timeout=10)
+        try:
+            conn.putrequest("POST", "/api/uploads", skip_accept_encoding=True)
+            for name, value in (("Origin", "http://" + api.app.address), ("X-VTA-Request", "1"),
+                                ("Content-Type", "application/octet-stream"), ("Content-Length", str(len(movie)))):
+                conn.putheader(name, value)
+            conn.endheaders()
+            conn.send(movie[:100])
+            time.sleep(1.5)
+            conn.send(movie[100:])
+            assert conn.getresponse().status == 201
+        finally:
+            conn.close()
+
+
+def test_the_check_gets_time_in_proportion_to_the_video(monkeypatch):
+    limits = []
+    monkeypatch.setattr(web_media, "probe", lambda *args: {"seconds": 300.0, "fps": 30})
+    monkeypatch.setattr(web_media, "source_args", lambda *args: [])
+    monkeypatch.setattr(web_media, "media", lambda name, args, deadline, cancel:
+                        limits.append(deadline - time.monotonic()) or "frame=9000\nout_time_us=300000000")
+    inspect_video(None, transfer.Limits(), threading.Event())
+    assert limits[0] > 1000

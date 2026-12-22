@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import threading
@@ -112,8 +113,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/uploads":
             if self.headers.get_content_type() != "application/octet-stream":
                 raise Problem("type", 415)
-            self.connection.settimeout(min(12, left(deadline)))
-            return self.json_response(service.ingest(reader=self.rfile, length=size, deadline=deadline), 201)
+            # A copy from this PC has no total limit, however slow the disk. It only ends
+            # when nothing arrives for a while.
+            self.connection.settimeout(12)
+            return self.json_response(service.ingest(reader=self.rfile, length=size, deadline=math.inf), 201)
         data = self.json_body(size, deadline)
         if self.path == "/api/memory":
             from .doctor import gpu_info, hardware_checks
