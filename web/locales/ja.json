@@ -73,6 +73,7 @@
   "preview": "プレビューの作成",
   "pose": "3D姿勢の推定",
   "amount": "{done} / {total}フレーム",
+  "loadingModel": "モデルを読み込んでいます。初回は数分かかることがあります。",
   "stop": "停止",
   "stopping": "処理を停止しています",
   "stopped": "処理が止まりました",

@@ -73,6 +73,7 @@
   "preview": "미리보기 만들기",
   "pose": "3D 자세 계산",
   "amount": "{done} / {total}장",
+  "loadingModel": "모델을 불러오고 있어요. 처음에는 몇 분 걸릴 수 있어요.",
   "stop": "작업 중지",
   "stopping": "작업을 멈추고 있어요",
   "stopped": "작업이 중단됐어요",

@@ -9,6 +9,10 @@ export const maxPeople = 9;
 export const palette = ["#e04d52", "#57b866", "#f5d147", "#9e70db", "#47c2db", "#f58fc2", "#9aa0a6", "#f0933b", "#a3b341"];
 export const groupPhases = ["people", "persons", "stage", "export"];
 
+// These stages read their model before the first frame. The first time that can take minutes with no count to show.
+export const awaitingFirstFrame = job => job?.state === "running" &&
+  ["people", "track", "convert"].includes(job.phase || job.stage) && !(job.done > 0);
+
 export function preferred(languages) {
   for (const code of languages) {
     const base = code.toLowerCase().split("-")[0];

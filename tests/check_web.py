@@ -825,6 +825,19 @@ def check_people(browser, url, movie, width):
         assert page.locator("#phases li").count() == 4
         all_languages(page, "#progress")
 
+        # Until the first frame of a stage the screen says that the model is loading, for one person at a time and
+        # for the stage that numbers everyone.
+        loading = "모델을 불러오고 있어요. 처음에는 몇 분 걸릴 수 있어요." if ko else \
+            "Loading the model. The first time can take a few minutes."
+        for view in (crowd_view(crowd(("done", "running", "waiting")), done=0),
+                     crowd_view(crowd(("waiting",) * 3, step="people", current=None),
+                                stage="track", phase="people", done=0, total=0)):
+            fake.override = view
+            expect(page.locator("#amount")).to_have_text(loading)
+            expect(page.locator("#people-list")).not_to_contain_text("0 /")
+        fake.override = crowd_view(crowd(("done", "running", "waiting")))
+        expect(page.locator("#amount")).to_have_text("5 / 12장" if ko else "5 / 12 frames")
+
         # One person fails: the alert names the person and the reason at once while the others go on.
         fake.override = crowd_view(crowd(("done", "failed", "running"), current=3))
         wait(page, "#people-alert")

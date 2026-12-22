@@ -73,6 +73,7 @@
   "preview": "建立預覽",
   "pose": "估算 3D 姿勢",
   "amount": "{done} / {total} 個影格",
+  "loadingModel": "正在載入模型。第一次可能需要幾分鐘。",
   "stop": "停止工作",
   "stopping": "正在停止工作",
   "stopped": "工作已停止",

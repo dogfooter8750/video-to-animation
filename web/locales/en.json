@@ -73,6 +73,7 @@
   "preview": "Build preview",
   "pose": "Estimate 3D pose",
   "amount": "{done} / {total} frames",
+  "loadingModel": "Loading the model. The first time can take a few minutes.",
   "stop": "Stop",
   "stopping": "Stopping the job",
   "stopped": "Job stopped",

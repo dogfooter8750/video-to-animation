@@ -4,7 +4,7 @@
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {preferred, screenFor, rangeInfo, shorterRange, fit, move, sampleFrames, canSave} from "../web/stage.mjs";
+import {preferred, screenFor, rangeInfo, shorterRange, fit, move, sampleFrames, canSave, awaitingFirstFrame} from "../web/stage.mjs";
 import {boxHit, downloadName, foundPeople, groupNeed, groupOf, groupShort, groupStep, inBox, maxPeople, nearest,
   palette, personFiles, personWarnings, picks, request} from "../web/stage.mjs";
 
@@ -63,6 +63,18 @@ test("a shortened range fits its two-decimal boxes and still ends before the los
       assert.ok(String(cut.end).length <= 4 && info.frames <= frame && info.valid, `${fps} fps, frame ${frame}`);
     }
   }
+});
+
+test("the model loading note covers only the wait for the first frame", () => {
+  const job = phase => ({state:"running",stage:"convert",phase,done:0,total:90});
+  for (const phase of ["people","track","convert"]) {
+    assert.equal(awaitingFirstFrame(job(phase)),true,phase);
+    assert.equal(awaitingFirstFrame({...job(phase),total:0}),true,phase);        // before the worker has started
+    assert.equal(awaitingFirstFrame({...job(phase),done:1}),false,phase);
+  }
+  for (const phase of ["prepare","smooth","verify","preview","stage","export"]) assert.equal(awaitingFirstFrame(job(phase)),false,phase);
+  for (const state of ["queued","canceling","failed","done"]) assert.equal(awaitingFirstFrame({...job("track"),state}),false,state);
+  assert.equal(awaitingFirstFrame(null),false);
 });
 
 test("the picker fits the displayed video inside the letterbox", () => {

@@ -2,7 +2,7 @@
 // Copyright 2026 dogfooter and contributors
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
-import {active, canSave, downloadName, foundPeople, groupNeed, groupOf, groupPhases, groupShort, groupStep, maxPeople,
+import {active, awaitingFirstFrame, canSave, downloadName, foundPeople, groupNeed, groupOf, groupPhases, groupShort, groupStep, maxPeople,
   modes, palette, personFiles, personWarnings, phases, picks, preferred, rangeInfo, request, screenFor,
   shorterRange} from "./stage.mjs";
 import {createJob, download, jobs, jobPath, json, proxy} from "./intake.js";
@@ -279,7 +279,7 @@ function showPeopleRows(list, group, failedOnly = false) {
       if (job?.total) {
         meter.max = job.total;
         meter.value = job.done;
-        note.textContent += " · " + t("amount",{done:job.done,total:job.total});
+        if (!awaitingFirstFrame(job)) note.textContent += " · " + t("amount",{done:job.done,total:job.total});
       }
       row.append(meter);
     } else if (person.state === "done") {
@@ -334,7 +334,8 @@ function showProgress() {
   if (sample) text("usage",Number.isFinite(sample.free) ?
     t("stageMemory",{phase:t(sample.stage === "body" ? "pose" : "track"),free:sample.free}) : t("measureError"));
   visible("slow",!!job?.slow);
-  text("amount",job?.total ? t("amount",{done:job.done,total:job.total}) : "");
+  text("amount",awaitingFirstFrame(job) ? t("loadingModel") :
+    job?.total ? t("amount",{done:job.done,total:job.total}) : "");
   if (job?.total) {
     $("meter").max = job.total;
     $("meter").value = job.done;
