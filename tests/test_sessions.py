@@ -435,3 +435,9 @@ def test_format_guidance_names_ogv():
         assert "OGV" in words["limit"] and "OGV" in words["format"], name
     assert ".ogv" in (paths.ROOT / "web/index.html").read_text(encoding="utf-8")
     assert "OGV" in (paths.ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_the_screen_is_told_whether_this_pc_can_convert(tmp_path):
+    for backend, expected in ((None, False), (FakeBackend(), True)):
+        with server.create_server({"checks": {}}, root=tmp_path / str(expected), backend=backend) as app:
+            assert json.loads(app.status)["available"] is expected

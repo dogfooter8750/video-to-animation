@@ -204,7 +204,9 @@ class LocalServer(ThreadingHTTPServer):
         self.next_cleanup = time.monotonic() + 30
         self.capacity = threading.BoundedSemaphore(12)
         try:
-            self.status = json.dumps(status, allow_nan=False).encode()
+            # The screen says before a video is chosen when this PC cannot convert.
+            self.status = json.dumps({**status, "available": options.get("backend") is not None},
+                                     allow_nan=False).encode()
             self.sessions = Sessions(**options)
         except BaseException:
             self.server_close()

@@ -76,8 +76,11 @@ function diagnosticPanel() {
   const items = [g.name, g.driver, g.vram && t("memory",{free:g.free,total:g.vram}),
     s.ram && t("ram",{value:s.ram}), s.required_gib && t("disk",{free:s.work_gib,required:s.required_gib})];
   text("hardware",items.filter(Boolean).join(" · "));
+  visible("not-ready",s.available === false);
+  // What needs fixing comes first: required items, then the recommended memory sizes.
+  const rank = ([key,ok]) => ok === false ? (["vram","free_vram"].includes(key) ? 1 : 0) : ok === null ? 2 : 3;
   $("checks").replaceChildren();
-  for (const [key,ok] of Object.entries(s.checks || {})) {
+  for (const [key,ok] of Object.entries(s.checks || {}).sort((a,b) => rank(a) - rank(b))) {
     if (!Object.hasOwn(ui.names,key)) continue;
     const row = document.createElement("div");
     const title = document.createElement("dt"), value = document.createElement("dd");
@@ -85,7 +88,8 @@ function diagnosticPanel() {
     let help = ui.help[key];
     if (key === "models" && Object.values(s.models || {}).includes("damaged")) help = t("damaged");
     if (key === "access" && Object.hasOwn(ui.access,s.access)) help = ui.access[s.access];
-    value.className = ok ? "ok" : "";
+    value.className = ok ? "ok" : ok === false ? "bad" : "";
+    if (ok === false) title.className = "bad";
     value.textContent = ok ? t("pass") : ok === null ? t("skip") : help;
     row.append(title,value);
     $("checks").append(row);
@@ -841,7 +845,7 @@ function bind() {
   $("lang").onchange = language;
   $("new").onclick = $("home").onclick = home;
   $("recent").onclick = historyList;
-  $("system").onclick = () => $("diagnostics").showModal();
+  $("system").onclick = $("not-ready").onclick = () => $("diagnostics").showModal();
   $("remove").onclick = async () => {
     const id = pendingDelete;
     $("remove").disabled = true;

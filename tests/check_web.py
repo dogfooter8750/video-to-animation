@@ -488,6 +488,14 @@ def check_status_reads(browser, url, movie, backend, app):
 
 def check_drop(browser, url, movie):
     context, page, errors, _ = open_page(browser, url, 390, "ja-JP")
+    # A PC that cannot convert says so before a video is chosen, and lists what to fix first.
+    wait(page, "#not-ready")
+    all_languages(page, "#opening")
+    page.click("#not-ready")
+    rows = page.locator("#checks > div")
+    expect(rows.first.locator("dd")).to_have_class("bad")
+    expect(rows.last.locator("dd")).to_have_class("ok")
+    page.keyboard.press("Escape")
     page.evaluate("""(encoded)=>{
         const t = new DataTransfer();
         t.items.add(new File([Uint8Array.from(atob(encoded), c=>c.charCodeAt(0))],
@@ -584,6 +592,7 @@ def check_running(browser, url, movie, backend):
     """A running job shows its clip, when it is opened again and when the clip appears during the run."""
     context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
     try:
+        expect(page.locator("#not-ready")).to_be_hidden()
         pick_file(page, movie)
         backend.hold.set()
         # The two second trial cuts its clip first and converts it in the same run.
