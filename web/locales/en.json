@@ -145,6 +145,7 @@
   "missing": "Job not found. Refresh recent jobs.",
   "previewError": "Can’t play the preview. Reopen the job in a browser that supports MP4 playback.",
   "format": "Can’t read this video. Choose an MP4, MOV, WebM, MKV or OGV file.",
+  "offline": "The app has stopped. Start it again in the terminal and continue in the new window it opens.",
   "dimensions": "The video is too large. Scale it down to 4096×2160 or smaller and add it again.",
   "codec": "This video’s codec can’t be read. Convert it to an H.264 MP4 and add it again.",
   "fps": "Only videos from 1 to 240 frames per second work. Save it at 30 or 60 and add it again.",

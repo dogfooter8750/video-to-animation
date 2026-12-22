@@ -40,7 +40,7 @@ function fail(err) {
     rate:"rate",busy:"busy",preview:"previewError",unverified:"unverified",missing:"missing",
     backend_unavailable:"unavailable",fullscreen:"fullError",rights:"rightsHelp",
     unavailable:"unverified",format:"format",video:"format",codec:"codec",dimensions:"dimensions",
-    fps:"fps",still:"still",page:"page",
+    fps:"fps",still:"still",page:"page",offline:"offline",
     find:"findError"
   })[err.message] || "failed");
 }
@@ -675,7 +675,7 @@ function watch() {
       const next = await json(jobPath(job));
       if (generation !== token || busy) return;
       misses = 0;
-      if (errorKey === "pollError") showError(null);
+      if (errorKey === "pollError" || errorKey === "offline") showError(null);
       if (!active(next)) return perform(() => accept(next));
       job = next;
       render();
@@ -684,8 +684,9 @@ function watch() {
     } catch (err) {
       if (generation !== token) return;
       if (err.message === "missing") return fail(err);
-      // The job keeps running on the server. One failed read says nothing about it.
-      if (++misses >= 8) showError("pollError");
+      // The job keeps running on the server. One failed read says nothing about it, unless the app is gone.
+      if (err.message === "offline") showError("offline");
+      else if (++misses >= 8) showError("pollError");
       watch();
     }
   },250);

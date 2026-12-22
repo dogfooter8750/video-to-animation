@@ -643,6 +643,28 @@ def check_running(browser, url, movie, backend):
         context.close()
 
 
+def check_stopped(browser, url, movie, backend, app):
+    """A stopped app is named as such, not blamed on the file or the address."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    try:
+        pick_file(page, movie)
+        backend.hold.set()
+        page.click("#target")
+        page.click("#convert")
+        wait(page, "#stop:enabled")
+        app.shutdown()
+        app.server_close()
+        error = page.locator("#error")              # Windows takes a while to refuse, and the screen asks twice
+        expect(error).to_contain_text("터미널에서 다시", timeout=15000)   # while following the progress
+        page.click("#stop")
+        expect(error).to_contain_text("터미널에서 다시", timeout=15000)   # and by a button
+        assert not errors, errors
+        print("A stopped app is named", flush=True)
+    finally:
+        backend.hold.clear()
+        context.close()
+
+
 def pins(page):
     return page.locator("#pins .pin.num").all_inner_texts()
 
@@ -882,6 +904,9 @@ def main():
                         check_people(browser, url, movie, width)
                 with local_server(root / "local", movie, None) as url:
                     check_drop(browser, url, movie)
+                backend = ScreenBackend()
+                with local_server(root / "stopped", movie, backend, apps=apps) as url:
+                    check_stopped(browser, url, movie, backend, apps[-1])
             finally:
                 browser.close()
 

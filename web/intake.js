@@ -12,7 +12,11 @@ async function response(path, data) {
     headers: {"X-VTA-Request":"1", "Content-Type": file ? "application/octet-stream" : "application/json"},
     body: file ? data : JSON.stringify(data)
   };
-  const res = await fetch(path, {...options, cache:"no-store"});
+  const res = await fetch(path, {...options, cache:"no-store"}).catch(async () => {
+    // A refused upload can also break the connection. Only a server that does not answer at all is gone.
+    await fetch("/status.json", {cache:"no-store"}).catch(() => {throw Error("offline")});
+    throw Error("request");
+  });
   if (!res.ok) {
     const reason = await res.json().catch(() => ({}));
     throw Error(reason.error || "request");
