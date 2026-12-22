@@ -18,7 +18,7 @@ def build():
     from .rig import build_rig_record, zero_rest
 
     with torchscript(torch):
-        module = torch.jit.load(str(model_root() / MHR), map_location="cpu").eval()
+        module = torch.jit.load(model_root() / MHR, map_location="cpu").eval()
     positions, rotations = zero_rest(module, torch, "cpu")
     record = build_rig_record(positions, rotations,
                               {"mhr_model_sha256": PINS["files"][MHR]["sha256"],

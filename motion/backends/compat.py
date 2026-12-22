@@ -3,7 +3,20 @@
 # AGPL section 7(b) attribution applies. See NOTICE.
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Temporary TorchScript entry points for the two hash-pinned upstream loaders."""
+import os
 from contextlib import contextmanager
+
+
+def _any_folder(load):
+    """TorchScript's C++ reader cannot open a path with non-English characters on Windows.
+    Open such a file in Python and pass the stream; English paths go through unchanged."""
+    def opened(f, *args, **kwargs):
+        if isinstance(f, (str, os.PathLike)) and not os.fspath(f).isascii():
+            with open(f, "rb") as stream:
+                return load(stream, *args, **kwargs)
+        return load(f, *args, **kwargs)
+
+    return opened
 
 
 @contextmanager
@@ -13,13 +26,16 @@ def torchscript(torch):
     from torch.jit._serialization import load
     from torch.jit._script import script
 
-    missing = []
+    missing = object()
+    saved = {name: getattr(torch.jit, name, missing) for name in ("load", "script")}
     try:
-        for name, fn in (("load", load), ("script", script)):
-            if not hasattr(torch.jit, name):
-                setattr(torch.jit, name, fn)
-                missing.append(name)
+        torch.jit.load = _any_folder(load if saved["load"] is missing else saved["load"])
+        if saved["script"] is missing:
+            torch.jit.script = script
         yield
     finally:
-        for name in missing:
-            delattr(torch.jit, name)
+        for name, value in saved.items():
+            if value is not missing:
+                setattr(torch.jit, name, value)
+            elif hasattr(torch.jit, name):
+                delattr(torch.jit, name)

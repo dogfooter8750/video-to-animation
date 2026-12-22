@@ -27,6 +27,7 @@ from ..core import camera as cam_mod
 from ..core import rot as R
 from ..core import skeleton as sk
 from ..core.filters import bidir, mask_to_intervals, one_euro_vec
+from ..io import read_image
 from . import hands as H
 
 DEFAULTS = {
@@ -475,7 +476,7 @@ def _job_masks(job):
         return None
 
     def at(i: int):
-        m = cv2.imread(str(folder / f"{i:05d}.png"), cv2.IMREAD_GRAYSCALE)
+        m = read_image(folder / f"{i:05d}.png", cv2.IMREAD_GRAYSCALE)
         return None if m is None else (m > 127)
 
     return at

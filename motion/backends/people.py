@@ -27,7 +27,7 @@ from ..core import rot as R
 from ..core import skeleton as sk
 from ..group import MAX_PEOPLE, PALETTE, camera, compose, crops, layout, seed, stage, tracks, video
 from ..group.detect import PoseFinder
-from ..io import read_json, read_npz, write_json
+from ..io import read_image, read_json, read_npz, write_json
 from ..m0_input import detect_cuts_info
 from ..m2 import kp2d, person_prompt
 from ..m5 import export
@@ -173,7 +173,7 @@ def track(request, progress, torch, dtype):
 
                 def sweep(**kw):
                     for fi, ids, masks in predictor.propagate_in_video(state, start_frame_idx=frame, **kw):
-                        image = cv2.imread(str(folder / f"{fi:05d}.jpg"))
+                        image = read_image(folder / f"{fi:05d}.jpg")
                         for row, oid in enumerate(ids):
                             mask = (masks[row, 0] > 0.0).cpu().numpy()
                             if tracks.record(facts, int(oid) - 1, fi, image, mask, minimum):
@@ -331,7 +331,7 @@ def stage_step(request, progress):
         writer = video.Writer(root / "compare.mp4", (size[0] * 2, size[1]), rate, crf=20)
         try:
             for i, image in enumerate(video.frames(root / "clip.mp4", w, h, n)):
-                drawn = cv2.imread(str(frames_dir / f"{i:05d}.png"))
+                drawn = read_image(frames_dir / f"{i:05d}.png")
                 if drawn is None:
                     raise ValueError("render")
                 writer.write(np.hstack([cv2.resize(image, size, interpolation=cv2.INTER_AREA),

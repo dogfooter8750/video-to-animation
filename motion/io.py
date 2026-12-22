@@ -24,6 +24,17 @@ import numpy as np
 from .paths import replace_file
 
 
+def read_image(path, flags=None):
+    """`cv2.imread` for any folder name. OpenCV opens path strings with the Windows ANSI code page,
+    so a Korean or Japanese user name makes it return `None`; Python reads the file instead."""
+    import cv2
+    try:
+        data = np.frombuffer(Path(path).read_bytes(), np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(data, cv2.IMREAD_COLOR if flags is None else flags) if data.size else None
+
+
 class SchemaError(ValueError):
     """`schema` 칸이 없거나 이름 · 주 번호가 기대와 다르다."""
 

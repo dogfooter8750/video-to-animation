@@ -33,6 +33,7 @@ import numpy as np
 
 from ..core import camera as cam
 from ..core import rot as R
+from ..io import read_image
 
 DEFAULTS = {
     # ① 배경 특징 추적(의 값)
@@ -458,7 +459,7 @@ def _job_mask_fn(job, n: int):
         return None
 
     def mask_fn(i: int):
-        m = cv2.imread(str(folder / f"{i:05d}.png"), cv2.IMREAD_GRAYSCALE)
+        m = read_image(folder / f"{i:05d}.png", cv2.IMREAD_GRAYSCALE)
         return None if m is None else (m > 127)
 
     return mask_fn

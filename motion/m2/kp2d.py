@@ -149,13 +149,13 @@ class MediaPipeRunner:
         self.pose_path = model_path(POSE_MODEL, models_dir)
         self.hand_path = model_path(HAND_MODEL, models_dir) if with_hands else None
         self.pose_lm = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(self.pose_path)), running_mode=vision.RunningMode.IMAGE,
+            base_options=BaseOptions(model_asset_buffer=self.pose_path.read_bytes()), running_mode=vision.RunningMode.IMAGE,
             num_poses=num_poses, min_pose_detection_confidence=min_pose_conf, min_pose_presence_confidence=min_pose_conf,
             output_segmentation_masks=False))
         self.hand_lm = None
         if with_hands:
             self.hand_lm = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=str(self.hand_path)), running_mode=vision.RunningMode.IMAGE,
+                base_options=BaseOptions(model_asset_buffer=self.hand_path.read_bytes()), running_mode=vision.RunningMode.IMAGE,
                 num_hands=1, min_hand_detection_confidence=min_hand_conf, min_hand_presence_confidence=min_hand_conf))
 
     def close(self) -> None:
