@@ -57,7 +57,7 @@ Tracking computes in FP32. In the pose model only weights that can be restored e
 
 Compare the input and the result side by side. After you choose the video source and confirm you may use it, you can save the files. Blender reads both FBX files back and checks the frame count, frame rate and bone positions within 1 mm. That 1 mm is how much bones move through export and import, not how close the pose is to the person in the video. Check hidden arms, feet and fast turns.
 
-Selecting a range under **Ranges to review** jumps to its first frame. If the mannequin render fails, a skeleton comparison is shown when possible and the checked FBX and JSON can still be saved; **Rebuild preview only** renders again without repeating tracking or export. Request formats are in the [local API](local-api.md).
+Selecting a range under **Ranges to review** jumps to its first frame. If the mannequin render fails, a skeleton comparison is shown when possible and the checked FBX and JSON can still be saved; **Rebuild preview only** renders again without repeating tracking or export. Request formats are in the [local API](local-api.md) (Korean).
 
 ## Checks for contributors
 

@@ -15,6 +15,7 @@ The files in `docs/media/` are not covered by the AGPL or GPL of this repository
 - 원본: https://commons.wikimedia.org/wiki/File:TPowell_tricking.ogv
 - 라이선스: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) ([본문](LICENSES/CC0-1.0.txt))
 - 바꾼 점: 0.4~5.4초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 이 도구가 만든 동작을 입힌 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다. 움직이는 그림은 초당 20장입니다.
+- In English: “TPowell tricking” by Kixxx (Wikimedia Commons, marked as own work), https://commons.wikimedia.org/wiki/File:TPowell_tricking.ogv, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Changes: cut to 0.4–5.4 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound; the animated picture has 20 frames per second.
 
 ## BIGSTAR 다섯 명 / Five people
 
@@ -24,6 +25,7 @@ The files in `docs/media/` are not covered by the AGPL or GPL of this repository
 - 원본: https://www.youtube.com/watch?v=T4vr8mA4hoY
 - 라이선스: [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) ([본문](LICENSES/CC-BY-3.0.txt)). YouTube의 "크리에이티브 커먼즈 저작자 표시 라이선스(재사용 허용)" 표시를 따랐습니다. 영상은 2015년에 올라왔습니다.
 - 바꾼 점: 45.38~52.92초를 잘랐고 소리를 뺐습니다. 왼쪽에 원본, 오른쪽에 이 도구의 여러 명 변환이 만든 다섯 마네킹 무대를 놓고 크기를 줄였습니다. 움직이는 그림은 초당 15장입니다.
+- In English: “달빛소나타 안무 연습 영상 - 빅스타 / Full moon shine Dance Practice - BIGSTAR” by Brave Entertainment (YouTube), https://www.youtube.com/watch?v=T4vr8mA4hoY, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Changes: cut to 45.38–52.92 s and sound removed; the source on the left and the five-mannequin stage made by this tool's multi-person conversion on the right, scaled down; the animated picture has 15 frames per second.
 
 ## 흰 배경 브레이킹 / Breaking on white
 

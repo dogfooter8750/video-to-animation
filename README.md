@@ -110,7 +110,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 
 Anyone may use this tool's own code free of charge, including commercially, under [GNU AGPL 3.0 or later](LICENSE). There is no warranty.
 
-[NOTICE](NOTICE) grants an AGPLv3 section 7 permission to combine marked project code at run time with the listed Meta components you obtain separately and lawfully. It does not authorize joint distribution or waive source or attribution obligations. See the [permission and joint table terms](THIRD_PARTY_NOTICES.md#실행-중-결합에-대한-추가-허가). It applies only when you use SAM 3D Body and DINOv3, obtained separately, at run time.
+[NOTICE](NOTICE) grants an AGPLv3 section 7 permission to combine marked project code at run time with the listed Meta components you obtain separately and lawfully. It does not authorize joint distribution or waive source or attribution obligations. See the [permission and joint table terms](THIRD_PARTY_NOTICES.md#additional-permission-for-run-time-combination). It applies only when you use SAM 3D Body and DINOv3, obtained separately, at run time.
 
 - If you distribute a modified version, give its complete corresponding source to the recipients under the AGPL. If people use your modified version over a network, offer all of them that version's source at no charge through a prominent link. The original repository address alone does not cover your changes.
 - Under the AGPL section 7(b) term in [NOTICE](NOTICE), keep this attribution in the covered material. Where legal notices are shown, keep it on that screen or license page. No new screen or advertising is required.

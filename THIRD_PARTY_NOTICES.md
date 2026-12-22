@@ -1,6 +1,44 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 dogfooter and contributors -->
 <!-- AGPL section 7(b) attribution applies. See NOTICE. -->
+[한국어](#외부-모델과-프로그램)
+
+# Third-party models and programs
+
+This repository's [LICENSE](LICENSE) and [NOTICE](NOTICE) do not change the license of material that outside providers supply. The repository and the source ZIP contain the MHR joint table below and its license. You obtain the external code, weights, drivers and executables yourself. When you make a separate distribution or service, check each provider's latest terms and the files actually included.
+
+## Check before preparing the models
+
+Check the [pinned versions and hashes](models/manifest.json) and follow the [installation guide](README.md). `models --public-only` prepares just the two public models in the table below. Use the full `models` command only with an account you have had approved, under each provider's terms. You apply, sign in and review the terms yourself.
+
+| Material | Provider and terms | How it is obtained |
+| --- | --- | --- |
+| SAM 2.1 Hiera Large | [Meta SAM 2 source and checkpoints](https://github.com/facebookresearch/sam2/tree/2b90b9f5ceec907a1c18123530e92e794ad901a4#license), Apache-2.0. The [optional CUDA code](https://github.com/facebookresearch/sam2/blob/2b90b9f5ceec907a1c18123530e92e794ad901a4/LICENSE_cctorch) is BSD-3-Clause and is not built. | Public files are downloaded from GitHub and Meta. |
+| MediaPipe Pose Heavy and Hand Full | See Apache-2.0 on Google's [Pose](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Heavy) and [Hand](https://huggingface.co/litert-community/MediaPipe-HandLandmarker-Full) model cards. | Version 1 is downloaded from Google's distribution. |
+| SAM 3D Body, its checkpoint and configuration for DINOv3, and the bundled MHR | Check Meta's [SAM License](https://github.com/facebookresearch/sam-3d-body/blob/b5c765a0d89d789985e186d396315e7590887b94/LICENSE) and the [notices for that model](https://huggingface.co/facebook/sam-3d-body-dinov3/tree/11aaa346c7204874a1cbafe3d39a979080b2c55a). | After you are approved on the [model page](https://huggingface.co/facebook/sam-3d-body-dinov3), run `hf auth login` and `models`. The source comes from GitHub; the model and the license text come from Hugging Face. |
+| DINOv3 backbone code | Check Meta's [DINOv3 License](https://github.com/facebookresearch/dinov3/blob/91ffb6803c74aeb6927209b82560142743763dd7/LICENSE.md). | Downloaded from GitHub while the full set of models is prepared. |
+
+The SAM and DINOv3 terms are separate. When you provide the original materials or their derivatives to others, each license and its conditions for providing copies apply. State that you used them when you publish research results, and check the restrictions on personal data, trade controls, particular end uses and reverse engineering. Do not mix the sources and models you downloaded, or the skeletons computed from them, into what you distribute. Permission to use this tool commercially does not by itself permit every use of third-party material.
+
+### Additional permission for run-time combination
+
+The additional permission under GNU AGPL version 3, section 7 in [NOTICE](NOTICE) applies only to project code whose file headers refer to this permission in NOTICE. You may link or combine that code at run time with the SAM 3D Body code and model distribution (including the bundled MHR) and the DINOv3 code that you have separately and lawfully obtained. NOTICE states the exact versions. This grants no permission to convey the combined work or the Meta components. The duty to provide Corresponding Source for modified versions, the duties to remote users under section 13 and the attribution term under section 7(b) all remain.
+
+### MHR joint data
+
+| Data included in the source ZIP | Source and changes | License |
+| --- | --- | --- |
+| [Joint table](mappings/mhr_skeleton.txt) | Meta Platforms, Inc. and affiliates. From `rig.npz` in the [official common assets](https://github.com/facebookresearch/MHR/releases/download/v1.2.2/mhr-assets-v1-common.zip) of the [MHR v1.2.2 source](https://github.com/facebookresearch/MHR/tree/137525d1f27011afe65e475b9b3071518d43f954), only the names and parent indices of the 127 joints were moved into text, in their original order. | [Apache-2.0](LICENSES/Apache-2.0.txt) · [change notice](NOTICE) |
+
+The rest-pose positions and rotations are obtained by running `assets/mhr_model.pt` of the [SAM 3D Body distribution](https://huggingface.co/facebook/sam-3d-body-dinov3/tree/11aaa346c7204874a1cbafe3d39a979080b2c55a) on your own computer. `mhr_rig.json`, which combines them with the joint table, is kept only in your data folder. Do not take the Apache-2.0 license of the joint table as grounds for redistributing the model or computed results. Check the [SAM terms](https://github.com/facebookresearch/sam-3d-body/blob/b5c765a0d89d789985e186d396315e7590887b94/LICENSE) and that distribution's notices first.
+
+## Installation and running
+
+- [uv](https://github.com/astral-sh/uv), [Python](https://docs.python.org/3/license.html), [PyTorch · torchvision](https://pytorch.org/get-started/locally/), [NumPy](https://numpy.org/doc/stable/license.html), [MediaPipe](https://github.com/google-ai-edge/mediapipe), [OpenCV](https://github.com/opencv/opencv-python#licensing) and others follow the license and notices of each distribution. Direct and transitive dependencies of each environment are pinned in [env](env/). `setup` downloads the packages.
+- [NVIDIA CUDA](https://docs.nvidia.com/cuda/eula/index.html), [cuDNN](https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/eula.html) and the related libraries and drivers come under separate product terms. Check separately whether a particular component may be redistributed. You install the NVIDIA driver yourself.
+- [Blender](https://www.blender.org/about/license/) and [FFmpeg](https://ffmpeg.org/legal.html) are separate programs that you install and the tool calls. Depending on how FFmpeg was built and on libx264, GPL terms may apply. Also check the notices of the FFmpeg and other shared libraries bundled in the OpenCV wheel.
+- [certifi](https://github.com/certifi/python-certifi/blob/master/LICENSE) and [tqdm](https://github.com/tqdm/tqdm/blob/master/LICENCE) include files under MPL-2.0. To modify or bundle and distribute them, look at the source availability requirement for those files and the bundled notices.
+
 # 외부 모델과 프로그램
 
 이 저장소의 [LICENSE](LICENSE)와 [NOTICE](NOTICE)는 외부 공급자가 제공하는 자료의 라이선스를 바꾸지 않습니다. 저장소와 소스 ZIP에는 아래 MHR 관절표와 해당 라이선스를 포함합니다. 외부 코드, 가중치, 드라이버와 실행 파일은 사용자가 별도로 준비합니다. 별도의 배포판이나 서비스를 만들 때는 각 공급자의 최신 조건과 실제 포함 파일을 확인하세요.

@@ -104,18 +104,59 @@ def test_videos_stay_out_of_the_source_zip_and_are_never_refreshed(tmp_path):
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 
-@pytest.mark.parametrize("page", ["README.md", "README.ko.md", "CREDITS.md", "docs/guide.md", "docs/guide.ko.md",
-                                  "docs/measurements.md", "docs/measurements.ko.md"])
+def read(name):
+    return (gate.ROOT / name).read_text(encoding="utf-8")
+
+
+def anchors(text):
+    """The names GitHub gives the headings of a page."""
+    return {re.sub(r"[^\w\- ]", "", line.lstrip("#").strip().lower()).replace(" ", "-")
+            for line in text.splitlines() if line.startswith("#")}
+
+
+@pytest.mark.parametrize("page", ["README.md", "README.ko.md", "CREDITS.md", "THIRD_PARTY_NOTICES.md", "docs/guide.md",
+                                  "docs/guide.ko.md", "docs/measurements.md", "docs/measurements.ko.md"])
 def test_every_link_and_picture_on_the_page_exists(page):
     names = set(gate.manifest()) | {gate.RECORD}
-    text = (gate.ROOT / page).read_text(encoding="utf-8")
-    links = [target for target in LINK.findall(text) if "://" not in target and not target.startswith("#")]
+    links = [target for target in LINK.findall(read(page)) if "://" not in target]
     assert links
     for target in links:
-        target = posixpath.normpath(posixpath.join(posixpath.dirname(page), target.split("#")[0]))
-        if target.startswith("docs/media/") and not (gate.ROOT / "docs/media").exists():
+        path, _, heading = target.partition("#")
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(page), path)) if path else page
+        if path.startswith("docs/media/") and not (gate.ROOT / "docs/media").exists():
             continue                                    # the source zip has no videos
-        assert target in names and (gate.ROOT / target).is_file(), target
+        if target.endswith("/"):
+            assert any(name.startswith(path + "/") for name in names), target
+            continue
+        assert path in names and (gate.ROOT / path).is_file(), target
+        assert not heading or heading in anchors(read(path)), target
+
+
+def test_the_notices_give_the_same_terms_in_english_and_korean():
+    english, korean = read("THIRD_PARTY_NOTICES.md").split("\n# 외부 모델과 프로그램\n")
+    english = english.replace("[한국어](#외부-모델과-프로그램)", "")
+    assert not re.search("[가-힣]", english)
+
+    def targets(part):
+        return sorted("README.md" if t == "README.ko.md" else t for t in LINK.findall(part))
+
+    assert targets(english) == targets(korean)
+    assert sum(line.startswith("|") for line in english.splitlines()) == \
+        sum(line.startswith("|") for line in korean.splitlines())
+    notice, english = " ".join(read("NOTICE").split()), " ".join(english.split())
+    for phrase in ("link or combine that code at run time", "separately and lawfully obtained",
+                   "permission to convey the combined work or the Meta components"):
+        assert phrase in notice and phrase in english, phrase
+
+
+def test_each_shared_license_video_is_explained_in_english_too():
+    sections = [part for part in read("CREDITS.md").split("\n## ")[1:] if "creativecommons.org" in part]
+    assert len(sections) == 2
+    for section in sections:
+        lines = [line for line in section.splitlines() if line.startswith("- In English:")]
+        assert len(lines) == 1 and "Changes:" in lines[0], section[:40]
+        assert re.search(r"- 원본: (\S+)", section)[1] in lines[0]
+        assert re.search(r"\((https://creativecommons\.org/[^)]+)\)", section)[1] in lines[0]
 
 
 @pytest.mark.parametrize("page,other", [("README.md", "[한국어](README.ko.md)"),
@@ -130,6 +171,8 @@ def test_the_old_names_are_gone():
     for name in ("README.md", "README.ko.md", "AGENT_SETUP.md"):
         text = (gate.ROOT / name).read_text(encoding="utf-8")
         assert "Humanoid FBX" not in text and "현재 개발판" not in text, name
+    assert "## 영상 변환하기" in read("README.ko.md")          # "바꾸기" reads as swapping the video for another
+    assert "[local API](local-api.md) (Korean)" in read("docs/guide.md")
 
 
 def test_a_translated_screen_name_shows_the_english_name_beside_it():
