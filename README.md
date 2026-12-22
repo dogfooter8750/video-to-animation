@@ -21,13 +21,23 @@ Left: the input clip. Right: the default mannequin with the motion this tool mad
 
 원본: ["달빛소나타 안무 연습 영상 - 빅스타"](https://www.youtube.com/watch?v=T4vr8mA4hoY) · Brave Entertainment · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · 소리를 빼고 구간을 잘라 마네킹 영상을 옆에 붙였습니다.
 
+### 그 밖의 액션 / More action
+
+원본 영상은 Mixkit에서 받았습니다.
+
+[![흰 배경의 브레이킹과 마네킹](docs/media/breaking-white.webp)](docs/media/breaking-white.mp4)
+
+[![분홍 조명의 브레이킹과 마네킹](docs/media/breaking-pink.webp)](docs/media/breaking-pink.mp4)
+
+[![해변에서 도는 사람과 마네킹](docs/media/beach-flip.webp)](docs/media/beach-flip.mp4)
+
 ### 잘 안 되는 것 / Limits
 
 - 짧게 뛰는 동작은 높이가 눌립니다.
 - 빠르게 도는 동작에서는 따라가던 사람을 놓칠 수 있습니다.
-- 변환에는 시간이 걸립니다. GTX 1660 SUPER(6 GiB) · Windows에서, 이 PC를 다른 작업과 나눠 쓰며 트릭킹 5초(300프레임)에 14분 33초, 다섯 명 7.5초(226프레임)에 계산만 약 60분이 걸렸습니다.
+- 변환에는 시간이 걸립니다. GTX 1660 SUPER(6 GiB) · Windows에서, 이 PC를 다른 작업과 나눠 쓰며 한 사람 액션 4~10초 구간(101~300프레임)에 8~15분, 다섯 명 7.5초(226프레임)에 계산만 약 60분이 걸렸습니다.
 
-Short jumps come out flatter and fast spins can lose the person. Measured on a shared GTX 1660 SUPER: 14 min 33 s for a 5 s clip, about 60 min of computing for five people and 7.5 s.
+Short jumps come out flatter and fast spins can lose the person. Measured on a shared GTX 1660 SUPER: 8 to 15 min for one person and a 4 to 10 s clip, about 60 min of computing for five people and 7.5 s.
 
 ## 영상 준비와 저장 위치
 

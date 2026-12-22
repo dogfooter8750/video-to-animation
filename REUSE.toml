@@ -41,3 +41,16 @@ path = ["docs/media/bigstar-group.mp4", "docs/media/bigstar-group.webp"]
 precedence = "override"
 SPDX-FileCopyrightText = ["Brave Entertainment", "2026 dogfooter and contributors"]
 SPDX-License-Identifier = "CC-BY-3.0"
+
+[[annotations]]
+path = [
+    "docs/media/breaking-white.mp4",
+    "docs/media/breaking-white.webp",
+    "docs/media/breaking-pink.mp4",
+    "docs/media/breaking-pink.webp",
+    "docs/media/beach-flip.mp4",
+    "docs/media/beach-flip.webp",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["Mixkit contributors", "2026 dogfooter and contributors"]
+SPDX-License-Identifier = "LicenseRef-Mixkit-Stock-Video-Free"

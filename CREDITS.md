@@ -24,3 +24,30 @@ The files in `docs/media/` are not covered by the AGPL or GPL of this repository
 - 원본: https://www.youtube.com/watch?v=T4vr8mA4hoY
 - 라이선스: [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) ([본문](LICENSES/CC-BY-3.0.txt)). YouTube의 "크리에이티브 커먼즈 저작자 표시 라이선스(재사용 허용)" 표시를 따랐습니다. 영상은 2015년에 올라왔습니다.
 - 바꾼 점: 45.38~52.92초를 잘랐고 소리를 뺐습니다. 왼쪽에 원본, 오른쪽에 이 도구의 여러 명 변환이 만든 다섯 마네킹 무대를 놓고 크기를 줄였습니다. 움직이는 그림은 초당 15장입니다.
+
+## 흰 배경 브레이킹 / Breaking on white
+
+- 파일: [docs/media/breaking-white.mp4](docs/media/breaking-white.mp4), [docs/media/breaking-white.webp](docs/media/breaking-white.webp)
+- 제목: Man breakdancing
+- 올린 사람: Mixkit 페이지에 표시되지 않음
+- 원본: https://mixkit.co/free-stock-video/man-breakdancing-452/
+- 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
+- 바꾼 점: 3.0~12.5초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다.
+
+## 분홍 조명 브레이킹 / Breaking in pink light
+
+- 파일: [docs/media/breaking-pink.mp4](docs/media/breaking-pink.mp4), [docs/media/breaking-pink.webp](docs/media/breaking-pink.webp)
+- 제목: Dancing break dance in an empty parking lot with a face mask
+- 올린 사람: Mixkit 페이지에 표시되지 않음
+- 원본: https://mixkit.co/free-stock-video/dancing-break-dance-in-an-empty-parking-lot-with-a-8685/
+- 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
+- 바꾼 점: 10.4~14.6초를 변환한 뒤 앞 0.5초를 잘라 10.9~14.6초를 담았습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다.
+
+## 해변 공중돌기 / Flip on the beach
+
+- 파일: [docs/media/beach-flip.mp4](docs/media/beach-flip.mp4), [docs/media/beach-flip.webp](docs/media/beach-flip.webp)
+- 제목: Man doing a cartwheel on the beach
+- 올린 사람: Mixkit 페이지에 표시되지 않음
+- 원본: https://mixkit.co/free-stock-video/man-doing-a-cartwheel-on-the-beach-1019/
+- 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
+- 바꾼 점: 2.0~8.5초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다.

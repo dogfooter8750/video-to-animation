@@ -1,0 +1,16 @@
+This is not a license granted by this project.
+
+The footage in docs/media/breaking-white.*, docs/media/breaking-pink.* and docs/media/beach-flip.*
+comes from Mixkit (https://mixkit.co), offered there under the "Mixkit Stock Video Free License".
+These files are not covered by the GNU AGPL or GPL of this repository, and this project does not
+grant rights in the footage. To reuse it, get it from Mixkit under Mixkit's terms:
+
+License: https://mixkit.co/license/modal/videoFree/
+User terms: https://mixkit.co/terms/
+
+From the license page, retrieved 2026-12-22:
+
+"Items under the Mixkit Stock Video Free License can be used in your commercial and
+non-commercial projects, for free."
+
+"There are some important limits to these rights, described in our User Terms."
