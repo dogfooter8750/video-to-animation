@@ -629,7 +629,7 @@ async function findPeople() {
       const frame = player.frame;
       found = foundPeople(await json(jobPath(job,"find"),{frame}),frame);
     } catch (err) {
-      throw Error(["busy","backend_unavailable"].includes(err.message) ? err.message : "find");
+      throw Error(["busy","state","missing","backend_unavailable"].includes(err.message) ? err.message : "find");
     } finally {finding = false}
   });
 }
@@ -754,6 +754,17 @@ function watch() {
   },250);
 }
 
+// The job is not what this tab shows: another tab has changed it, or it ended just now. While it runs, the words
+// say to wait. Otherwise waiting would not help, so it is opened again as it is now, like a recent job.
+async function reopened(err) {
+  if (err.message !== "state" || !job) return false;
+  const next = await json(jobPath(job));
+  if (active(next)) return false;
+  clearJob();
+  await accept(next);
+  return true;
+}
+
 async function perform(action) {
   if (busy) return;
   busy = true;
@@ -764,7 +775,8 @@ async function perform(action) {
   try {await action()}
   catch (err) {
     if (!job && !demo()) screen = "opening";
-    fail(err);
+    try {if (!await reopened(err)) fail(err)}
+    catch (again) {fail(again)}
   } finally {
     busy = false;
     render();

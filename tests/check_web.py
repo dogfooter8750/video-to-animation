@@ -525,7 +525,8 @@ def check_status_reads(browser, url, movie, backend, app):
 
 
 def check_tabs(browser, url, movie, backend):
-    """One video open in two tabs. Starting it in the second while the first converts says to wait, and then it starts."""
+    """One video open in two tabs. While the first converts, the second says to wait, and then it starts. When the first
+    has cut another range and stopped, waiting would not help, so the second shows the job as it is now."""
     context, first, _, _ = open_page(browser, url, 390, "ko-KR")
     backend.hold.set()
     try:
@@ -537,14 +538,38 @@ def check_tabs(browser, url, movie, backend):
         second.click("#target")
         first.click("#convert")
         wait(first, "#stop:enabled")
-        second.click("#convert")
-        expect(second.locator("#error")).to_have_text("다른 작업을 마친 뒤 다시 시도해 주세요.")
+        for button in ("#find", "#convert"):
+            second.click(button)
+            expect(second.locator("#error")).to_have_text("다른 작업을 마친 뒤 다시 시도해 주세요.")
+            expect(second.locator("#pins .pin")).to_have_count(1)
         layout(second, "#selection")
         backend.hold.clear()
         wait(first, "#kind:enabled")
         second.click("#convert")
         wait(second, "#kind:enabled")
         expect(second.locator("#error")).to_be_hidden()
+
+        second.click("#person-step")
+        second.click("#target")
+        expect(second.locator("#pins .pin")).to_have_count(1)
+        first.click("#range-step")
+        first.fill("#to", "3")
+        first.press("#to", "Tab")
+        with patch.object(sessions, "prepare", lambda root, opts, limits, cancel: cancel.wait(40)):
+            first.click("#cut")
+            first.click("#stop")
+            wait(first, "#resume:enabled")
+        second.click("#find")
+        wait(second, "#resume:enabled")
+        expect(second.locator("#error")).to_be_hidden()
+        layout(second, "#recover")
+        # The old clip and the person picked on it are gone. Going on cuts the range the first tab has chosen.
+        assert second.locator("#video").get_attribute("src") is None
+        expect(second.locator("#target")).to_be_hidden()
+        second.click("#resume")
+        wait(second, "#target")
+        expect(second.locator("#to")).to_have_value("3")
+        expect(second.locator("#pins .pin")).to_have_count(0)
         print("The same video in two tabs", flush=True)
     finally:
         backend.hold.clear()
