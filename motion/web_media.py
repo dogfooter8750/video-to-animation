@@ -8,6 +8,7 @@ from __future__ import annotations
 from fractions import Fraction
 import json
 import math
+from operator import sub
 from pathlib import Path
 import re
 import subprocess
@@ -232,39 +233,63 @@ def interval(meta, start, end):
     return {"start": start, "end": end}
 
 
-def prepare(root: Path, opts, limits, cancel):
+def repeats(pictures):
+    """True when halving the rate would only leave out frames that show the same as one beside them.
+
+    That is so in a video of 30 fps that was stored as 60. Anything that is not clear counts as no.
+    """
+    steps = [sum(map(abs, map(sub, a, b))) / len(a) for a, b in zip(pictures, pictures[1:])]
+    # How far every second frame is from the two beside it, where something moves at all.
+    moving = [(min(pair), max(pair)) for pair in zip(steps[::2], steps[1::2]) if max(pair) >= .5]
+    # One in ten may be out of line: a key frame looks new.
+    return len(moving) >= 10 and sum(least <= most / 4 for least, most in moving) >= .9 * len(moving)
+
+
+def prepare(root: Path, opts, limits, cancel, halve=None):
+    """Cut the range out of the video. `halve` leaves out every second frame. None does so when that loses nothing."""
     source = regular(root, "source.bin")
     meta = read(root, "upload.json")
     if digest(source) != meta["sha256"]:
         raise Problem("source_changed", 409)
     span = interval(meta, **opts)
     rate = clip_rate(meta["rate"])
-    frames = frame_count(span["end"] - span["start"], rate)
+    frames = frame_count(span["end"] - span["start"], rate / 2 if halve else rate)
     reserve(root, MAX_CLIP, limits)
     deadline = time.monotonic() + limits.clip_timeout
     # Before a late picture there is nothing to cut. Its first frame stands there, as in a player.
     fill = ":start_time=0" if meta.get("begins", 0) > span["start"] else ""
     # The end can lack the frames of a start that does not count as late, six at 60 fps, and two of rounding.
-    vf = (f"fps={rate}{fill},tpad=stop_mode=clone:stop=8,scale=w='min(iw,1920)':h='min(ih,1920)':"
+    pace = f"fps={rate}{fill},{'framestep=2,' if halve else ''}tpad=stop_mode=clone:stop=8"
+    vf = (f"{pace},scale=w='min(iw,1920)':h='min(ih,1920)':"
           "force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1")
-    pending = root / "pending.mp4"
+    pending, small = root / "pending.mp4", root / "pending.gray"
+    # Half of a lower rate would be under 23 fps, too few to follow anyone by. Drawn animation repeats its frames there.
+    look = [] if halve is not None or rate < 46 else [
+        "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", str(frames), "-vf", f"{pace},scale=48:48:flags=area",
+        "-pix_fmt", "gray", "-f", "rawvideo", str(small)]
     try:
-        pending.unlink(missing_ok=True)
+        for path in (pending, small):
+            path.unlink(missing_ok=True)
         media("ffmpeg", ["-nostdin", "-xerror", "-ss", str(span["start"]), *source_args(source),
                          "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", str(frames),
                          "-map_metadata", "-1", "-map_chapters", "-1", "-vf", vf, "-c:v", "libx264",
                          "-preset", "veryfast", "-threads", "2", "-crf", "17", "-pix_fmt", "yuv420p",
-                         "-fs", str(MAX_CLIP), "-movflags", "+faststart", str(pending)], deadline, cancel)
+                         "-fs", str(MAX_CLIP), "-movflags", "+faststart", str(pending), *look], deadline, cancel)
+        if look:
+            data = small.read_bytes()
+            if repeats([data[i:i + 48 * 48] for i in range(0, len(data), 48 * 48)]):
+                return prepare(root, opts, limits, cancel, True)
         verified = probe(pending, deadline, cancel, limits, count=True)
         if (pending.stat().st_size >= MAX_CLIP or verified["frames"] != frames
                 or max(verified["width"], verified["height"]) > 1920 or verified["fps"] > 60):
             raise Problem("clip", 422)
         pending.replace(root / "clip.mp4")
-        verified.update(range=span, source_hash=meta["sha256"])
+        verified.update(range=span, source_hash=meta["sha256"], **({"halved": True} if halve else {}))
         atomic_json(root / "clip.json", verified)
         return verified
     finally:
-        pending.unlink(missing_ok=True)
+        for path in (pending, small):
+            path.unlink(missing_ok=True)
 
 
 def thumbnail(source: Path, path: Path, limits, cancel):

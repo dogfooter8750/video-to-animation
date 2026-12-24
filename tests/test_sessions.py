@@ -710,8 +710,8 @@ def test_closing_around_the_handover_does_not_hang_and_leaves_it_interrupted(tmp
     cutting, release = threading.Event(), threading.Event()
     cut = sessions.prepare
 
-    def slow(root, span, limits, cancel):
-        clip = cut(root, span, limits, cancel)
+    def slow(root, span, limits, cancel, **keep):
+        clip = cut(root, span, limits, cancel, **keep)
         if moment == "while it is cut" and span["end"] - span["start"] == 2:
             cutting.set()
             assert release.wait(5)

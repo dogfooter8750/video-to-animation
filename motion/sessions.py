@@ -416,7 +416,7 @@ class Sessions:
                                                          "error", "created", "frames", "fps", "width", "height")}
             meta = read(root, "upload.json")
             safe.update(seconds=meta["seconds"], source_fps=meta["fps"], source_rate=meta["rate"],
-                        phase=data.get("phase"),
+                        phase=data.get("phase"), halved=data.get("halved", False),
                         scenes=meta.get("scenes", []), strip=strip_shape(meta), overview=(root / OVERVIEW).is_file(),
                         memory=data.get("memory"), slow=data.get("slow", False),
                         trial=data.get("trial"), progress=steps.show(data, time.time()),
@@ -556,8 +556,8 @@ class Sessions:
                 if doc.get("group"):
                     from .group import flow
                     flow.reset(root)
-                for field in ("selection", "unfound", "group", "frames", "fps", "width", "height", "clip_hash", "trial",
-                              "trial_pending", "film"):
+                for field in ("selection", "unfound", "group", "frames", "fps", "width", "height", "clip_hash", "halved",
+                              "trial", "trial_pending", "film"):
                     doc.pop(field, None)
                 (root / shapes.FILE).unlink(missing_ok=True)
                 doc["range"] = span
@@ -811,8 +811,11 @@ class Sessions:
         if doc["stage"] == "prepare":
             while key in self.finding and not cancel.wait(.05):
                 pass                              # a search that is ending still has the clip open
-            clip = prepare(root, doc["range"], self.limits, cancel)
-            prepared = {"clip_hash": clip["sha256"], **{k: clip[k] for k in ("width", "height", "fps", "frames")}}
+            # The two seconds of a test keep the rate at which their frame was picked.
+            keep = {"halve": doc.get("halved", False)} if doc.get("trial_pending") else {}
+            clip = prepare(root, doc["range"], self.limits, cancel, **keep)
+            prepared = {"clip_hash": clip["sha256"], "halved": clip.get("halved", False),
+                        **{k: clip[k] for k in ("width", "height", "fps", "frames")}}
             if not doc.get("trial_pending") or doc["selection"]["frame"] >= clip["frames"]:
                 return {"state": "needs_user", "stage": "select", "trial_pending": False, **prepared}
             # A test conversion goes on to the GPU, so it takes its turn there. Queued, it can be canceled at once.
