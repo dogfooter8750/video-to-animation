@@ -549,8 +549,15 @@ def check_waiting(browser, url, movie, backend, app):
                 page.click("#jobs .row button:first-child")
                 for name in ("pick", "sample", "fetchLink", "link"):
                     expect(page.locator("#" + name)).to_be_disabled()
+                gate.clear()
                 loading.set()
+                # The comparison is on its way. Until it was there, the words said that it cannot be opened.
+                wait(page, "#results")
+                expect(page.locator("#hint")).to_have_text("원본과 추정한 뼈대 동작을 함께 재생해 보세요.")
+                expect(page.locator("#kind")).to_be_disabled()
+                gate.set()
                 wait(page, "#kind:enabled")
+                expect(page.locator("#hint")).to_have_text("원본과 추정한 뼈대 동작을 함께 재생해 보세요.")
         assert not errors, errors
         print("Buttons wait for the running action", flush=True)
     finally:

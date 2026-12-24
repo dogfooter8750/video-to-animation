@@ -419,15 +419,16 @@ function review() {
 function results() {
   const sample = demo();
   const compare = view === "compare" || sample, side = view === "side";
+  const beside = compare || (!view && !!job?.views.includes("compare"));      // it is there, or on its way
   player.single = !compare;
   player.labels();
-  const sticks = compare && job?.preview === "sticks";
+  const sticks = beside && job?.preview === "sticks";
   const group = groupOf(job);
   const made = group ? group.people.filter(person => person.state === "done").length : 0;
-  if (group && !side && compare) {
+  if (group && !side && beside) {
     title(group.failed.length ? "groupPartial" : "groupDone", group.failed.length ? "groupPartialHelp" : "groupResultHelp",
           {count:group.count, done:made, failed:group.failed.length});
-  } else title("resultTitle", sample ? "sampleHelp" : side ? "sideHelp" : sticks ? "sticksTitle" : compare ? "resultHelp" : "noCompare");
+  } else title("resultTitle", sample ? "sampleHelp" : side ? "sideHelp" : sticks ? "sticksTitle" : beside ? "resultHelp" : "noCompare");
   text("left-tag",t(side ? "estimated" : "original"));
   visible("right-tag",compare);
   text("right-tag",group ? t("stageTag",{count:made}) : t(sticks ? "sticks" : "estimated"));
