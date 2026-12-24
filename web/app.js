@@ -936,7 +936,10 @@ function openJob(id) {
   // It ended on this screen. Its video may still be in the making, and the server does not make it twice at a time.
   if (waits() && job.id === id && job.state === "done") return perform(() => accept(job));
   return perform(async () => {
-    const next = await json(jobPath({id}));
+    const next = await json(jobPath({id})).catch(err => {
+      if (err.message === "missing") follower.gone(id);        // another tab has deleted it
+      throw err;
+    });
     clearJob();
     await accept(next);
   });
@@ -1036,6 +1039,7 @@ function bind() {
     $("remove").disabled = true;
     try {
       await json(jobPath({id},"delete"),{confirm:true});
+      follower.gone(id);
       if (job?.id === id) home();
       $("deletion").close();
       await historyList();

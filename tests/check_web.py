@@ -1961,6 +1961,49 @@ def check_deleted_elsewhere(browser, url, movie, backend):
         context.close()
 
 
+def check_deleted_result(browser, url, movie, backend):
+    """A conversion that has ended is deleted before anyone looked at it. The page went on saying that it is done."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    running = page.locator("#running")
+
+    def ended():
+        backend.hold.set()
+        pick_file(page, movie)
+        page.click("#target")
+        page.click("#convert")
+        wait(page, "#stop:enabled")
+        picture(page)                    # while the small copy for it is being made, the job cannot be deleted
+        key = page.url.split("#job=")[1]
+        page.click("#home")
+        expect(running).to_have_attribute("aria-label", re.compile("변환 중"))      # and not what it said about the last one
+        backend.hold.clear()
+        expect(running).to_have_attribute("aria-label", "다 됐어요", timeout=9000)
+        expect(running).to_be_visible()
+        return key
+
+    try:
+        ended()
+        page.click("#recent")
+        page.locator("#jobs .danger").first.click()
+        page.click("#remove")
+        expect(page.locator("#deletion")).to_be_hidden()
+        expect(running).to_be_hidden()
+        expect(page).to_have_title("모션 따오기")
+        page.keyboard.press("Escape")
+
+        # Another tab has deleted it. The button at the top leads nowhere, and goes.
+        elsewhere(page, url, ended(), "delete", {"confirm": True})
+        running.click()
+        expect(page.locator("#error")).to_have_text("작업을 찾지 못했어요. 최근 작업을 다시 열어 주세요.")
+        expect(running).to_be_hidden()
+        expect(page).to_have_title("모션 따오기")
+        assert not errors, errors
+        print("A result deleted before it was seen", flush=True)
+    finally:
+        backend.hold.clear()
+        context.close()
+
+
 def check_still(browser, url, movie):
     """With less motion asked for, nothing plays by itself and the pictures stay. The values go on."""
     context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
@@ -2202,6 +2245,7 @@ def main():
                         check_next(browser, url, movie, backend, width)
                     check_notes(browser, url, movie, backend)
                     check_deleted_elsewhere(browser, url, movie, backend)
+                    check_deleted_result(browser, url, movie, backend)
                 backend = ScreenBackend()
                 with local_server(root / "jobs", movie, backend) as url:
                     for width in (1440, 390):
