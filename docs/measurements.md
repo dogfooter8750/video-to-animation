@@ -23,7 +23,7 @@ On one Windows PC, processing the same pose estimates with 1, 2, 4, 8 or 12 CPU 
 
 ## Action clips
 
-On a GTX 1660 SUPER (6 GiB) under Windows, on a PC shared with other work, one person in a 4 to 10 second clip (101 to 300 frames) took 8 to 15 minutes.
+On a GTX 1660 SUPER (6 GiB) under Windows, on a PC shared with other work, one person in a 4 to 10 second clip (101 to 378 frames) took 8 to 33 minutes. The time follows the number of frames more than the seconds. When the person is lost in some frames or may have been swapped with someone else, the clip is tracked once more in the opposite direction as a check, which takes longer. The 33 minutes were for 6.3 seconds at 60 frames per second (378 frames), and 19 of them went into tracking it both ways.
 
 ## Three people
 

@@ -96,7 +96,7 @@ More on [preparing videos](docs/guide.md#preparing-the-video) and [several peopl
 - The tracker can lose the person on fast spins, at a cut or when people cross.
 - Hidden limbs and feet outside the frame are estimated. Rolls, upside-down turns and fast wrists can be misread.
 - With several people in similar clothes, numbers can swap. Check the marked spans.
-- It takes time. On a GTX 1660 SUPER (6 GiB) under Windows, on a PC shared with other work, one person in a 4 to 10 second clip took 8 to 15 minutes, and five people in 7.5 seconds took about 60 minutes of computing.
+- It takes time. On a GTX 1660 SUPER (6 GiB) under Windows, on a PC shared with other work, one person in a 4 to 10 second clip took 8 to 33 minutes, and five people in 7.5 seconds took about 60 minutes of computing.
 
 See [measured times](docs/measurements.md).
 
