@@ -512,7 +512,7 @@ class Sessions:
                 continue
         return sorted(items, key=lambda item: item["created"], reverse=True)[:50]
 
-    def enqueue(self, key, doc, stage):
+    def enqueue(self, key, doc, stage, goes_on=False):
         if self.stop.is_set() or key in self.active:
             raise Problem("busy", 409)
         if stage in ("track", "preview") and self.backend is None:
@@ -521,8 +521,11 @@ class Sessions:
             self.finding[key].set()               # the page waits a few seconds for a search, then starts without it
         run = doc["run"] if stage == "preview" else secrets.token_hex(16)
         if stage != "preview":
-            for field in ("steps", "began", "ended", "took"):
+            before = doc.get("steps") or doc.get("before")       # without a turn since, it is the run before that one
+            for field in ("steps", "before", "began", "ended", "took"):
                 doc.pop(field, None)
+            if goes_on and before:
+                doc["before"] = before
         self.save(key, doc, state="queued", stage=stage, run=run,
                   error=None, done=0, total=0, phase=stage, issue=None, memory=None, slow=False)
         self.active[key] = threading.Event()
@@ -635,7 +638,7 @@ class Sessions:
                 for p in group["people"]:
                     if p["n"] in again:
                         p.update(state="waiting", error=None, frame=None)
-                self.enqueue(key, doc, "track")
+                self.enqueue(key, doc, "track", goes_on=True)
             elif name == "resume":
                 fields(payload, ())
                 if state not in ("failed", "canceled", "interrupted"):
@@ -648,7 +651,7 @@ class Sessions:
                         (layout.group_dir(root) / "selection.json").unlink(missing_ok=True)      # number them again
                     for p in group["people"]:
                         p.update(state="waiting", error=None, frame=None)
-                self.enqueue(key, doc, "track" if "selection" in doc and doc.get("frames") else "prepare")
+                self.enqueue(key, doc, "track" if "selection" in doc and doc.get("frames") else "prepare", goes_on=True)
             else:
                 raise Problem("missing", 404)
             return self.view(key)
@@ -853,7 +856,8 @@ class Sessions:
         else:
             known = steps.runs()
             again = doc["stage"] == "preview"
-            rows = steps.again(doc.get("steps"), doc["frames"], known) if again else steps.plan(doc["frames"], known)
+            rows = (steps.again(doc.get("steps"), doc["frames"], known) if again else
+                    steps.plan(doc["frames"], known, before=doc.pop("before", ())))
             for stage in ("preview",) if again else ("track", "convert"):
                 with self.lock:
                     if cancel.is_set():

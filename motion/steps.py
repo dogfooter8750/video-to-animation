@@ -57,8 +57,12 @@ ONE = ("look", "open_track", "follow", "recheck", "joints", "open_body", "pose",
 PERSON = ONE[:-1]
 BEFORE = ("people_look", "people_open", "people_follow", "people_crop")
 AFTER = ("stage", "stage_export", "stage_preview")
+# The result of a step is on the disk once the step on the right has begun. A job that goes on only reads it.
+STORED = {"open_track": "joints", "follow": "joints", "recheck": "joints", "joints": "open_body",
+          "open_body": "smooth", "pose": "smooth"}
 # The same work under another name, for a step this PC has not done yet.
 LIKE = {"recheck": "follow", "people_look": "look", "people_open": "open_track", "people_follow": "follow"}
+MAX = 99                 # after everyone, whose numbers go up to 9
 RUNS = 10                # finished conversions kept in speed.json
 FRAMES, SECONDS = 5, 10  # what a step must have done before its own pace is used
 WINDOW = 60              # and its pace is that of the last minute: another program can start or end meanwhile
@@ -99,7 +103,7 @@ def usable(run):
 
 def measured(rows, people):
     """What a finished conversion says about this PC, or None when a step was read back instead of done."""
-    if any(row.get("reused") for row in rows):
+    if any(row.get("reused") or "kept" in row for row in rows):
         return None
     found = {}
     for row in rows:
@@ -197,10 +201,11 @@ def estimate(frames, known):
 
 
 # ---- one conversion ----------------------------------------------------------------------------------------------
-def plan(frames, known=(), *, people=None, number=True, count=1, only=None):
+def plan(frames, known=(), *, people=None, number=True, count=1, only=None, before=()):
     """The rows of a conversion. Each gets its part of the whole now and keeps it, so the percentage never goes back.
 
-    `people`: the numbers still to convert, `number`: whether they are to be told apart first, `count`: everyone."""
+    `people`: the numbers still to convert, `number`: whether they are to be told apart first, `count`: everyone.
+    `before`: the rows of the run that this one goes on from."""
     if only:
         keys = [(key, None) for key in only]
     elif people is None:
@@ -215,10 +220,32 @@ def plan(frames, known=(), *, people=None, number=True, count=1, only=None):
         row = {"key": key, "still": round(still, 3), "each": round(each, 5), "expected": round(still + each * frames, 3),
                "chance": round(chance(key, known), 3)}
         rows.append(row if person is None else {**row, "person": person})
+    rows = taken_up(rows, before)
     whole = sum(row["expected"] * row["chance"] for row in rows) or 1
     for row in rows:
         row["share"] = row["expected"] * row["chance"] / whole
     return rows
+
+
+def taken_up(rows, before):
+    """`rows` with what was finished `before`, which counts as done from the start. The percentage then goes on as well.
+
+    Such a step can still run once more, to read its result or to open a model again."""
+    name = lambda row: (row["key"], row.get("person"))
+    begun = {name(row) for row in before if "start" in row or "kept" in row}
+    was = {name(row): (row, item(row)) for row in before
+           if (over(row) or "kept" in row) and row["key"] not in AFTER}
+    for row in rows:
+        stored = (STORED.get(row["key"]), row.get("person")) in begun
+        if stored:
+            row["stored"] = True
+        shown = was.pop(name(row), (None, {}))[1]
+        if shown.get("state") == "done" or (stored and shown):      # a second look was not needed, and is not now
+            row["kept"] = shown
+    # The rest does not run again: people who are finished or have failed, and telling everyone apart.
+    rest = [{**{k: row[k] for k in ("key", "person", "still", "each", "expected", "chance") if k in row},
+             "skipped": True, "kept": shown} for row, shown in was.values()]
+    return sorted([*rest, *rows], key=lambda row: row.get("person") or (MAX if row["key"] in AFTER else 0))
 
 
 def again(rows, frames, known=()):
@@ -294,7 +321,7 @@ def drop(rows, person, now):
 
 
 def filled(row, now):
-    if row.get("skipped") or row.get("dropped") or ("end" in row and not row.get("stopped")):
+    if "kept" in row or row.get("skipped") or row.get("dropped") or ("end" in row and not row.get("stopped")):
         return 1
     if "start" not in row:
         return 0
@@ -326,7 +353,8 @@ def paces(rows, now, known):
     frames = sum(p[0] for p, _ in model) / sum(p[1] * row["each"] for p, row in model) if model else None
     spent = expected = 0
     for row in rows:
-        if KINDS[row["key"]].work != OPEN or "start" not in row or row.get("reused") or row.get("stopped"):
+        if (KINDS[row["key"]].work != OPEN or "start" not in row or row.get("reused") or row.get("stopped")
+                or "kept" in row):
             continue
         took = max(0, row.get("end", now) - row["start"])
         if "end" in row or took > row["expected"]:
@@ -345,12 +373,14 @@ def remaining(rows, now, known):
     for row in rows:
         if over(row):
             continue
+        own = pace(row, recent=True) if "start" in row else None
+        if row.get("stored") and not own:
+            continue
         scale = scales[KINDS[row["key"]].work]
         want = row["expected"] * scale
         if "start" not in row:
             left += want * row["chance"]
             continue
-        own = pace(row, recent=True)
         if own:                                    # it says itself how long a frame takes
             each, idle = own[0] / own[1], max(0, now - row["last"])
             rest = row["still"] * scale - (row["first"] - row["start"])      # what it does after its last frame
@@ -363,6 +393,25 @@ def remaining(rows, now, known):
     return left
 
 
+def item(row, now=0, working=False):
+    """One step for the page."""
+    shown = {"key": row["key"], **({"person": row["person"]} if "person" in row else {})}
+    anew = "start" in row and not (row.get("reused") or row.get("stopped")) and (working or "end" in row)
+    if "kept" in row and not anew:
+        shown.update(row["kept"])                 # what it took when it was really done
+    elif row.get("skipped"):
+        shown["state"] = "skipped"
+    elif "start" not in row:
+        shown.update(state="waiting", expected=round(row["expected"]))
+    else:
+        shown["state"] = ("stopped" if row.get("stopped") or not (working or "end" in row) else
+                          "done" if "end" in row else "running")
+        shown["seconds"] = round(max(0, row.get("end", now) - row["start"]), 1)
+        if row.get("total"):
+            shown.update(done=row["done"], total=row["total"])
+    return shown
+
+
 def show(doc, now):
     """The `progress` of a job for the page, or None before its turn."""
     rows, began = doc.get("steps"), doc.get("began")
@@ -372,22 +421,8 @@ def show(doc, now):
     if not working:
         # A server that was cut off wrote no end. The last thing it wrote down is close enough.
         now = doc.get("ended") or max(began, *(row.get(k, 0) for row in rows for k in ("start", "end", "last")))
-    items, current = [], None
-    for row in rows:
-        item = {"key": row["key"], **({"person": row["person"]} if "person" in row else {})}
-        if row.get("skipped"):
-            item["state"] = "skipped"
-        elif "start" not in row:
-            item.update(state="waiting", expected=round(row["expected"]))
-        else:
-            item["state"] = ("stopped" if row.get("stopped") or not (working or "end" in row) else
-                             "done" if "end" in row else "running")
-            item["seconds"] = round(max(0, row.get("end", now) - row["start"]), 1)
-            if item["state"] == "running":
-                current = row["key"]
-            if row.get("total"):
-                item.update(done=row["done"], total=row["total"])
-        items.append(item)
+    items = [item(row, now, working) for row in rows]
+    current = next((row["key"] for row in reversed(rows) if working and "start" in row and not over(row)), None)
     left = remaining(rows, now, doc.get("known")) if doc["state"] == "running" else 0 if finished else None
     took = doc.get("took") if finished and doc.get("took") else now - began
     return {"percent": 100 if finished else percent(rows, now), "elapsed": round(max(0, took)),

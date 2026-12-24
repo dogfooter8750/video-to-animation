@@ -102,6 +102,9 @@ def running(tmp_path, backend=None, **options):
             thread.join(timeout=3)
 
 
+PATIENCE = 30       # seconds: on a PC that is busy with something else, cutting a clip alone can take ten
+
+
 class Client:
     def __init__(self, app):
         self.app = app
@@ -113,7 +116,7 @@ class Client:
         elif data is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(data).encode()
-        conn = http.client.HTTPConnection(self.app.address, timeout=8)
+        conn = http.client.HTTPConnection(self.app.address, timeout=PATIENCE)
         try:
             conn.request("GET" if data is None else "POST", "/api/" + path, data, headers | extra)
             resp = conn.getresponse()
@@ -126,7 +129,7 @@ class Client:
             conn.close()
 
     def wait(self, key, state):
-        end = time.monotonic() + 8
+        end = time.monotonic() + PATIENCE
         while time.monotonic() < end:
             data = self.call("jobs/" + key)
             if data["state"] == state:
@@ -660,7 +663,7 @@ def hold_one(api, backend, movie):
 
 
 def waiting_for_the_gpu(api, key):
-    end = time.monotonic() + 8
+    end = time.monotonic() + PATIENCE
     while time.monotonic() < end:
         data = api.call("jobs/" + key)
         if (data["state"], data["stage"]) == ("queued", "track"):

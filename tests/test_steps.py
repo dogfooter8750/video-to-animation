@@ -276,6 +276,72 @@ def test_a_stopped_conversion_stays_where_it_was():
     assert shown["steps"][2]["done"] == 40
 
 
+def stopped(at, frames=100, known=()):
+    """The rows of a conversion that was stopped in the middle of the step `at`, each step before it taking 100 seconds."""
+    rows = steps.plan(frames, known)
+    for i, key in enumerate(steps.ONE):
+        if key != "recheck":
+            steps.note(rows, key, 100 * i)
+            steps.note(rows, key, 100 * i + 50, done=frames // 2, total=frames)
+        if key == at:
+            steps.finish(rows, 100 * i + 60, ok=False)
+            return rows
+
+
+def shown_at(rows, now, began=5000):
+    return steps.show({"state": "running", "steps": rows, "began": began, "known": True}, now)
+
+
+def test_a_job_that_goes_on_starts_with_what_was_finished():
+    old = stopped("pose")
+    before = steps.percent(old, 0)
+    rows = steps.plan(100, before=old)
+    shown = shown_at(rows, 5000)
+    state = {s["key"]: s for s in shown["steps"]}
+    assert before - 10 < shown["percent"] < before and shown["elapsed"] == 0        # less the poses themselves
+    assert [state[key]["state"] for key in steps.ONE] == ["done"] * 3 + ["skipped"] + ["done"] * 2 + ["waiting"] * 4
+    assert state["follow"] == {"key": "follow", "state": "done", "seconds": 200, "done": 100, "total": 100}
+    # The model is opened once more, and that takes its time. The tracking and the joints are only read.
+    usual = {row["key"]: row["expected"] for row in rows}
+    assert shown["remaining"] == pytest.approx(sum(usual[k] for k in (
+        "look", "open_body", "pose", "smooth", "export", "preview")), abs=1)
+    seen = [shown["percent"]]
+    for now, key, done, reused in ((5000, "look", 0, False), (5004, "look", 100, False), (5005, "open_track", 0, False),
+                                   (5012, "follow", 100, True), (5015, "joints", 100, True), (5017, "open_body", 0, False),
+                                   (5100, "pose", 41, True), (5160, "pose", 100, True), (5161, "smooth", 0, False)):
+        steps.note(rows, key, now, done=done, total=100 if done else 0, reused=reused)
+        shown = shown_at(rows, now)
+        assert shown["step"] == key
+        seen.append(shown["percent"])
+    assert seen == sorted(seen) and seen[-1] > before
+    state = {s["key"]: s for s in shown["steps"]}
+    assert state["look"]["seconds"] == 5 and state["open_body"]["seconds"] == 83     # done again
+    assert state["follow"]["seconds"] == 200 and state["recheck"]["state"] == "skipped"
+    steps.finish(rows, 5200, ok=True)
+    assert steps.measured(rows, 1) is None                                           # not what a whole conversion takes
+
+
+@pytest.mark.parametrize("at,again", [
+    # Of the tracking and of the poses nothing is kept before their program has ended.
+    ("follow", ("look", "open_track", "follow", "recheck", "joints", "open_body", "pose", "smooth", "export", "preview")),
+    ("joints", ("look", "joints", "open_body", "pose", "smooth", "export", "preview")),
+    ("export", ("look", "smooth", "export", "preview"))])
+def test_the_time_left_of_a_job_that_goes_on_is_for_what_runs_again(at, again):
+    rows = steps.plan(100, before=stopped(at))
+    left = sum(row["expected"] * row["chance"] for row in rows if row["key"] in again)
+    assert steps.remaining(rows, 5000, True) == pytest.approx(left, abs=1)
+
+
+def test_stopping_twice_loses_nothing_that_was_finished():
+    first = steps.plan(100, before=stopped("smooth"))
+    steps.note(first, "look", 5000)
+    steps.finish(first, 5003, ok=False)                                              # at once
+    second = steps.plan(100, before=json.loads(json.dumps(first)))
+    assert steps.percent(second, 6000) == steps.percent(first, 5003) > 50
+    assert [s["state"] for s in shown_at(second, 6000, 6000)["steps"]] == (
+        ["done"] * 3 + ["skipped"] + ["done"] * 3 + ["waiting"] * 3)
+
+
 # ---- two real conversions, played again ---------------------------------------------------------------------------
 # Seconds from the records and file times of two conversions on one PC with a GTX 1660 SUPER (2026-12-24): 378 frames of
 # 1280x720 in the morning, 69 of 1080x1920 in the afternoon while other programs kept it busy. `head` is before the
@@ -467,14 +533,16 @@ def test_the_page_can_follow_a_job_from_its_turn_to_its_end(tmp_path, movie):
         assert (by["follow"]["done"], by["recheck"]["done"], by["recheck"]["total"]) == (24, 25, 25)
         assert api.call("jobs/" + second)["progress"] is None             # its clock has not started
         time.sleep(1.2)
+        freed = time.monotonic()
         backend.hold.clear()
         done = api.wait(first, "done")["progress"]
         assert done["percent"] == 100 and done["remaining"] == 0 and done["step"] is None and done["elapsed"] >= 1
         assert {s["state"] for s in done["steps"]} == {"done", "skipped"}
-        assert api.wait(second, "done")["progress"]["elapsed"] <= 1       # and the wait in the queue is not in it
+        took = api.wait(second, "done")["progress"]["elapsed"]
+        assert took <= round(time.monotonic() - freed)                    # and the wait in the queue is not in it
 
 
-def test_a_job_that_stops_and_starts_again_begins_a_new_count(tmp_path, movie):
+def test_a_job_that_stops_goes_on_with_its_count(tmp_path, movie):
     backend = Talking()
     backend.hold.set()
     with running(tmp_path, backend) as api:
@@ -484,9 +552,14 @@ def test_a_job_that_stops_and_starts_again_begins_a_new_count(tmp_path, movie):
         api.call(f"jobs/{key}/cancel", {})
         stopped = api.wait(key, "canceled")["progress"]
         assert 0 < stopped["percent"] < 99 and stopped["remaining"] is None and stopped["step"] is None
+        backend.entered.clear()
+        assert api.call(f"jobs/{key}/resume", {})["progress"] is None                # it waits for its turn
+        assert backend.entered.wait(5)
+        on = api.call("jobs/" + key)["progress"]
+        assert stopped["percent"] - 15 < on["percent"] <= stopped["percent"] and on["elapsed"] <= 5
         backend.hold.clear()
-        assert api.call(f"jobs/{key}/resume", {})["progress"] is None
         assert api.wait(key, "done")["progress"]["percent"] == 100
+        assert steps.runs() == []
         # Drawing the preview again keeps what the conversion took.
         root = api.app.sessions.jobs / key
         doc = sessions.read(root, "session.json")
@@ -574,12 +647,21 @@ def test_several_people_are_counted_one_after_another(tmp_path, movie):
         gate.set()
         done = api.wait(key, "done")["progress"]
         assert done["percent"] == 100 and {s["state"] for s in done["steps"]} <= {"done", "skipped", "stopped"}
-        # Converting the failed person again is a run of its own: that person and the stage.
+        # Converting the failed person again goes on from there: the others stay finished.
         fake.fail.clear()
+        gate.clear()
+        fake.hold = (1, gate)
+        fake.entered.clear()
         api.call(f"jobs/{key}/retry", {})
-        again = api.wait(key, "done")["progress"]["steps"]
-        assert [(s["key"], s.get("person")) for s in again] == [
-            *((k, 1) for k in steps.PERSON), *((k, None) for k in steps.AFTER)]
+        assert fake.entered.wait(8)
+        shown = api.call("jobs/" + key)["progress"]
+        assert [(s["key"], s.get("person")) for s in shown["steps"]] == [(s["key"], s.get("person")) for s in rows]
+        assert {s["state"] for s in shown["steps"] if s.get("person") in (2, 3)} == {"done", "skipped"}
+        assert {s["state"] for s in shown["steps"] if s["key"] in steps.BEFORE} == {"done"}
+        assert {s["state"] for s in shown["steps"] if s["key"] in steps.AFTER} == {"waiting"}      # one more on the stage
+        assert shown["percent"] > 90
+        gate.set()
+        assert api.wait(key, "done")["progress"]["percent"] == 100
 
 
 def test_a_person_who_is_lost_early_frees_the_rest_of_their_share():
