@@ -528,8 +528,9 @@ def check_waiting(browser, url, movie, backend, app):
             row = page.locator("#jobs .row button:first-child").first
             expect(row).to_be_enabled()
             row.focus()
-            backend.hold.clear()
-            expect(page.locator("#look")).to_be_visible()
+            with page.expect_response(lambda answer: answer.url.endswith("/preview")):        # its comparison, made ahead
+                backend.hold.clear()
+                expect(page.locator("#look")).to_be_visible()
             expect(row).to_be_enabled()
             expect(row).to_be_focused()
             page.keyboard.press("Escape")
@@ -558,6 +559,11 @@ def check_waiting(browser, url, movie, backend, app):
                 gate.set()
                 wait(page, "#kind:enabled")
                 expect(page.locator("#hint")).to_have_text("원본과 추정한 뼈대 동작을 함께 재생해 보세요.")
+            # It is not made for two pages at a time. The one that is refused has none to show, and says so.
+            app.sessions.previewing.add(page.url.split("#job=")[1])
+            page.reload()
+            expect(page.locator("#error")).to_have_text("다른 작업을 마친 뒤 다시 시도해 주세요.")
+            expect(page.locator("#hint")).to_contain_text("비교 영상을 열 수 없어")
         assert not errors, errors
         print("Buttons wait for the running action", flush=True)
     finally:

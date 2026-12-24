@@ -419,7 +419,7 @@ function review() {
 function results() {
   const sample = demo();
   const compare = view === "compare" || sample, side = view === "side";
-  const beside = compare || (!view && !!job?.views.includes("compare"));      // it is there, or on its way
+  const beside = compare || (busy && !view && !!job?.views.includes("compare"));      // it is there, or on its way
   player.single = !compare;
   player.labels();
   const sticks = beside && job?.preview === "sticks";
