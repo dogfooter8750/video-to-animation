@@ -55,6 +55,7 @@ PERSON_FILE = re.compile(r"p([1-9])-(motion|inplace|contacts)")
 MIN_GAP = 0.02   # picked points closer than this (share of the frame) are one person clicked twice
 ACTIVE = {"queued", "running", "canceling"}
 HANDED_OVER = object()   # the preparing thread passed the job on to the conversions; it is not finished
+NEAR, WHOLE = 3, .8                                # see joined
 ISSUES = {"cut", "occluded", "lost", "nobody"}     # nobody: lost or hidden, and the click never found a person
 # "Nobody was there" is only said when tracking lost the spot this close to the picked frame. In the check of
 # 2026-12-22 the clips with no one on them lost it 0 and 4 frames away; a person who was followed first, 106 away.
@@ -78,25 +79,32 @@ def space(root, frames):
             "max_frames": max(0, min(600, fit)), "per_person": person_bytes(frames)}
 
 
+def joined(rows, n):
+    """`(what, start, end)` rows with those of one sort put together when they overlap or are NEAR frames apart.
+
+    Five places to look at that all lie inside each other are one place. `whole` marks one that is most of the clip."""
+    found = {}
+    for what, start, end in sorted(rows, key=lambda row: row[1:]):
+        spans = found.setdefault(what, [])
+        if spans and start - spans[-1]["end"] <= NEAR:
+            spans[-1]["end"] = max(spans[-1]["end"], end)
+        else:
+            spans.append({"start": start, "end": end})
+    return [(what, {**span, **({"whole": True} if span["end"] - span["start"] + 1 > WHOLE * n else {})})
+            for what, spans in found.items() for span in spans]
+
+
 def review_ranges(rows, n):
     """Expose bounded frame ranges, never arbitrary solver text or paths."""
-    result = []
-    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-    # Keep camera and turn warnings visible even on very noisy clips.
-    for row in sorted(rows, key=lambda item: item.get("code") not in ("turn_jump", "floor_view", "turn_repaired")):
-        if not isinstance(row.get("code"), str):
-            continue
-        span = row.get("range")
-        if not (isinstance(span, list) and len(span) == 2 and all(type(i) is int for i in span)
+    spans = []
+    for row in rows if isinstance(rows, list) else []:
+        span = row.get("range") if isinstance(row, dict) and isinstance(row.get("code"), str) else None
+        if (isinstance(span, list) and len(span) == 2 and all(type(i) is int for i in span)
                 and 0 <= span[0] <= span[1] < n):
-            continue
-        kind = next((k for k, codes in WARNING_GROUPS.items() if row["code"] in codes), "pose")
-        item = {"kind": kind, "start": span[0], "end": span[1]}
-        if item not in result:
-            result.append(item)
-            if len(result) == 32:
-                break
-    return result
+            spans.append((next((k for k, codes in WARNING_GROUPS.items() if row["code"] in codes), "pose"), *span))
+    # Keep camera and turn warnings visible even on very noisy clips.
+    result = [{"kind": kind, **span} for kind, span in joined(spans, n)]
+    return sorted(result, key=lambda row: (row["kind"] not in ("turn", "floor"), row["start"], row["end"]))[:32]
 
 
 def output_name(root, name):
@@ -477,7 +485,8 @@ class Sessions:
                 "frame": data["selection"]["frame"],
                 "people": [{"n": p["n"], "state": p["state"], "error": p["error"], "frame": p["frame"], "files": []}
                            for p in group["people"]],
-                "warnings": group.get("warnings", [])[:64],
+                "warnings": [{"kind": kind, "person": person, **span} for (kind, person), span in joined(
+                    [((w["kind"], w["person"]), w["start"], w["end"]) for w in group.get("warnings", [])], data["frames"])][:64],
                 "failed": [p["n"] for p in group["people"] if p["state"] == "failed"],
                 "retryable": flow.retryable(root, group)}
 

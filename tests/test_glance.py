@@ -16,7 +16,7 @@ from motion import paths, sessions, shapes
 from motion.backends import people, sam2_frames, tracking
 from motion.backends.glance import Glance, joints, outline
 from motion.group import layout
-from motion.io import write_json
+from motion.io import read_json, write_json
 from motion.rig import KP70
 from test_group_sessions import GROUP, FakeGroup
 from test_sessions import PICK, RIGHTS, FakeBackend, movie, running  # noqa: F401  (movie is a fixture)
@@ -270,6 +270,22 @@ def test_a_strange_word_about_the_frame_never_stops_a_conversion(tmp_path, movie
         key = api.create(movie)
         api.call(f"jobs/{key}/select", PICK)
         assert api.wait(key, "done")["progress"]["film"] == {"followed": 0, "posed": 0}
+
+
+def test_warnings_about_one_person_are_joined_and_two_people_stay_apart(tmp_path, movie):
+    class Crossing(FakeGroup):
+        def do_people(self, folder, *rest):
+            super().do_people(folder, *rest)
+            track = read_json(layout.group_dir(folder) / "track.json")
+            track["warnings"] = [{"kind": "cross", "person": p, "start": a, "end": b} for p, a, b in (
+                (1, 2, 5), (2, 2, 5), (1, 7, 9), (1, 14, 16))]
+            write_json(layout.group_dir(folder) / "track.json", track)
+
+    with running(tmp_path, Crossing()) as api:
+        key = api.create(movie)
+        api.call(f"jobs/{key}/select", GROUP)
+        rows = [w for w in api.wait(key, "done")["group"]["warnings"] if w["kind"] == "cross"]
+        assert rows == [{"kind": "cross", "person": p, "start": a, "end": b} for p, a, b in ((1, 2, 9), (1, 14, 16), (2, 2, 5))]
 
 
 class ShowingGroup(FakeGroup):

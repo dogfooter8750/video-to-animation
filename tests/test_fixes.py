@@ -232,12 +232,33 @@ def test_ranges_skip_title_split_at_600_and_preserve_boundaries():
 
 
 def test_review_prioritises_turn_and_floor_over_routine_warnings():
-    warnings = [{"code": "contact_doubt", "range": [i, i]} for i in range(40)]
+    warnings = [{"code": "contact_doubt", "range": [i, i]} for i in range(0, 400, 10)]
     warnings += [{"code": code, "range": [i, i+1]} for i, code in
-                 enumerate(("turn_jump", "turn_repaired", "floor_view"))]
-    result = sessions.review_ranges(warnings, 100)
+                 zip((0, 20, 30), ("turn_jump", "turn_repaired", "floor_view"))]
+    result = sessions.review_ranges(warnings, 500)
     assert [r["kind"] for r in result[:3]] == ["turn", "turn", "floor"]
     assert len(result) == 32
+
+
+def test_places_to_look_at_that_overlap_are_one_place():
+    """One clip of 69 frames said "arms and legs" five times and two more over all of it."""
+    limb, contact, camera = "ik_unreachable", "contact_doubt", "camera_moving"
+    rows = [{"code": limb, "range": span} for span in ([31, 36], [1, 24], [2, 59], [30, 36], [60, 68])]
+    rows += [{"code": contact, "range": [0, 68]}, {"code": camera, "range": [0, 68]}]
+    assert sessions.review_ranges(rows, 69) == [
+        {"kind": kind, "start": start, "end": 68, "whole": True} for kind, start in (("contact", 0), ("camera", 0), ("limb", 1))]
+    # Three frames apart is one, four is two. Another sort in between changes nothing.
+    rows = [{"code": limb, "range": [0, 10]}, {"code": contact, "range": [11, 12]}, {"code": limb, "range": [13, 20]},
+            {"code": "ik_skipped", "range": [24, 30]}]
+    assert sessions.review_ranges(rows, 100) == [
+        {"kind": "limb", "start": 0, "end": 20}, {"kind": "contact", "start": 11, "end": 12},
+        {"kind": "limb", "start": 24, "end": 30}]
+    # Eighty percent is not all of it yet.
+    assert ["whole" in r for end in (79, 80) for r in sessions.review_ranges([{"code": limb, "range": [0, end]}], 100)] == [
+        False, True]
+    for odd in (None, "text", [None, 3, {}, {"code": 3}, {"code": limb}, {"code": limb, "range": [3, 2]},
+                               {"code": limb, "range": [0, 100]}, {"code": limb, "range": [0, 1.5]}]):
+        assert sessions.review_ranges(odd, 100) == []
 
 
 def test_memory_alarm_needs_shared_growth_and_sustained_slow_processing():
