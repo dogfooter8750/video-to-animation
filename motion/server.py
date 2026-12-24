@@ -37,6 +37,8 @@ ASSETS = {
     "/player.js": ("web/player.js", "text/javascript; charset=utf-8"),
     "/stage.mjs": ("web/stage.mjs", "text/javascript; charset=utf-8"),
     "/sample.js": ("web/sample.js", "text/javascript; charset=utf-8"),
+    **{"/" + name: ("web/" + name, "text/javascript; charset=utf-8")
+       for name in ("draw.js", "film.js", "part.mjs", "steps.mjs", "times.mjs")},
     **{f"/locales/{lang}.json": (f"web/locales/{lang}.json", "application/json; charset=utf-8")
        for lang in ("ko", "en", "ja", "zh-Hant")},
     "/copy.json": ("web/copy.json", "application/json; charset=utf-8"),
