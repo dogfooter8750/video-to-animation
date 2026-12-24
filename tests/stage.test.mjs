@@ -5,8 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {preferred, screenFor, rangeInfo, shorterRange, fit, move, sampleFrames, canSave, awaitingFirstFrame} from "../web/stage.mjs";
-import {boxHit, downloadName, foundPeople, groupNeed, groupOf, groupShort, groupStep, inBox, maxPeople, nearest,
-  palette, personFiles, personWarnings, picks, request, unseen} from "../web/stage.mjs";
+import {boxHit, foundPeople, groupNeed, groupOf, groupShort, groupStep, inBox, maxPeople, nearest,
+  palette, personFiles, personWarnings, picks, request, savedName, unseen} from "../web/stage.mjs";
 
 test("language matching covers Taiwan and simplified browser preferences", () => {
   for (const code of ["zh-CN","zh-Hans","zh-TW","zh-Hant-HK"]) assert.equal(preferred([code]),"zh-Hant");
@@ -207,11 +207,9 @@ test("group progress, files, warnings and download names", () => {
   assert.equal(groupStep({step:"done"}), 4);
   assert.deepEqual(personWarnings(group, 2).map(row => row.kind), ["swap"]);
   assert.deepEqual(personFiles({files:["p1-motion", "p1-contacts", "p2-inplace", "all"]}, 1), ["p1-motion", "p1-contacts"]);
-  assert.equal(downloadName("all"), "people.zip");
-  assert.equal(downloadName("stage"), "stage.fbx");
-  assert.equal(downloadName("p3-contacts"), "p3-contacts.json");
-  assert.equal(downloadName("contacts"), "contacts.json");
-  assert.equal(downloadName("motion"), "motion.fbx");
+  assert.equal(savedName("attachment; filename=\"_motion.fbx\"; filename*=UTF-8''%EA%B3%B5%EC%9B%90%20(1)_motion.fbx"),
+    "공원 (1)_motion.fbx");
+  assert.equal(savedName(null), "");
 });
 
 test("a group job with some failed people still opens the results, and none done opens recovery", () => {

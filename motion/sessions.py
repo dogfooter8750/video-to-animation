@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Protocol
 
-from . import steps
+from . import names, steps
 from .doctor import gpu_info
 from .models import atomic_json, digest
 from .group import MAX_PEOPLE
@@ -50,6 +50,7 @@ STAGE_OUTPUTS = {
     "all": ("all.zip", "application/zip"),
 }
 KNOWN = {**OUTPUTS, **STAGE_OUTPUTS}
+SAVED = {"compare": "compare.mp4", "all": "people.zip"}      # what the user gets, where that is not the file's own name
 PERSON_FILE = re.compile(r"p([1-9])-(motion|inplace|contacts)")
 MIN_GAP = 0.02   # picked points closer than this (share of the frame) are one person clicked twice
 ACTIVE = {"queued", "running", "canceling"}
@@ -325,7 +326,7 @@ class Sessions:
                 except (Problem, OSError):
                     continue
 
-    def ingest(self, *, url=None, reader=None, length=None, deadline=None):
+    def ingest(self, *, url=None, reader=None, length=None, deadline=None, name=None):
         with self.lock:
             if self.stop.is_set() or len(self.receiving) >= 2:
                 raise Problem("busy", 429)
@@ -338,6 +339,7 @@ class Sessions:
             temp = path / "stream.part"
             if reader is None:
                 count = self.downloader.fetch(url, temp, self.stop)
+                name = names.from_url(url)
             else:
                 count = transfer(reader, temp, length, self.limits, deadline, self.stop)
             meta = inspect_video(temp, self.limits, self.stop)
@@ -350,10 +352,10 @@ class Sessions:
                     raise
                 meta["scenes"] = []
             temp.replace(path / "source.bin")
-            meta.update(bytes=count, expires=time.time() + self.limits.expiry)
+            meta.update(bytes=count, expires=time.time() + self.limits.expiry, name=name)
             atomic_json(path / "upload.json", meta)
             ok = True
-            return {"upload": key, "begins": meta.get("begins", 0), "rate": steps.rate(steps.runs()),
+            return {"upload": key, "name": name, "begins": meta.get("begins", 0), "rate": steps.rate(steps.runs()),
                     **{k: meta[k] for k in ("bytes", "seconds", "width", "height", "fps", "expires", "scenes")}}
         finally:
             with self.lock:
@@ -374,7 +376,7 @@ class Sessions:
                 raise Problem("expired", 410)
             span = interval(meta, payload["start"], payload["end"])
             job_id = secrets.token_hex(16)
-            doc = {"id": job_id, "state": "queued", "range": span, "stage": "prepare",
+            doc = {"id": job_id, "name": meta.get("name"), "state": "queued", "range": span, "stage": "prepare",
                    "done": 0, "total": 0, "created": time.time(), "error": None}
             atomic_json(path / "session.json", doc)
             path.rename(self.jobs / job_id)
@@ -395,7 +397,7 @@ class Sessions:
         with self.lock:
             data = self.get(key)
             root = folder(self.jobs, key)
-            safe = {field: data.get(field) for field in ("id", "state", "stage", "range", "done", "total",
+            safe = {field: data.get(field) for field in ("id", "name", "state", "stage", "range", "done", "total",
                                                          "error", "created", "frames", "fps", "width", "height")}
             meta = read(root, "upload.json")
             safe.update(seconds=meta["seconds"], source_fps=meta["fps"], source_rate=meta["rate"],
@@ -478,8 +480,12 @@ class Sessions:
         for key in self.ids():
             try:
                 doc = self.get(key)
+                shown, done = steps.show(doc, time.time()), doc["state"] == "done"
                 items.append({**{k: doc[k] for k in ("id", "stage", "created", "state", "range")},
-                              "thumb": "clip_hash" in doc})
+                              "name": doc.get("name"), "thumb": "clip_hash" in doc,
+                              "people": (doc.get("group") or {}).get("count", 1) if "selection" in doc else 0,
+                              "percent": shown["percent"] if shown and doc["state"] in ACTIVE else None,
+                              "took": shown["elapsed"] if shown and done else None})
             except (Problem, ValueError, KeyError, OSError):
                 continue
         return sorted(items, key=lambda item: item["created"], reverse=True)[:50]
@@ -909,7 +915,7 @@ class Sessions:
                     filename = {"motion": "motion.fbx", "inplace": "inplace.fbx", "contacts": "contacts.json"}[kind]
                     mime = "application/json" if kind == "contacts" else "application/octet-stream"
                     base = layout.person_dir(root, number - 1)
-                    shown = f"person-{number}-{filename}"
+                    shown = f"person-{number}_{filename}"
                 else:
                     raise Problem("missing", 404)
                 stream = regular(base or root, filename).open("rb")
@@ -925,4 +931,4 @@ class Sessions:
                     raise Problem("unavailable", 403)
             size = stream.seek(0, 2)
             stream.seek(0)
-            yield stream, size, mime, shown or (KNOWN[name][0] if name in KNOWN else filename)
+            yield stream, size, mime, names.saved(doc.get("name"), shown or SAVED.get(name, filename))

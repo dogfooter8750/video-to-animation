@@ -151,6 +151,7 @@ export function personWarnings(group, n) {
   return (group.warnings || []).filter(row => row.person === n);
 }
 
-export function downloadName(name) {
-  return name === "log" ? "vta-log.json" : name === "all" ? "people.zip" : name.endsWith("contacts") ? name + ".json" : name + ".fbx";
+// The server names every file it gives: the video first, then what it is.
+export function savedName(disposition) {
+  return decodeURIComponent(/filename\*=UTF-8''([^;\s]+)/.exec(disposition)?.[1] || "");
 }

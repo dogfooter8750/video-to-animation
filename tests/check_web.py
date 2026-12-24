@@ -23,7 +23,7 @@ from unittest.mock import patch
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from motion import paths, server, sessions, transfer
+from motion import names, paths, server, sessions, transfer
 from motion.models import atomic_json, digest
 from motion.tool_paths import find_media_tool
 from test_sessions import FakeBackend
@@ -316,7 +316,9 @@ def workflow(browser, url, movie, backend, width):
             with page.expect_download() as event:
                 press(page, "#" + key)
             item = event.value
-            assert item.suggested_filename == key + (".json" if key == "contacts" else ".fbx")
+            # The link that is typed on a narrow screen ends in "movie".
+            named = movie.stem if width > 700 else "movie"
+            assert item.suggested_filename == f"{named}_{key}" + (".json" if key == "contacts" else ".fbx")
             data = item.path().read_bytes()
             assert data == b"[]" if key == "contacts" else data.startswith(b"Kaydara")
             item.delete()
@@ -793,7 +795,10 @@ class FakePeople:
             name = tail[6:]
             self.calls.append(("file", name))
             data = b"PK-zip" if name == "all" else b"[]" if name.endswith("contacts") else b"Kaydara FBX Binary " + name.encode()
-            return route.fulfill(body=data, content_type="application/octet-stream")
+            shown = {"all": "people.zip", "stage": "stage.fbx", "p1-motion": "person-1_motion.fbx",
+                     "p3-contacts": "person-3_contacts.json"}.get(name, name)
+            return route.fulfill(body=data, headers={"Content-Type": "application/octet-stream",
+                                                     "Content-Disposition": names.header(names.saved("춤 연습", shown))})
         if tail == "preview":
             if body["view"] == "clip":
                 return route.fallback()
@@ -1095,16 +1100,16 @@ def check_people(browser, url, movie, width):
         for name, shown in (("all", "people.zip"), ("stage", "stage.fbx")):
             with page.expect_download() as event:
                 page.click(f"#download-{name}")
-            assert event.value.suggested_filename == shown
+            assert event.value.suggested_filename == "춤 연습_" + shown
             event.value.delete()
         with page.expect_download() as event:
             press(page, "button[data-file='p1-motion']")
-        assert event.value.suggested_filename == "p1-motion.fbx"
+        assert event.value.suggested_filename == "춤 연습_person-1_motion.fbx"
         assert event.value.path().read_bytes().startswith(b"Kaydara")
         event.value.delete()
         with page.expect_download() as event:
             page.click("button[data-file='p3-contacts']")
-        assert event.value.suggested_filename == "p3-contacts.json"
+        assert event.value.suggested_filename == "춤 연습_person-3_contacts.json"
         event.value.delete()
         assert page.locator("button[data-file^='p2-']").count() == 0
         assert [c for c in fake.calls if c[0] == "file"] == [("file", "all"), ("file", "stage"), ("file", "p1-motion"),

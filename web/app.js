@@ -2,7 +2,7 @@
 // Copyright 2026 dogfooter and contributors
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
-import {active, awaitingFirstFrame, canSave, downloadName, foundPeople, groupNeed, groupOf, groupPhases, groupShort, groupStep, maxPeople,
+import {active, awaitingFirstFrame, canSave, foundPeople, groupNeed, groupOf, groupPhases, groupShort, groupStep, maxPeople,
   modes, nearest, palette, personFiles, personWarnings, phases, picks, preferred, rangeInfo, request, screenFor,
   shorterRange, unseen} from "./stage.mjs";
 import {createJob, download, jobs, jobPath, json, proxy} from "./intake.js";

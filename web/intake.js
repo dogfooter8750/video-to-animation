@@ -2,7 +2,7 @@
 // Copyright 2026 dogfooter and contributors
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
-import {downloadName} from "./stage.mjs";
+import {savedName} from "./stage.mjs";
 
 // Only this module sends user input. The browser never fetches pasted links.
 // A refused upload can also break the connection. Only a server that does not answer at all is gone.
@@ -18,6 +18,8 @@ function upload(file, {progress, signal} = {}) {
     request.open("POST", "/api/uploads");
     request.setRequestHeader("X-VTA-Request", "1");
     request.setRequestHeader("Content-Type", "application/octet-stream");
+    // A header holds only ASCII. Windows allows half a character in a name, and that cannot be written this way.
+    try {request.setRequestHeader("X-VTA-Name", encodeURIComponent(file.name))} catch {}
     request.upload.onprogress = e => {if (e.lengthComputable) progress?.(e.loaded, e.total)};
     request.upload.onload = () => progress?.(file.size, file.size);
     request.onload = () => {
@@ -73,7 +75,7 @@ export async function download(job, name) {
   const res = await response(jobPath(job, "files/" + name));
   const url = URL.createObjectURL(await res.blob());
   const link = document.createElement("a");
-  link.download = downloadName(name);
+  link.download = savedName(res.headers.get("Content-Disposition"));
   link.href = url;
   document.body.append(link);
   link.click();

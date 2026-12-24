@@ -12,11 +12,13 @@ import shutil
 import socket
 import threading
 import time
+from urllib.parse import unquote
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from tools.check_public_tree import archive
 
+from . import names
 from .paths import ROOT, say
 from .sessions import Sessions, fields
 from .transfer import MIB, Problem, left, length_of
@@ -136,7 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             # A copy from this PC has no total limit, however slow the disk. It only ends
             # when nothing arrives for a while.
             self.connection.settimeout(12)
-            return self.json_response(service.ingest(reader=self.rfile, length=size, deadline=math.inf), 201)
+            name = names.clean(unquote(self.headers.get("X-VTA-Name", ""), errors="replace"))
+            return self.json_response(service.ingest(reader=self.rfile, length=size, deadline=math.inf, name=name), 201)
         data = self.json_body(size, deadline)
         if self.path == "/api/memory":
             from .doctor import gpu_info, hardware_checks
@@ -205,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         if filename:
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Disposition", names.header(filename))
         self.send_header("Content-Length", str(length))
         self.send_header("Connection", "close")
         self.send_header("Cache-Control", "no-store")

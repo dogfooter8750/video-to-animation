@@ -76,7 +76,7 @@ def workflow(browser, app, movie, root):
             page.click("#" + key)
         item = event.value
         name = sessions.OUTPUTS[key][0]
-        assert item.suggested_filename == name
+        assert item.suggested_filename == "wave_" + name
         dest = root / name
         item.save_as(dest)
         assert digest(dest) == report["files"][key] == digest(folder / name)
