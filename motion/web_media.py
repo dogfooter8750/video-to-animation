@@ -21,6 +21,7 @@ from .transfer import MIB, Problem, left, reserve
 
 CODECS = {"h264", "hevc", "mpeg4", "vp8", "vp9", "av1", "theora"}
 MAX_CLIP = 128 * MIB
+STRIP, OVERVIEW = "strip.jpg", "overview.mp4"      # to choose a range of the whole video on
 # A picture that starts later than this counts as late. Sound copied or encoded the usual way starts up to .05 s earlier.
 LATE = .1
 
@@ -273,6 +274,60 @@ def thumbnail(source: Path, path: Path, limits, cancel):
         media("ffmpeg", ["-nostdin", "-xerror", *source_args(source), "-map", "0:V:0", "-frames:v", "1",
                          "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf", "scale=160:-2", "-threads", "1",
                          "-q:v", "6", "-f", "mjpeg", "-y", str(pending)], time.monotonic() + limits.probe_timeout, cancel)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def strip_shape(meta):
+    """The pictures along the time line: one for every second and a half, 40 to 200 of them, in rows of 20."""
+    scale = 80 / max(meta["width"], meta["height"])
+    width, height = (2 * max(1, round(meta[side] * scale)) for side in ("width", "height"))
+    return {"count": min(200, max(40, math.ceil(meta["seconds"] / 1.5))), "columns": 20, "width": width, "height": height}
+
+
+def strip_args(meta, path):
+    """One more output for an FFmpeg that reads the whole video. Every picture is the middle of its part of the time."""
+    shape = strip_shape(meta)
+    count, columns = shape["count"], shape["columns"]
+    # The last picture goes on without an end before any is chosen: it can be the only key frame of ten seconds.
+    vf = (f"fps={meta['rate']}:start_time=0,tpad=stop_mode=clone:stop=-1,"
+          f"fps={count / meta['seconds']:.9f}:start_time=0,trim=end_frame={count},"
+          f"scale={shape['width']}:{shape['height']}:flags=area,setsar=1,tile={columns}x{math.ceil(count / columns)}")
+    return ["-map", "0:V:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf", vf, "-frames:v", "1",
+            "-q:v", "5", "-f", "mjpeg", str(path)]
+
+
+def strip(source: Path, path: Path, meta, limits, cancel):
+    """The same from the key frames alone. Some pictures come twice, but five minutes take a second or two."""
+    pending = path.with_suffix(".part")
+    try:
+        media("ffmpeg", ["-nostdin", "-y", "-skip_frame", "nokey", *source_args(source), *strip_args(meta, pending)],
+              time.monotonic() + limits.probe_timeout, cancel)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def overview_args(meta, path):
+    """The same for all of the video, small and without sound, on the clock of the file.
+
+    The page moves through it with the handles of the range. A key frame every fifth of a second lets it follow them.
+    """
+    scale = min(1, 360 / min(meta["width"], meta["height"]))
+    size = ":".join(str(2 * max(1, round(meta[side] * scale / 2))) for side in ("width", "height"))
+    return ["-map", "0:V:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
+            "-vf", f"fps={min(Fraction(30), Fraction(meta['rate']))}:start_time=0,scale={size},setsar=1",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "29", "-g", "6", "-pix_fmt", "yuv420p", "-threads", "2",
+            "-fs", str(MAX_CLIP), "-movflags", "+faststart", "-f", "mp4", str(path)]
+
+
+def overview(source: Path, path: Path, meta, limits, cancel):
+    reserve(source.parent, MAX_CLIP, limits)
+    pending = path.with_suffix(".part")
+    try:
+        media("ffmpeg", ["-nostdin", "-y", *source_args(source), *overview_args(meta, pending)],
+              time.monotonic() + limits.probe_timeout + 4 * meta["seconds"], cancel)
         pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)

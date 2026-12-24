@@ -26,8 +26,8 @@ from .models import atomic_json, digest
 from .group import MAX_PEOPLE
 from .paths import FRAME_BYTES, ROOT, VERSION, AlreadyRunning, job_bytes, person_bytes, remaining, work_root
 from .transfer import Downloader, Limits, Problem, transfer
-from .web_media import (inspect_video, interval, number, prepare, preview_video, read, regular,
-                        thumbnail)
+from .web_media import (OVERVIEW, STRIP, inspect_video, interval, number, overview, prepare, preview_video, read,
+                        regular, strip, strip_shape, thumbnail)
 
 # Load OpenCV and NumPy on startup. Their first native import can stall on
 # Windows when it happens inside an HTTP thread while the launcher reads stdin.
@@ -212,7 +212,7 @@ def acquire(root):
 
 def erase_upload(path):
     # Dedicated staging names only. No traversal through user-supplied paths.
-    for name in ("stream.part", "source.bin", "upload.json", "session.json"):
+    for name in ("stream.part", "source.bin", "upload.json", "session.json", STRIP, OVERVIEW):
         (path / name).unlink(missing_ok=True)
     path.rmdir()
 
@@ -272,6 +272,7 @@ class Sessions:
         self.receiving = set()
         self.previewing = set()
         self.finding = {}                         # job -> what ends its search
+        self.surveying = {}                       # job -> what ends the making of its overview, and what says it is over
         self.showing = {}                         # job -> its step and what is seen in the frame being worked on
         self.digests = {}
         self.thumbing = threading.Lock()          # one small picture at a time, and none while a job is deleted
@@ -305,7 +306,7 @@ class Sessions:
         """Take no more work and end what runs, a search too: its request stays open until it is over."""
         self.stop.set()
         with self.lock:
-            for event in (*self.active.values(), *self.finding.values()):
+            for event in (*self.active.values(), *self.finding.values(), *(end for end, _ in self.surveying.values())):
                 event.set()
 
     def close(self):
@@ -360,6 +361,11 @@ class Sessions:
                 if exc.code == "cancelled":
                     raise
                 meta["scenes"] = []
+            if not (path / STRIP).is_file():      # the scan ran out of time, or OpenCV cannot be loaded
+                try:
+                    strip(temp, path / STRIP, meta, self.limits, self.stop)
+                except (OSError, Problem):
+                    pass                          # the time line works without pictures
             temp.replace(path / "source.bin")
             meta.update(bytes=count, expires=time.time() + self.limits.expiry, name=name)
             atomic_json(path / "upload.json", meta)
@@ -411,7 +417,8 @@ class Sessions:
             meta = read(root, "upload.json")
             safe.update(seconds=meta["seconds"], source_fps=meta["fps"], source_rate=meta["rate"],
                         phase=data.get("phase"),
-                        scenes=meta.get("scenes", []), memory=data.get("memory"), slow=data.get("slow", False),
+                        scenes=meta.get("scenes", []), strip=strip_shape(meta), overview=(root / OVERVIEW).is_file(),
+                        memory=data.get("memory"), slow=data.get("slow", False),
                         trial=data.get("trial"), progress=steps.show(data, time.time()),
                         issue=data.get("issue"), unfound=data.get("unfound") or [], kind=None, views=[])
             if safe["progress"]:
@@ -534,6 +541,10 @@ class Sessions:
                 # folder() and get() verified the local directory, ID and session record.
                 if root.parent != self.jobs or root.resolve() != root or root.is_symlink():
                     raise Problem("missing", 404)
+                if key in self.surveying:
+                    end, over = self.surveying[key]
+                    end.set()
+                    over.wait(5)
                 with self.thumbing:
                     shutil.rmtree(root)
                 return {"deleted": True}
@@ -911,20 +922,43 @@ class Sessions:
                     python=platform.python_version(), gpu=gpu_info())
         return json.dumps(data, indent=2).encode()
 
-    def picture(self, key):
-        """The first frame of the prepared clip, made on the first request and kept beside it."""
+    def picture(self, key, name):
+        """The first frame of the prepared clip, or the pictures for the time line. Made when missing and kept."""
         with self.lock:
             root, doc = folder(self.jobs, key), self.get(key)
-        if "clip_hash" not in doc:
+        if name == "thumb" and "clip_hash" not in doc:
             raise Problem("missing", 404)
-        path = root / f"thumb-{doc['clip_hash'][:16]}.jpg"
+        path = root / (STRIP if name == "strip" else f"thumb-{doc['clip_hash'][:16]}.jpg")
         with self.thumbing:                       # never take self.lock in here: delete holds it and waits
-            if not path.is_file():
+            if name == "strip" and not path.is_file():         # an older version made none
+                strip(regular(root, "source.bin"), path, read(root, "upload.json"), self.limits, self.stop)
+            elif not path.is_file():
                 thumbnail(regular(root, "clip.mp4"), path, self.limits, self.stop)
                 for old in root.glob("thumb-*.jpg"):
                     if old != path:
                         old.unlink(missing_ok=True)
             return path.read_bytes()
+
+    def survey(self, key):
+        """The small video of everything, to choose a range on. When there is none yet, the first request makes it."""
+        with self.lock:
+            root = folder(self.jobs, key)
+            if (root / OVERVIEW).is_file():
+                return regular(root, OVERVIEW).read_bytes()
+            first = key not in self.surveying
+            if first:
+                self.surveying[key] = threading.Event(), threading.Event()
+            end, over = self.surveying[key]
+        if first:
+            try:
+                overview(regular(root, "source.bin"), root / OVERVIEW, read(root, "upload.json"), self.limits, end)
+            finally:
+                over.set()                        # before the lock: delete holds it and waits
+                with self.lock:
+                    del self.surveying[key]
+        over.wait()
+        with self.lock:
+            return regular(folder(self.jobs, key), OVERVIEW).read_bytes()
 
     @contextmanager
     def download(self, key, name):
@@ -932,9 +966,9 @@ class Sessions:
             body = self.report(key)
             yield io.BytesIO(body), len(body), "application/json", "vta-log.json"
             return
-        if name == "thumb":            # their own video shown back in the list, not a result to save
-            body = self.picture(key)
-            yield io.BytesIO(body), len(body), "image/jpeg", None
+        if name in ("thumb", "strip", "overview"):         # their own video shown back, not a result to save
+            body = self.survey(key) if name == "overview" else self.picture(key, name)
+            yield io.BytesIO(body), len(body), "video/mp4" if name == "overview" else "image/jpeg", None
             return
         # Verify on each request and send from the same file handle that was hashed.
         with self.lock:

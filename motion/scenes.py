@@ -14,7 +14,11 @@ import cv2
 import numpy as np
 
 from .transfer import Problem, left
-from .web_media import media, source_args
+from .web_media import OVERVIEW, STRIP, media, overview_args, source_args, strip_args
+
+# Seconds. The scan has the same time for a video of any length, and more work in it would cost a longer one its scenes.
+# The small video of that is made when the page asks for it.
+SHORT = 60
 
 
 def scene_changes(images):
@@ -93,7 +97,9 @@ def ranges(cuts, first, seconds, fps):
 
 
 def scan(path, meta, limits, cancel):
-    """Decode a small grey stream using the same restricted demuxer as upload."""
+    """Decode a small grey stream using the same restricted demuxer as upload.
+
+    What the page shows of the whole video is made on the way, beside it."""
     deadline = time.monotonic() + limits.probe_timeout
     rate = min(Fraction(60), Fraction(meta["rate"]))
     fps = float(rate)
@@ -102,10 +108,14 @@ def scan(path, meta, limits, cancel):
     w, h = max(2, round(width * scale)), max(2, round(height * scale))
     maximum = min(round(fps * (meta["seconds"] + 1)), 60 * (limits.source_seconds + 1))
     with tempfile.TemporaryDirectory(dir=path.parent, prefix="scene-") as tmp:
-        output = Path(tmp) / "frames.gray"
+        output, strip, small = (Path(tmp) / name for name in ("frames.gray", STRIP, OVERVIEW))
         media("ffmpeg", ["-nostdin", *source_args(path), "-map", "0:V:0", "-an", "-sn", "-dn",
                          "-vf", f"fps={rate},scale={w}:{h}:flags=area", "-frames:v", str(maximum),
-                         "-threads", "1", "-pix_fmt", "gray", "-f", "rawvideo", str(output)], deadline, cancel)
+                         "-threads", "1", "-pix_fmt", "gray", "-f", "rawvideo", str(output), *strip_args(meta, strip),
+                         *(overview_args(meta, small) if meta["seconds"] <= SHORT else [])], deadline, cancel)
+        for made in (strip, small):
+            if made.is_file():
+                made.replace(path.with_name(made.name))
         count = output.stat().st_size // (w*h)
         if count < 5:
             return []
