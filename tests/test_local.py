@@ -381,3 +381,39 @@ def test_a_search_leaves_the_conversion_records_alone(tmp_path, monkeypatch):
     # A search the page stopped waiting for can end after the conversion has written its own records.
     local.LocalBackend().process("find", tmp_path, "earlier", {"frame": 0}, None, threading.Event())
     assert records.read_text(encoding="utf-8").startswith('{"run": "now"')
+
+
+def test_the_body_model_is_made_without_random_numbers():
+    made, filled = [], []
+
+    def random(tensor, *args, **kwargs):
+        made.append(tensor)
+        return tensor
+
+    class Linear:
+        weight = "random"
+    init = SimpleNamespace(**{name: random for name in body.RANDOM}, zeros_=random)
+    torch = SimpleNamespace(
+        nn=SimpleNamespace(init=init, Linear=Linear, Parameter=lambda value, requires_grad: (value, requires_grad)),
+        bfloat16="bf16")
+    upstream = SimpleNamespace(load_state_dict=lambda model, values, **k: filled.append((model, values, k)))
+    before = dict(vars(init)), upstream.load_state_dict
+    layers = {"": object(), "a": Linear(), "b": Linear(), "norm": object()}
+    names = ["a.weight", "b.weight", "norm.weight", "head_pose.mhr.points", *body.UNSAVED]
+    model = SimpleNamespace(state_dict=lambda: dict.fromkeys(names), named_modules=layers.items)
+    half, full = SimpleNamespace(dtype="bf16"), SimpleNamespace(dtype="fp32")
+    values = {"a.weight": half, "b.weight": full, "norm.weight": half}
+    with body.without_waste(torch, upstream):
+        for name in body.RANDOM:
+            assert getattr(init, name)("weight", std=.02) == "weight"
+        assert made == []
+        init.zeros_("bias")
+        assert made == ["bias"]                        # what is not random stays: some of it is not in the checkpoint
+        upstream.load_state_dict(model, values, strict=False)
+        assert filled == [(model, values, {"strict": False})]
+        assert layers["a"].weight == (half, False) and layers["b"].weight == "random"     # not widened and packed again
+        names.append("c.weight")
+        with pytest.raises(ValueError, match="weights"):
+            upstream.load_state_dict(model, values, strict=False)
+        assert len(filled) == 1
+    assert (dict(vars(init)), upstream.load_state_dict) == before

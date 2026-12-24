@@ -5,6 +5,7 @@
 """Run the separately installed body model with explicit boxes, masks and intrinsics."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import sys
 from zipfile import BadZipFile
@@ -26,6 +27,9 @@ CHUNK = 20
 SHAPES = {"joint_pos_c": (mhr_table.JOINT_COUNT, 3), "joint_rot_c": (mhr_table.JOINT_COUNT, 3, 3),
           "kp70_c": (70, 3), "kp70_2d": (70, 2)}
 OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 3}
+RANDOM = ("kaiming_uniform_", "normal_", "trunc_normal_", "uniform_")
+# Not in the checkpoint. The model sets them itself, and not at random. (MHR has a file of its own.)
+UNSAVED = {"backbone.encoder.mask_token", "head_pose.hand_pose_comps_ori", "head_pose_hand.hand_pose_comps_ori"}
 
 
 def inputs_key(clip, tracking, camera, precision, version=VERSION):
@@ -69,7 +73,7 @@ def compact_body(torch, model, dtype):
         if isinstance(layer, nn.Linear):
             weight = layer.weight.detach()
             packed = weight.bfloat16()
-            if torch.equal(weight, packed.float()):
+            if weight.dtype == torch.bfloat16 or torch.equal(weight, packed.float()):
                 # Custom Linear subclasses may mask biases in their own forward.
                 if dtype == torch.bfloat16 and type(layer) is nn.Linear:
                     encoder.set_submodule(name, PackedLinear(packed, layer.bias))
@@ -89,6 +93,38 @@ def compact_body(torch, model, dtype):
         for name, layer in unused.items():
             setattr(model, name, layer)
     return count
+
+
+@contextmanager
+def without_waste(torch, build_models):
+    """Leave out what the upstream loader does in vain.
+
+    It fills every weight with random numbers, the backbone's twice, and then replaces them all by the checkpoint's.
+    It widens the backbone's BF16 matrices to FP32 for that, and `compact_body` would pack them again.
+
+    It also opens the same MHR file for the body and again for the hands, both on the GPU. That stays. `compact_body`
+    puts the backbone in the room they leave there, and with only one of them the GPU memory peaks 74 MB higher."""
+    init = torch.nn.init
+    usual = {name: getattr(init, name) for name in RANDOM}
+    fill = build_models.load_state_dict
+
+    def filled(model, values, **kwargs):
+        if {name for name in model.state_dict() if ".mhr." not in name} - set(values) - UNSAVED:
+            raise ValueError("weights")         # one would keep whatever its memory held
+        for name, layer in model.named_modules():
+            if isinstance(layer, torch.nn.Linear) and values[name + ".weight"].dtype == torch.bfloat16:
+                layer.weight = torch.nn.Parameter(values[name + ".weight"], requires_grad=False)
+        return fill(model, values, **kwargs)
+
+    try:
+        for name in RANDOM:
+            setattr(init, name, lambda tensor, *args, **kwargs: tensor)
+        build_models.load_state_dict = filled
+        yield
+    finally:
+        build_models.load_state_dict = fill
+        for name, function in usual.items():
+            setattr(init, name, function)
 
 
 def load_model(torch, dtype):
@@ -117,9 +153,10 @@ def load_model(torch, dtype):
     try:
         torch.hub.load = backbone
         build_models.get_config = configure
-        model, cfg = build_models.load_sam_3d_body(
-            str(model_root() / models.BODY / "model.ckpt"), device="cpu",
-            mhr_path=str(model_root() / models.MHR))
+        with without_waste(torch, build_models):
+            model, cfg = build_models.load_sam_3d_body(
+                str(model_root() / models.BODY / "model.ckpt"), device="cpu",
+                mhr_path=str(model_root() / models.MHR))
     finally:
         torch.hub.load = load
         build_models.get_config = get_config
