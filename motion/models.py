@@ -26,6 +26,7 @@ HF = "huggingface.co"
 BODY = "sam-3d-body-dinov3"
 MHR = BODY + "/assets/mhr_model.pt"
 BLOCK = 1024 ** 2
+READ = 16 * BLOCK         # in one go: a hard drive that other programs use too then gives twice as much a second as with 1 MiB
 RESERVE = 256 * BLOCK
 HOSTS = {"storage.googleapis.com", "codeload.github.com", "dl.fbaipublicfiles.com", HF}
 
@@ -46,8 +47,12 @@ def atomic_json(path: Path, data: dict, indent: int | None = 2) -> None:
 
 
 def digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+    result = hashlib.sha256()
+    with path.open("rb", buffering=0) as stream:
+        block = memoryview(bytearray(min(READ, os.fstat(stream.fileno()).st_size + 1)))
+        while count := stream.readinto(block):
+            result.update(block[:count])
+    return result.hexdigest()
 
 
 def state(path: Path, pin: dict) -> str:

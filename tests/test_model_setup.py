@@ -6,6 +6,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import urllib.error
 import urllib.request
@@ -249,3 +250,11 @@ def test_source_cache_is_outside_checkout(monkeypatch):
     monkeypatch.setenv("VTA_HOME", str(paths.ROOT / "local"))
     assert cli.main(["models", "--offline"]) == 2
     assert not Path(paths.ROOT / "local").exists()
+
+
+@pytest.mark.parametrize("size", [0, 1, 9, 10, 11, 25])
+def test_a_hash_reads_in_large_pieces_and_stays_the_same(tmp_path, monkeypatch, size):
+    monkeypatch.setattr(models, "READ", 10)
+    path = tmp_path / "file"
+    path.write_bytes(os.urandom(size))
+    assert models.digest(path) == hashlib.sha256(path.read_bytes()).hexdigest()
