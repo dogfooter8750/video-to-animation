@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Protocol
 
-from . import names, shapes, steps
+from . import awake, names, shapes, steps
 from .doctor import gpu_info
 from .models import atomic_json, digest
 from .group import MAX_PEOPLE
@@ -420,7 +420,7 @@ class Sessions:
                         phase=data.get("phase"), halved=data.get("halved", False),
                         scenes=meta.get("scenes", []), strip=strip_shape(meta), overview=(root / OVERVIEW).is_file(),
                         memory=data.get("memory"), slow=data.get("slow", False),
-                        trial=data.get("trial"), progress=steps.show(data, time.time()),
+                        trial=data.get("trial"), progress=steps.show(data, awake.now()),
                         issue=data.get("issue"), unfound=data.get("unfound") or [], kind=None, views=[])
             picked = data.get("selection")
             safe["picked"] = picked and {"frame": picked["frame"], "points": picked.get("points") or [picked["point"]]}
@@ -505,7 +505,7 @@ class Sessions:
         for key in self.ids():
             try:
                 doc = self.get(key)
-                shown, done = steps.show(doc, time.time()), doc["state"] == "done"
+                shown, done = steps.show(doc, awake.now()), doc["state"] == "done"
                 items.append({**{k: doc[k] for k in ("id", "stage", "created", "state", "range")},
                               "name": doc.get("name"), "thumb": "clip_hash" in doc,
                               "people": (doc.get("group") or {}).get("count", 1) if "selection" in doc else 0,
@@ -763,7 +763,7 @@ class Sessions:
     def turn(self, key, doc, rows, known):
         """The job has its turn on the GPU: the clock starts now. The time it stood in the queue is not counted."""
         doc.pop("ended", None)
-        self.save(key, doc, steps=rows, began=time.time(), known=bool(known))
+        self.save(key, doc, steps=rows, began=awake.now(), known=bool(known))
 
     def report_step(self, doc, step, count, person=None, reused=False, now=None, film=None):
         """What the worker says about its small step. It can never stop a conversion, so odd values are left out."""
@@ -772,7 +772,7 @@ class Sessions:
         fine = isinstance(count, (list, tuple)) and len(count) == 2 and all(type(v) is int for v in count) and (
             0 <= count[0] <= count[1] <= 4 * doc["frames"])
         done, total = count if fine else (0, 0)
-        steps.note(doc["steps"], step, time.time(), person=person, done=done, total=total, reused=reused is True)
+        steps.note(doc["steps"], step, awake.now(), person=person, done=done, total=total, reused=reused is True)
         if isinstance(now, dict) and isinstance(now.get("people"), list):    # not written down: a second later it is old
             people = [{"n": person or n, **row} for n, row in enumerate(now["people"], 1) if isinstance(row, dict)]
             self.showing[doc["id"]] = step, {"frame": now.get("frame"), "people": people}
@@ -802,7 +802,7 @@ class Sessions:
         """The turn is over. A finished conversion tells how fast this PC is, for the next one."""
         if not doc.get("steps") or doc.get("ended"):
             return
-        now = time.time()
+        now = awake.now()
         steps.finish(doc["steps"], now, ok=ok)
         doc["ended"] = now
         if ok and doc["stage"] != "preview":

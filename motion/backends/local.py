@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 
+from .. import awake
 from ..doctor import gpu_info
 from .pressure import Pressure, shared_mib
 from ..models import atomic_json
@@ -62,7 +63,7 @@ def execute(request, progress, cancel, timeout):
     monitor = request.pop("monitor", None)
     root = Path(request["folder"])
     command = [str(env_python(GROUPS[stage])), "-B", "-m", "motion.backends.worker"]
-    start = time.monotonic()
+    start = awake.now()
     with tempfile.TemporaryDirectory(dir=root, prefix="control-") as folder:
         path = Path(folder)
         request = {**request, "control": folder}
@@ -78,7 +79,8 @@ def execute(request, progress, cancel, timeout):
                     running = child.poll() is None        # and once more after it ended, for its last word
                     if running and cancel.wait(.12):
                         return {"error": "cancelled"}
-                    if running and time.monotonic() - start >= timeout:
+                    awake.look()
+                    if running and awake.now() - start >= timeout:
                         return {"error": "timeout"}
                     event = read_status(path / "progress.json")
                     if event and event != last and progress is not None:
@@ -86,11 +88,12 @@ def execute(request, progress, cancel, timeout):
                         if monitor is not None:
                             if running and event.get("step") != "recheck":     # it counts from one again
                                 # On Windows the venv launcher may own a separate Python process.
-                                monitor.observe(event["done"], time.monotonic(), shared_mib(event["pid"]))
+                                monitor.observe(event["done"], awake.now(), shared_mib(event["pid"]))
                             details["slow"] = monitor.warn
                         progress(event["done"], event["total"], event.get("phase"), **details)
                         last = event
             finally:
+                awake.look(more=False)
                 stop_tree(child)
         result = read_status(path / "result.json")
         if not result or child.returncode:

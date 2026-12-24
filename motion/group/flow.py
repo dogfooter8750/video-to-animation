@@ -15,10 +15,9 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import time
 import zipfile
 
-from .. import steps
+from .. import awake, steps
 from ..io import write_bytes_atomic
 from ..models import atomic_json, digest
 from ..paths import group_job_bytes
@@ -115,7 +114,7 @@ class Flow:
                     or missed_at_once(getattr(exc, "near", None), frame, self.selection["frame"])):
                 code = "nobody"
         p.update(state="failed", error=code, frame=frame)
-        steps.drop(self.doc.get("steps") or [], k + 1, time.time())
+        steps.drop(self.doc.get("steps") or [], k + 1, awake.now())
         self.save()
 
     def progress(self, default, person=None):
@@ -168,7 +167,7 @@ class Flow:
             if row.get("state") != "ok":
                 p.update(state="failed", error="nobody" if self.nobody(k) else "lost",
                          frame=row.get("frame", self.selection["frame"]))
-                steps.drop(self.doc.get("steps") or [], k + 1, time.time())
+                steps.drop(self.doc.get("steps") or [], k + 1, awake.now())
         track = read(layout.group_dir(self.root), "track.json")
         self.g["warnings"] = [w for w in track.get("warnings", []) if w.get("kind") in ("swap", "cross", "lost")][:LIMIT]
         atomic_json(layout.group_dir(self.root) / "selection.json",
