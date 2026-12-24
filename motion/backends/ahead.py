@@ -29,8 +29,9 @@ from ..paths import GIB, PINS, ROOT, home, model_root
 WEIGHTS = {"ui": "mediapipe/", "track": "sam2/", "body": models.BODY + "/"}
 SOURCES = {"ui": (), "track": ("sam2",), "body": ("sam-3d-body", "dinov3")}
 OPENS = {"ui": "mediapipe", "track": "sam2", "body": "sam_3d_body"}      # what a program imports to open its model
-# What is read, by the model that comes next. First the little that the steps on the screen need: someone waits for those.
-ORDER = {"track": ("ui", "track", "body"), "body": ("ui", "body")}
+# What is read: for a new video, or for the model that is opened next. First the little that the steps on the screen need,
+# because someone waits for those. While one model is opened, nothing is read for the other.
+ORDER = {"video": ("ui", "track", "body"), "track": ("ui", "track"), "body": ("ui", "body")}
 SPARE = 2 * GIB            # memory that must be left for other programs, beside all that will be read
 GAP = 1024 ** 2            # parts of a library this close are read in one go
 PAGE = 4096
@@ -194,24 +195,24 @@ class Reader:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.group = self.thread = None
+        self.order = self.thread = None
         self.end, self.free, self.others = threading.Event(), threading.Event(), 0
         self.free.set()
 
-    def start(self, group: str) -> None:
-        """Read what the program of this model needs, and then what the next one needs. Goes on if it does so already."""
+    def start(self, order: str) -> None:
+        """Read what is needed next, by its name in `ORDER`. Goes on if it does so already."""
         with self.lock:
-            if self.group == group and self.thread.is_alive() and not self.end.is_set():
+            if self.order == order and self.thread.is_alive() and not self.end.is_set():
                 return
             self.end.set()
-            self.group, self.end = group, threading.Event()
-            self.thread = threading.Thread(target=self.run, args=(group, self.end), daemon=True)
+            self.order, self.end = order, threading.Event()
+            self.thread = threading.Thread(target=self.run, args=(order, self.end), daemon=True)
             self.thread.start()
 
-    def run(self, group, end):
+    def run(self, order, end):
         size = 0
         try:
-            for name in ORDER[group]:
+            for name in ORDER[order]:
                 parts = wanted(name)
                 size += sum(length for _, _, length in parts)
                 if end.is_set() or room() <= SPARE + size:        # all of it: the later must not push out the earlier

@@ -135,9 +135,9 @@ class LocalBackend:
         self.baselines = {}
         self.reader = Reader()
 
-    def ahead(self, group="track"):
-        """Read what a program will need, so that it finds it in memory. A conversion begins with the one that tracks."""
-        self.reader.start(group)
+    def ahead(self, order="video"):
+        """Read what the programs will need, so that they find it in memory."""
+        self.reader.start(order)
 
     def rest(self):
         self.reader.stop()

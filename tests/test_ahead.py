@@ -171,7 +171,7 @@ def test_nothing_is_read_that_would_leave_other_programs_short_of_memory(files, 
     track = sum(size for _, _, size in ALL)
     for room, read in [(4, []), (4 + track, SCREEN), (4 + track + 6, SCREEN + ALL), (4 + track + 7, SCREEN + ALL + BODY)]:
         monkeypatch.setattr(ahead, "room", lambda: ahead.SPARE + room)
-        ahead.Reader().run("track", threading.Event())
+        ahead.Reader().run("video", threading.Event())
         assert files == read                           # what two models need, only when there is room for both
         files.clear()
     rooms = iter([ahead.SPARE + 1] * 4)                # one before each file
@@ -194,18 +194,23 @@ def test_reading_stops_at_once_and_never_twice_for_the_same(files, monkeypatch):
         real(path, start, size)
     monkeypatch.setattr(ahead, "touch", slow)
     reader = ahead.Reader()
-    reader.start("track")
+    reader.start("video")
     first = reader.thread
     until(lambda: entered)
-    reader.start("track")
+    reader.start("video")
     assert reader.thread is first
     reader.stop()
     hold.set()
     first.join(PATIENCE)
     assert files == SCREEN                             # the file that it was at, and no other
+    files.clear()
+    reader.start("video")
+    reader.thread.join(PATIENCE)
+    assert files == SCREEN + ALL + BODY                # what someone may be waiting for comes first
+    files.clear()
     reader.start("track")
     reader.thread.join(PATIENCE)
-    assert files == SCREEN + SCREEN + ALL + BODY       # what someone may be waiting for comes first
+    assert files == SCREEN + ALL                       # nothing for the next model while this one is opened
     monkeypatch.setattr(ahead, "wanted", lambda group: 1 / 0)
     reader.start("track")                              # what goes wrong here is not a conversion's trouble
     reader.thread.join(PATIENCE)
