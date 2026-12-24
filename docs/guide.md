@@ -31,11 +31,20 @@ Tracking computes in FP32. In the pose model only weights that can be restored e
 ## Preparing the video
 
 - **Choose file** or dropping a file stores a copy in this PC's job folder. **Fetch video** asks the site, and the places it redirects to, directly from this PC. Use only videos you may download and use. Page addresses, playlists and pages that need a login are not supported.
-- Only direct HTTPS (port 443) links to public addresses are accepted, with at most three redirects and 12 requests a minute including them. Addresses, sign-in details and original file names are not saved in job records.
+- Only direct HTTPS (port 443) links to public addresses are accepted, with at most three redirects and 12 requests a minute including them. Addresses and sign-in details are not saved in job records. The name of the video (the file name, or the last part of the address, without its extension) stays on this PC for **Recent jobs** and the names of saved files.
 - A video can be up to 512 MiB and five minutes long, with a longest edge of 4,096 pixels and at most 4,096 × 2,160 pixels. The video track of MP4, MOV, WebM, Matroska and OGV files is checked with FFmpeg. The five minutes is the length of the picture, so longer sound does not count. A download from an address has a 120 second limit; a file from this PC is only cut off when nothing arrives for a while. The check gets 45 seconds plus four seconds for each second of video, and preparing a clip 300 seconds.
-- One conversion covers up to 20 seconds or 600 frames, whichever comes first, scaled to a longest edge of 1,920 pixels and at most 60 frames a second. A stopped range can be prepared again.
+- Drag the two handles on the timeline to set the part you want, then select **Pick people**. With the keyboard, the arrow keys move a focused handle by one frame, or by ten with Shift. For a video with cuts, the scene numbers above the timeline work as well. When a video is longer than 40 seconds, the thin line at the top moves the view, and so does holding a handle at the end of the timeline. You can come back later with **Change the part**; the people you picked stay unless you move it.
+- One conversion covers up to 20 seconds or 600 frames, whichever comes first, scaled to a longest edge of 1,920 pixels and at most 60 frames a second. If every frame is in the video twice, only one of each pair is kept. A stopped range can be prepared again.
 - Click the person in the preview. With the keyboard, Tab into the video, move the marker with the arrow keys (hold Shift for larger steps) and press Enter. If another person overlaps, choose **Exclude someone** and click them in the same frame.
 - Copies that never became a job are removed after an hour, or at the next start. A job keeps its input copy and results until you delete it from **Recent jobs**. Your original file is never changed.
+
+## While it converts
+
+- After a finished conversion, the time each step took is written to `speed.json` in the data folder. From then on you see an estimate while you choose the part and the people. It holds the times of the last ten conversions and nothing about the videos.
+- During the conversion you see the overall progress, the time left, when it ends and what is being done. The tab title shows the progress and the time left as well. Loading a model can take much longer at one time than at another, so the time left can go up or down on the way. When it takes far longer than expected, “Working out the time left” is shown instead of a time.
+- Select **Tell me when it is done** and allow notifications when the browser asks. You are then told when the conversion ends or stops while you look at another window. Keep the tab open.
+- If you close the tab, the conversion goes on as long as the program is running. Open the address again to get back to it.
+- Meanwhile you can select the name at the top left, open the next video and choose its part and people. Select **Start conversion** too and it runs after the current one. **Converting 41%** at the top takes you back to the running job.
 
 ## Several people
 
@@ -55,9 +64,9 @@ Tracking computes in FP32. In the pose model only weights that can be restored e
 
 **Stop** keeps what was checked. **Resume** reuses finished tracking and pose chunks of 20 frames for the same input; if it stopped during tracking, tracking starts again. When a person is hidden or the shot changes, look at the marked place and pick again or shorten the clip.
 
-Compare the input and the result side by side. After you choose the video source and confirm you may use it, you can save the files. Blender reads both FBX files back and checks the frame count, frame rate and bone positions within 1 mm. That 1 mm is how much bones move through export and import, not how close the pose is to the person in the video. Check hidden arms, feet and fast turns.
+Compare the input and the result side by side. After you choose the video source and confirm you may use it, you can save the files. Their names start with the name of the video, as in `Morning walk_motion.fbx`. Blender reads both FBX files back and checks the frame count, frame rate and bone positions within 1 mm. That 1 mm is how much bones move through export and import, not how close the pose is to the person in the video. Check hidden arms, feet and fast turns.
 
-Selecting a range under **Ranges to review** jumps to its first frame. If the mannequin render fails, a skeleton comparison is shown when possible and the checked FBX and JSON can still be saved; **Rebuild preview only** renders again without repeating tracking or export. Request formats are in the [local API](local-api.md) (Korean).
+Selecting a range under **Ranges to review** jumps to its first frame. Ranges that overlap or nearly touch are joined, and one that covers most of the clip reads “The whole video”. If the mannequin render fails, a skeleton comparison is shown when possible and the checked FBX and JSON can still be saved; **Rebuild preview only** renders again without repeating tracking or export. Request formats are in the [local API](local-api.md) (Korean).
 
 ## Checks for contributors
 
