@@ -8,6 +8,7 @@ import errno
 import http.client
 import json
 import os
+from pathlib import Path
 import shutil
 import socket
 import struct
@@ -347,6 +348,24 @@ def test_a_conversion_started_during_the_file_check_stops_the_download(tmp_path,
         fake.hold.clear()
         api.wait(key, "done")
         assert api.call(route + "files/" + name) == before
+
+
+def test_a_new_video_that_is_still_being_read_becomes_a_job(tmp_path, movie, monkeypatch):
+    refused, move, rename = [], os.replace, Path.rename
+
+    def busy(real):
+        def once(src, dst, *args):
+            if Path(src).parent.name == "incoming" and len(refused) < 3:
+                refused.append(src)
+                raise PermissionError
+            return real(src, dst, *args)
+        return once
+
+    monkeypatch.setattr(os, "replace", busy(move))
+    monkeypatch.setattr(Path, "rename", busy(rename))
+    with running(tmp_path) as api:
+        api.create(movie)
+    assert len(refused) == 3
 
 
 def test_links_go_through_identical_intake(tmp_path, movie, monkeypatch):

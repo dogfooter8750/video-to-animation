@@ -24,7 +24,8 @@ from . import awake, names, shapes, steps
 from .doctor import gpu_info
 from .models import atomic_json, digest
 from .group import MAX_PEOPLE
-from .paths import FRAME_BYTES, ROOT, VERSION, AlreadyRunning, job_bytes, person_bytes, remaining, work_root
+from .paths import (FRAME_BYTES, ROOT, VERSION, AlreadyRunning, job_bytes, person_bytes, remaining, replace_file,
+                    work_root)
 from .transfer import Downloader, Limits, Problem, transfer
 from .web_media import (OVERVIEW, STRIP, inspect_video, interval, number, overview, prepare, preview_video, read,
                         regular, strip, strip_shape, thumbnail)
@@ -391,7 +392,7 @@ class Sessions:
             doc = {"id": job_id, "name": meta.get("name"), "state": "queued", "range": span, "stage": "prepare",
                    "done": 0, "total": 0, "created": time.time(), "error": None}
             atomic_json(path / "session.json", doc)
-            path.rename(self.jobs / job_id)
+            replace_file(path, self.jobs / job_id)    # a virus scanner may still read the new video
             self.enqueue(job_id, doc, "prepare")
             return self.view(job_id)
 
