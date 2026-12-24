@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -278,6 +279,21 @@ def test_a_second_start_shows_the_running_address(monkeypatch, capsys):
     assert written == url and url in second.out and opened == [url]
     assert "이미 켜져 있어요" in tampered.err and "example.org" not in tampered.out + tampered.err
     assert not record.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends the worker of a program that is gone")
+@pytest.mark.parametrize("name,ignored", [("SIGHUP", False), ("SIGTERM", False), ("SIGHUP", True)])
+def test_a_closed_terminal_ends_the_program_as_ctrl_c_does(name, ignored):
+    code = ("import signal; from motion import server; " + "signal.signal(signal.SIGHUP, signal.SIG_IGN); " * ignored
+            + "server.start({}, launch=False); print('closed')")
+    program = subprocess.Popen([sys.executable, "-B", "-c", code], cwd=paths.ROOT, stdout=subprocess.PIPE, text=True)
+    assert "Ctrl+C" in program.stdout.readline()
+    program.send_signal(getattr(signal, name))
+    if ignored:                                   # nohup: it is meant to go on
+        with pytest.raises(subprocess.TimeoutExpired):
+            program.wait(1)
+        program.send_signal(signal.SIGINT)
+    assert program.communicate(timeout=20)[0] == "closed\n" and program.returncode == 0
 
 
 def test_start_reads_an_unchanged_model_only_once(monkeypatch, capsys):

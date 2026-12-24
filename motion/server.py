@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import shutil
+import signal
 import socket
 import threading
 import time
@@ -292,6 +294,10 @@ def local_backend(status, experimental=False):
 
 
 def start(status, launch=True, experimental=False):
+    if os.name != "nt":                           # its terminal was closed, or it was told to end: the same as Ctrl+C
+        for number in (signal.SIGHUP, signal.SIGTERM):
+            if signal.getsignal(number) is signal.SIG_DFL:                    # not under nohup
+                signal.signal(number, signal.default_int_handler)
     backend = local_backend(status, experimental)
     with create_server(status, backend=backend) as server:
         url = "http://" + server.address + "/"

@@ -5,6 +5,8 @@
 """One active GPU worker. Jobs cross process boundaries as JSON and private files."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -58,6 +60,32 @@ def stop_tree(child):
     child.wait(timeout=12)
 
 
+class Limits(ctypes.Structure):
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION of 64-bit Windows. Only its flags are used."""
+    _fields_ = [("times", ctypes.c_int64 * 2), ("flags", ctypes.c_uint32), ("rest", ctypes.c_size_t * 15)]
+
+
+@contextmanager
+def tied(child):
+    """Windows ends `child`, and what it has started, when this program is gone: it was killed or its window was closed.
+    They would go on for up to an hour, with the memory of the GPU. On Linux the program ends as with Ctrl+C."""
+    job = None
+    try:
+        if os.name == "nt":
+            kernel, handle = ctypes.WinDLL("kernel32"), ctypes.c_void_p
+            kernel.CreateJobObjectW.restype = handle
+            job, limits = handle(kernel.CreateJobObjectW(None, None)), Limits(flags=0x2000)      # end with its last handle
+            kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+            kernel.AssignProcessToJobObject(job, handle(int(child._handle)))
+    except (AttributeError, OSError):
+        pass                                      # a conversion does without
+    try:
+        yield
+    finally:
+        if job:
+            kernel.CloseHandle(job)
+
+
 def execute(request, progress, cancel, timeout):
     stage = request["stage"]
     monitor = request.pop("monitor", None)
@@ -70,7 +98,7 @@ def execute(request, progress, cancel, timeout):
         with subprocess.Popen(command, cwd=ROOT, env=child_env(), stdin=subprocess.PIPE,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                              start_new_session=os.name != "nt") as child:
+                              start_new_session=os.name != "nt") as child, tied(child):
             try:
                 child.stdin.write(json.dumps(request, allow_nan=False).encode())
                 child.stdin.close()

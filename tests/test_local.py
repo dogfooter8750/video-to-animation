@@ -3,10 +3,12 @@
 # AGPL section 7(b) attribution applies. See NOTICE.
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """No network or GPU required. Exercise the worker boundaries and resumption checks."""
+import os
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -177,6 +179,39 @@ def test_termination_reaps_child_and_clears_control_directory(tmp_path, monkeypa
     assert result == {"error": stop}
     assert len(spawned) == 1 and spawned[0].poll() is not None
     assert not list(tmp_path.iterdir())
+
+
+BEATING = """
+import json, pathlib, sys, time
+beat = pathlib.Path(json.load(sys.stdin)["folder"]) / "beat"
+for i in range(150):
+    beat.write_text(str(i))
+    time.sleep(.1)
+"""
+CONVERTING = """
+import subprocess, sys, threading
+from motion.backends import local
+popen = subprocess.Popen
+subprocess.Popen = lambda args, **options: popen([sys.executable, "-B", "-c", sys.argv[2]], **options)
+local.execute({"stage": "body", "folder": sys.argv[1]}, None, threading.Event(), 60)
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a program on Linux is told that its terminal is gone")
+def test_a_worker_ends_with_a_program_that_is_killed(tmp_path):
+    program = subprocess.Popen([sys.executable, "-B", "-c", CONVERTING, str(tmp_path), BEATING], cwd=paths.ROOT)
+    beat, end = tmp_path / "beat", time.monotonic() + 20
+    try:
+        while not beat.exists():
+            assert program.poll() is None and time.monotonic() < end
+            time.sleep(.05)
+    finally:
+        program.kill()                            # what closing its window does as well
+        program.wait()
+    time.sleep(1)
+    last = beat.read_text()
+    time.sleep(1)
+    assert beat.read_text() == last
 
 
 def test_lease_covers_whole_gpu_process_and_errors_release_it(tmp_path, monkeypatch):
