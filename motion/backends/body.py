@@ -18,6 +18,7 @@ from ..io import canonical_json, read_json, read_npz, write_json, write_npz
 from ..m0_input import iter_frames, read_clip
 from ..paths import PINS, VERSION, model_root
 from ..rig import F_MHR_TO_CAMERA
+from .glance import Glance, joints
 from .tracking import unpack_masks
 from .worker import check_file, checked_sources
 
@@ -210,6 +211,7 @@ def run(job, request, progress, torch, dtype):
     bf16_layers = 0
     blocks = []
     reused = 0
+    glance = Glance(request["folder"], n, "joints")
     for index, bgr in enumerate(iter_frames(job)):
         start = index // CHUNK * CHUNK
         size = min(CHUNK, n - start)
@@ -234,6 +236,8 @@ def run(job, request, progress, torch, dtype):
                     raise FloatingPointError(name)
                 data[name][index - start] = a
             data["valid"][index - start] = True
+        glance.see(index, [joints(data["kp70_2d"][index - start], clip["width"], clip["height"])
+                           if data["valid"][index - start] else None])
         last = index == start + size - 1
         if last:
             if missing:
@@ -241,7 +245,7 @@ def run(job, request, progress, torch, dtype):
             blocks.append(data)
         # Until the model has done its first frame there is nothing to count, only a program that is loading.
         if (missing or last) and (bundle is not None or index == n - 1):
-            progress(index + 1, n, step="pose", **({"reused": True} if reused else {}))
+            progress(index + 1, n, step="pose", **glance.told(), **({"reused": True} if reused else {}))
     merged = {k: np.concatenate([b[k] for b in blocks]) for k in (*SHAPES, "valid")}
     write_npz(job.path("m2/raw-sam3dbody.npz"), **merged)
     return {"frames": n, "valid": int(merged["valid"].sum()), "reused": reused, "key": key,

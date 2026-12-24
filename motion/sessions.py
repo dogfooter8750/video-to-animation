@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Protocol
 
-from . import names, steps
+from . import names, shapes, steps
 from .doctor import gpu_info
 from .models import atomic_json, digest
 from .group import MAX_PEOPLE
@@ -264,6 +264,7 @@ class Sessions:
         self.receiving = set()
         self.previewing = set()
         self.finding = {}                         # job -> what ends its search
+        self.showing = {}                         # job -> its step and what is seen in the frame being worked on
         self.digests = {}
         self.thumbing = threading.Lock()          # one small picture at a time, and none while a job is deleted
         self.stop = threading.Event()
@@ -405,6 +406,11 @@ class Sessions:
                         scenes=meta.get("scenes", []), memory=data.get("memory"), slow=data.get("slow", False),
                         trial=data.get("trial"), progress=steps.show(data, time.time()),
                         issue=data.get("issue"), unfound=data.get("unfound") or [], kind=None, views=[])
+            if safe["progress"]:
+                step, now = self.showing.get(key, (None, None))
+                film = data.get("film") or {"followed": 0, "posed": {}}
+                safe["progress"].update(now=now if step == safe["progress"]["step"] else None,
+                                        film={"followed": film["followed"], "posed": sum(film["posed"].values())})
             safe["confirmed"] = rights_ok(root)
             if safe["confirmed"]:
                 safe["kind"] = read(root, "rights.json")["kind"]
@@ -531,8 +537,9 @@ class Sessions:
                     from .group import flow
                     flow.reset(root)
                 for field in ("selection", "unfound", "group", "frames", "fps", "width", "height", "clip_hash", "trial",
-                              "trial_pending"):
+                              "trial_pending", "film"):
                     doc.pop(field, None)
+                (root / shapes.FILE).unlink(missing_ok=True)
                 doc["range"] = span
                 (root / "rights.json").unlink(missing_ok=True)
                 self.enqueue(key, doc, "prepare")
@@ -562,6 +569,8 @@ class Sessions:
                 doc["selection"] = {"point": coordinates(payload["point"]), "frame": n,
                                     "exclude": [coordinates(x) for x in excluded]}
                 doc["unfound"] = unfound          # kept beside the selection: it is only for the result's warning
+                doc.pop("film", None)
+                (root / shapes.FILE).unlink(missing_ok=True)
                 stage = "track"
                 if payload.get("trial") and doc["range"]["end"] - doc["range"]["start"] > 2:
                     if self.backend is None or key in self.previewing:
@@ -644,6 +653,7 @@ class Sessions:
         if key in self.active or key in self.previewing:     # a search still looking does not touch these folders
             raise Problem("busy", 409)
         flow.reset(root)
+        doc.pop("film", None)
         doc["unfound"] = unfound
         doc["selection"] = {"frame": n, "points": points}
         doc["group"] = flow.new_state(doc["selection"])
@@ -712,6 +722,7 @@ class Sessions:
             with self.lock:
                 # Publish a terminal state and release its slot in the same transaction.
                 self.active.pop(key, None)
+                self.showing.pop(key, None)
                 if cancel.is_set():
                     result = {"state": "interrupted" if self.stop.is_set() else "canceled", "error": None}
                 try:
@@ -728,7 +739,7 @@ class Sessions:
         doc.pop("ended", None)
         self.save(key, doc, steps=rows, began=time.time(), known=bool(known))
 
-    def report_step(self, doc, step, count, person=None, reused=False):
+    def report_step(self, doc, step, count, person=None, reused=False, now=None, film=None):
         """What the worker says about its small step. It can never stop a conversion, so odd values are left out."""
         if step not in steps.KINDS or not doc.get("steps"):
             return
@@ -736,6 +747,30 @@ class Sessions:
             0 <= count[0] <= count[1] <= 4 * doc["frames"])
         done, total = count if fine else (0, 0)
         steps.note(doc["steps"], step, time.time(), person=person, done=done, total=total, reused=reused is True)
+        if isinstance(now, dict) and isinstance(now.get("people"), list):    # not written down: a second later it is old
+            people = [{"n": person or n, **row} for n, row in enumerate(now["people"], 1) if isinstance(row, dict)]
+            self.showing[doc["id"]] = step, {"frame": now.get("frame"), "people": people}
+        if type(film) is int:                     # how many of its places are done. The shapes are in a file
+            kept = doc.setdefault("film", {"followed": 0, "posed": {}})
+            if step == "pose":
+                kept["posed"][str(person or 1)] = film
+            else:
+                kept["followed"] = film
+
+    def film(self, key):
+        """The places of the clip that `progress.film` counts, and what was seen there so far."""
+        from .group import layout
+        with self.lock:                           # Windows deletes no file that is being read
+            root, doc = folder(self.jobs, key), self.get(key)
+            count = (doc.get("group") or {}).get("count", 1)
+            people = [{"n": n, "outline": {}, "joints": {}} for n in range(1, count + 1)]
+            # Everyone was followed together, and then each of several people was converted in a folder of their own.
+            for at, first in ((root, 0), *((layout.person_dir(root, k), k) for k in range(count))):
+                for kind, frame, found in shapes.read(at):
+                    for person, points in zip(people[first:], found):
+                        if points:
+                            person[kind][str(frame)] = points
+        return {"frames": shapes.places(doc.get("frames") or 0), "people": people}
 
     def settle(self, doc, ok):
         """The turn is over. A finished conversion tells how fast this PC is, for the next one."""
@@ -775,7 +810,7 @@ class Sessions:
         if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:
             raise Problem("clip_changed", 409)
 
-        def progress(done, total, phase=None, *, memory=None, slow=False, step=None, count=None, reused=False):
+        def progress(done, total, phase=None, *, memory=None, slow=False, step=None, count=None, reused=False, **seen):
             with self.lock:
                 if cancel.is_set():
                     raise Problem("cancelled", 409)
@@ -786,7 +821,7 @@ class Sessions:
                     raise Problem("progress")
                 if memory is not None:
                     doc["memory"] = memory
-                self.report_step(doc, step, count or (done, total), reused=reused)
+                self.report_step(doc, step, count or (done, total), reused=reused, **seen)
                 self.save(key, doc, phase=phase or stage, done=done, total=total, slow=doc.get("slow", False) or slow)
 
         if doc.get("group") and doc["stage"] != "preview":

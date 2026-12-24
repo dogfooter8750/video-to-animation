@@ -34,12 +34,12 @@ class PreparationError(Exception):
     """Only a stable code. Never expose HTTP bodies, signed URLs or credentials."""
 
 
-def atomic_json(path: Path, data: dict) -> None:
+def atomic_json(path: Path, data: dict, indent: int | None = 2) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         tmp = Path(f.name)
     try:
-        tmp.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(data, indent=indent, allow_nan=False) + "\n", encoding="utf-8")
         replace_file(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

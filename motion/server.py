@@ -169,9 +169,11 @@ class Handler(BaseHTTPRequestHandler):
     def get(self):
         if self.path == "/api/jobs":
             return self.json_response({"jobs": self.server.sessions.recent()})
-        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})(?:/files/([a-z0-9-]+))?", self.path)
+        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})(?:/(film)|/files/([a-z0-9-]+))?", self.path)
         if match:
-            job_id, name = match.groups()
+            job_id, film, name = match.groups()
+            if film:
+                return self.json_response(self.server.sessions.film(job_id))
             if not name:
                 return self.json_response(self.server.sessions.view(job_id))
             with self.server.sessions.download(job_id, name) as (stream, size, mime, filename):

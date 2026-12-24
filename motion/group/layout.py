@@ -11,7 +11,7 @@ from pathlib import Path
 # itself (masks, raw body output, the baked copies): the finished person keeps its FBX files, the solved motion for
 # the stage and the records that prove them.
 KEEP_FILES = ("clip.mp4", "clip.json", "motion.fbx", "inplace.fbx", "contacts.json", "verified.json", "draft.json",
-              "terms.txt", "timings.json")
+              "terms.txt", "timings.json", "film.jsonl")
 KEEP_RUN = ("m3/refined.json", "m3/refined.npz", "clip.json")
 
 

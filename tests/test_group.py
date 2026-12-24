@@ -207,6 +207,9 @@ def test_one_clip_per_person_has_the_same_frame_count_and_a_click_inside_the_per
         assert int(stream["nb_read_frames"]) == n and stream["width"] == spec["width"] and stream["height"] == spec["height"]
         assert 0 < spec["click"][0] < 1 and 0 < spec["click"][1] < 1
         assert spec["held"] == 0
+        # From the crop back to the whole picture: the click is in the middle of this person.
+        x, y = np.add(spec["place"]["origins"][3], np.multiply(spec["click"], spec["place"]["size"])) * (w, h)
+        assert abs(x - ((30, 120)[k] + 3 + 12)) < 2 and 20 < y < 100
 
 
 def test_a_hidden_person_keeps_the_last_mask_for_a_while_then_goes_grey(tiny_clip, tmp_path):

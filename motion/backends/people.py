@@ -33,6 +33,7 @@ from ..m2 import kp2d, person_prompt
 from ..m5 import export
 from ..paths import PINS, model_root
 from . import FrameIssue, counting, sam2_frames
+from .glance import Glance, outline
 from .worker import check_file, checked_sources
 
 PREVIEW_LONG_SIDE = 960
@@ -147,6 +148,7 @@ def track(request, progress, torch, dtype):
     facts, store = tracks.Facts.empty(n, count), tracks.MaskStore(n, count, h, w)
     minimum = max(200, int(tracks.MIN_AREA_SHARE * w * h))
     done = np.zeros(n, dtype=bool)
+    glance = Glance(root, n, "outline")
     with tempfile.TemporaryDirectory(dir=request["control"], prefix="frames-") as tmp:
         folder = Path(tmp)
         for i, image in enumerate(video.frames(root / "clip.mp4", w, h, n)):
@@ -172,13 +174,14 @@ def track(request, progress, torch, dtype):
 
                 def sweep(**kw):
                     for fi, ids, masks in predictor.propagate_in_video(state, start_frame_idx=frame, **kw):
-                        image = read_image(folder / f"{fi:05d}.jpg")
+                        image, shapes = read_image(folder / f"{fi:05d}.jpg"), [None] * count
                         for row, oid in enumerate(ids):
                             mask = (masks[row, 0] > 0.0).cpu().numpy()
                             if tracks.record(facts, int(oid) - 1, fi, image, mask, minimum):
                                 store.put(int(oid) - 1, fi, mask)
+                                shapes[int(oid) - 1] = outline(mask)
                         done[fi] = True
-                        progress(int(done.sum()), n, "people", step="people_follow")
+                        progress(int(done.sum()), n, "people", step="people_follow", **glance(fi, shapes))
 
                 sweep()
                 if frame > 0:
@@ -232,13 +235,14 @@ def scene(request, progress):
         if k not in specs or specs[k]["click"] is None:
             result[str(k + 1)] = {"state": "failed", "error": "lost", "frame": anchor}
             continue
-        spec = specs[k]
+        spec = dict(specs[k])
+        place = spec.pop("place")
         folder = layout.person_dir(root, k)
         seconds = n / float(Fraction(info["rate"]))
         write_json(folder / "clip.json", {
             "width": spec["width"], "height": spec["height"], "seconds": seconds, "fps": float(Fraction(info["rate"])),
             "rate": info["rate"], "sha256": models.digest(folder / "clip.mp4"), "frames": n,
-            "range": {"start": 0.0, "end": seconds}, "source_hash": info["sha256"]})
+            "range": {"start": 0.0, "end": seconds}, "source_hash": info["sha256"], "place": place})
         result[str(k + 1)] = {"state": "ok", **spec}
     write_json(out / "scene.json", {"anchor": anchor, "people": result, "stage": geometry})
     return {"people": len(ok), "fallback": geometry["fallback"]}

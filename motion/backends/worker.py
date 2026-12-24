@@ -124,9 +124,9 @@ def main():
     result = {}
 
     def progress(done, total, phase=None, **details):
-        """`details`: the small `step`, its own `count` when that is not (done, total), `reused` and `now`."""
+        """`details`: the small `step`, its own `count` when that is not (done, total), `reused`, `now` and `film`."""
         models.atomic_json(control / "progress.json", {"done": done, "total": total, "phase": phase,
-                                                        "pid": os.getpid(), **details})
+                                                        "pid": os.getpid(), **details}, indent=None)
 
     try:
         run(request, progress, result)

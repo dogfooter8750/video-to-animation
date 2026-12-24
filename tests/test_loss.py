@@ -155,6 +155,7 @@ def test_a_decided_loss_skips_the_round_trip(tmp_path, monkeypatch):
     frames, calls = clip(empty=(106, 140)), []
     job = Job.create("test", root=tmp_path)
     write_json(job.path("m1/prompt.json"), {"frame": 0, "points": [[1, 1]], "labels": [1], "box": None})
+    write_json(tmp_path / "clip.json", {})
 
     def segment(predictor, folder, masks, prompt, advance, watch=None):
         calls.append("watched" if isinstance(watch, tracking.LossWatch) else "unwatched")
@@ -176,7 +177,7 @@ def test_a_decided_loss_skips_the_round_trip(tmp_path, monkeypatch):
     torch = SimpleNamespace(float32="fp32", inference_mode=nullcontext, device=str,
                             autocast=lambda *a, **k: nullcontext())
     with pytest.raises(FrameIssue) as raised:
-        tracking.run(job, {"selection": {}, "control": str(tmp_path)}, lambda *a: None, torch, "fp32")
+        tracking.run(job, {"selection": {}, "folder": str(tmp_path), "control": str(tmp_path)}, lambda *a: None, torch, "fp32")
     assert raised.value.reason == "occluded" and calls == ["watched"]
 
 

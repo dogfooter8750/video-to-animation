@@ -18,6 +18,7 @@ from ..io import inputs_hash, read_json, write_bytes_atomic, write_json
 from ..m0_input import iter_frames, read_clip
 from ..paths import PINS, VERSION, model_root
 from . import FrameIssue, quality, sam2_frames
+from .glance import Glance, outline
 from .worker import checked_sources, check_file
 
 
@@ -40,6 +41,15 @@ def unpack_masks(blob: bytes):
     with np.load(io.BytesIO(blob)) as z:
         n, h, w = (int(v) for v in z["shape"])
         return np.unpackbits(z["bits"], axis=1, count=h * w).reshape(n, h, w).astype(bool)
+
+
+def masks_at(path, frames):
+    """`(frame, mask)` for a few frames of `pack_masks`, without unpacking the rest."""
+    with np.load(path) as z:
+        _, h, w = (int(v) for v in z["shape"])
+        bits = z["bits"]
+    for i in frames:
+        yield i, np.unpackbits(bits[i], count=h * w).reshape(h, w).astype(bool)
 
 
 def iou(a, b) -> float | None:
@@ -177,7 +187,7 @@ def _propagate(predictor, state, masks, seen, advance=None, watch=None, **kw) ->
         masks[fi] = (vm[0, 0] > 0.0).cpu().numpy()
         seen[fi] = True
         if advance:
-            advance(int(seen.sum()), len(seen))
+            advance(int(seen.sum()), len(seen), fi, masks[fi])
         if watch:
             watch(fi, masks[fi], frame_score(state, fi))
         k += 1
@@ -188,7 +198,7 @@ def roundtrip(predictor, state, masks, valid, f0: int, device, advance=None) -> 
     """마지막 유효 마스크에서 시작해 선택한 프레임까지 거꾸로 추적한다. 첫 유효 마스크에서도 선택한 프레임까지 앞으로 추적한다.
 
     `rt[i]` = 처음 추적의 마스크와 다시 추적한 마스크의 IoU. 심은 프레임 자신은 `None`(IoU 1 이 뻔하다).
-    `advance(done, total)` 은 두 번을 더한 장 수를 받는다(심은 프레임도 센다).
+    `advance(done, total, frame, mask)` 은 두 번을 더한 장 수를 받는다(심은 프레임도 센다).
     """
     import torch
 
@@ -207,7 +217,7 @@ def roundtrip(predictor, state, masks, valid, f0: int, device, advance=None) -> 
         predictor.add_new_mask(state, frame_idx=frame, obj_id=OBJ_ID, mask=torch.from_numpy(masks[frame]).to(device))
         again = np.zeros((n, h, w), dtype=bool)
         seen = np.zeros(n, dtype=bool)
-        count = advance and (lambda done, _: advance(passed + done, total))
+        count = advance and (lambda done, _, *now: advance(passed + done, total, *now))
         passed += _propagate(predictor, state, again, seen, count, start_frame_idx=frame, **prop)
         for i in np.flatnonzero(seen):
             if i != frame and rt[int(i)] is None:
@@ -331,28 +341,31 @@ def run(job, request, progress, torch, dtype):
     checked_sources("sam2")
     checkpoint = "sam2/sam2.1_hiera_large.pt"
     check_file(checkpoint)
+    n = read_clip(job)["frames"]
+    glance = Glance(request["folder"], n, "outline")
     cached = cached_tracking(job, request["selection"], dtype)
     if cached is not None:
-        n = len(cached["frames"])
-        progress(n, n, step="follow", reused=True)
+        for i, mask in masks_at(job.path("m1/masks.npz"), glance.places):
+            glance.see(i, [outline(mask)])
+        progress(n, n, step="follow", reused=True, **glance.told())
         return {"frames": n, "roundtrip": cached["verify"], "lost": cached["lost"], "reused": n}
     sys.path.insert(0, str(models.source_dir("sam2")))
     from sam2.build_sam import build_sam2_video_predictor
 
     clip = read_clip(job)
     fps = clip["fps"]["num"] / clip["fps"]["den"]
-    n, w, h = clip["frames"], clip["width"], clip["height"]
+    w, h = clip["width"], clip["height"]
     prompt = read_json(job.path("m1/prompt.json"))
     frame = prompt["frame"]
     predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml",
                                            str(model_root() / checkpoint), device="cuda")
     masks = np.zeros((n, h, w), dtype=bool)
 
-    def follow(done, total):
-        progress(done, total, step="follow")
+    def follow(done, total, i, mask):
+        progress(done, total, step="follow", **glance(i, [outline(mask)]))
 
-    def recheck(done, total):                         # the picked frame is counted twice when it is in the middle
-        progress(min(done, n), min(total, n), step="recheck", count=[done, total])
+    def recheck(done, total, i, mask):                # the picked frame is counted twice when it is in the middle
+        progress(min(done, n), min(total, n), step="recheck", count=[done, total], **glance(i, [outline(mask)]))
 
     with tempfile.TemporaryDirectory(dir=request["control"], prefix="frames-") as tmp:
         folder = Path(tmp)

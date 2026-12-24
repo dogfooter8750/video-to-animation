@@ -74,7 +74,7 @@ def reset(root: Path):
     for name in ("people", "group", "pipeline"):
         remove(root / name)
     for name in ("stage.fbx", "all.zip", "compare.mp4", "side.mp4", "motion.fbx", "inplace.fbx", "contacts.json",
-                 "timings.json", "find.json", "verified.json", "draft.json", "terms.txt"):
+                 "timings.json", "find.json", "verified.json", "draft.json", "terms.txt", "film.jsonl"):
         (root / name).unlink(missing_ok=True)
 
 
@@ -119,7 +119,7 @@ class Flow:
         self.save()
 
     def progress(self, default, person=None):
-        def report(done, total, phase=None, *, memory=None, slow=False, step=None, count=None, reused=False):
+        def report(done, total, phase=None, *, memory=None, slow=False, step=None, count=None, reused=False, **seen):
             with self.s.lock:
                 if self.cancel.is_set():
                     raise Problem("cancelled", 409)
@@ -127,7 +127,7 @@ class Flow:
                     raise Problem("progress")
                 if memory is not None:
                     self.doc["memory"] = memory
-                self.s.report_step(self.doc, step, count or (done, total), person, reused)
+                self.s.report_step(self.doc, step, count or (done, total), person, reused, **seen)
                 self.s.save(self.key, self.doc, phase=phase if phase in PHASES else default, done=done, total=total,
                             slow=self.doc.get("slow", False) or slow)
         return report

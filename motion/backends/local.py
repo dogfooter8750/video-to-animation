@@ -82,7 +82,7 @@ def execute(request, progress, cancel, timeout):
                         return {"error": "timeout"}
                     event = read_status(path / "progress.json")
                     if event and event != last and progress is not None:
-                        details = {key: event[key] for key in ("step", "count", "reused", "now") if key in event}
+                        details = {key: event[key] for key in ("step", "count", "reused", "now", "film") if key in event}
                         if monitor is not None:
                             if running and event.get("step") != "recheck":     # it counts from one again
                                 # On Windows the venv launcher may own a separate Python process.

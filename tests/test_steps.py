@@ -162,7 +162,7 @@ def test_the_second_look_counts_on_through_both_directions(monkeypatch, picked, 
     n, counts = 9, []
     masks = np.stack([Predictor(n).mask] * n)
     ious = tracking.roundtrip(Predictor(n), {}, masks, masks.any(axis=(1, 2)), picked, "cuda",
-                              lambda done, whole: counts.append((done, whole)))
+                              lambda done, whole, *_: counts.append((done, whole)))
     assert counts == [(i, total) for i in range(1, total + 1)]
     assert [v for v in ious if v is not None] == [1.0] * (n - (1 if picked in (0, 8) else 2))
 

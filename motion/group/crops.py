@@ -78,8 +78,8 @@ def build(clip_path, info, facts, store, people, targets, anchor, *, advance=Non
     """Write `targets[k]` (a path) for every person number k in `people` (0-based). Returns {k: spec}.
 
     `info` is the prepared clip's record, `anchor` the frame the people were picked on. A person's spec has the crop size,
-    the enlargement, the click point on the anchor frame as shares of the crop (0..1 over width-1 and height-1) and
-    how often the mask was held in place of a missing one.
+    the enlargement, the click point on the anchor frame as shares of the crop (0..1 over width-1 and height-1), how
+    often the mask was held in place of a missing one, and where the crop was cut from in shares of the whole picture.
     """
     width, height, n = info["width"], info["height"], info["frames"]
     rate = Fraction(info["rate"])
@@ -91,7 +91,9 @@ def build(clip_path, info, facts, store, people, targets, anchor, *, advance=Non
             hh = float(np.median(facts.box[seen, k, 3] - facts.box[seen, k, 1]))
             plan[k] = (origins, size, scale, out_size, max(3., .03 * hh))
             writers[k] = Writer(targets[k], out_size, rate)
-            specs[k] = {"width": out_size[0], "height": out_size[1], "scale": round(scale, 3), "held": 0, "click": None}
+            specs[k] = {"width": out_size[0], "height": out_size[1], "scale": round(scale, 3), "held": 0, "click": None,
+                        "place": {"origins": np.round(origins / (width, height), 5).tolist(),
+                                  "size": [size[0] / width, size[1] / height]}}
         last = {k: (None, -10 ** 9) for k in people}
         for i, image in enumerate(frames(clip_path, width, height, n)):
             if cancel is not None and cancel.is_set():
