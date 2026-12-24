@@ -4,7 +4,9 @@
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Temporary TorchScript entry points for the two hash-pinned upstream loaders."""
 import os
+import sys
 from contextlib import contextmanager
+from types import ModuleType, SimpleNamespace
 
 
 def _any_folder(load):
@@ -39,3 +41,25 @@ def torchscript(torch):
                 setattr(torch.jit, name, value)
             elif hasattr(torch.jit, name):
                 delattr(torch.jit, name)
+
+
+@contextmanager
+def without_compiler():
+    """Leave PyTorch's compiler out while the body model is opened. Nothing here compiles.
+
+    torchvision, roma, Lightning and DINOv3 each take a name from it or set an option, and that loads all of it, with
+    SymPy: a quarter of the modules and half the work of the imports. An `import torch._dynamo` later gets the real one."""
+    name = "torch._dynamo"
+    if name in sys.modules:
+        yield
+        return
+    compiler, utils = ModuleType(name), ModuleType(name + ".utils")
+    compiler.config, compiler.utils = SimpleNamespace(), utils
+    compiler.disable = compiler.allow_in_graph = lambda function=None, *args, **kwargs: function or (lambda function: function)
+    compiler.OptimizedModule = type("OptimizedModule", (), {})
+    utils.is_compile_supported = lambda device: False
+    sys.modules.update({name: compiler, utils.__name__: utils})
+    try:
+        yield
+    finally:
+        del sys.modules[name], sys.modules[utils.__name__]

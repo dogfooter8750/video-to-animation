@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from motion import models, paths, server, sessions
-from motion.backends import body, local, quality, tracking, worker
+from motion.backends import body, compat, local, quality, tracking, worker
 from motion.io import write_json
 from motion.jobs import Job
 from motion.m5 import export
@@ -417,3 +417,31 @@ def test_the_body_model_is_made_without_random_numbers():
             upstream.load_state_dict(model, values, strict=False)
         assert len(filled) == 1
     assert (dict(vars(init)), upstream.load_state_dict) == before
+
+
+def test_pytorchs_compiler_is_left_out_only_while_the_body_model_opens(monkeypatch):
+    names = ["torch._dynamo", "torch._dynamo.utils"]
+    for name in names:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    seen = []
+
+    @compat.without_compiler()
+    def opening():
+        # what torchvision, Lightning, roma, PyTorch itself and DINOv3 do
+        from torch._dynamo.utils import is_compile_supported
+        from torch._dynamo import OptimizedModule
+        compiler = sys.modules["torch._dynamo"]
+        assert not is_compile_supported("cuda") and not isinstance(compiler, OptimizedModule)
+        assert compiler.disable(opening) is opening and compiler.disable(opening, True, reason="r") is opening
+        assert compiler.disable(recursive=False)(opening) is opening and compiler.allow_in_graph(opening) is opening
+        compiler.config.automatic_dynamic_shapes = False
+        seen.append(compiler)
+        raise ValueError("weights")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="weights"):
+            opening()
+        assert not set(names) & set(sys.modules)
+    monkeypatch.setitem(sys.modules, names[0], "the real one")
+    with compat.without_compiler():
+        assert sys.modules[names[0]] == "the real one" and names[1] not in sys.modules
+    assert sys.modules[names[0]] == "the real one" and len(seen) == 2

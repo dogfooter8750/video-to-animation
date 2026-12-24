@@ -19,6 +19,7 @@ from ..io import canonical_json, read_json, read_npz, write_json, write_npz
 from ..m0_input import iter_frames, read_clip
 from ..paths import PINS, VERSION, model_root
 from ..rig import F_MHR_TO_CAMERA
+from .compat import without_compiler
 from .glance import Glance, joints, outline
 from .tracking import unpack_masks
 from .worker import check_file, checked_sources
@@ -127,6 +128,7 @@ def without_waste(torch, build_models):
             setattr(init, name, function)
 
 
+@without_compiler()
 def load_model(torch, dtype):
     # Only after verifying all sources and checkpoints. Use one pinned, local
     # backbone and change the upstream configuration in memory before loading.
