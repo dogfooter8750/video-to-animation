@@ -149,9 +149,13 @@ export class RangePicker {
   }
 
   // ---- choosing ----
-  set(start, end, moved = "l") {
+  // `along`: the line goes with the moved end when that leaves what it shows. A handle that is hidden, if only for a
+  // moment, loses the keyboard.
+  set(start, end, moved = "l", along = false) {
     Object.assign(this,pulled(this.job,start,end,moved));
-    this.draw();
+    const at = moved === "l" ? this.start : this.end, [low, high] = this.view;
+    if (along && (at < low || at > high)) this.show(at);
+    else this.draw();
   }
 
   grip(end, from) {
@@ -195,10 +199,8 @@ export class RangePicker {
       Home:end === "l" ? 0 : this.start + SHORTEST, End:end === "l" ? this.end - SHORTEST : this.job.seconds}[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    if (end === "l") this.set(Math.min(to,this.end - SHORTEST),this.end,"l");
-    else this.set(this.start,Math.max(to,this.start + SHORTEST),"r");
-    const at = end === "l" ? this.start : this.end, [low, high] = this.view;
-    if (at < low || at > high) this.show(at);
+    if (end === "l") this.set(Math.min(to,this.end - SHORTEST),this.end,"l",true);
+    else this.set(this.start,Math.max(to,this.start + SHORTEST),"r",true);
     this.look(end === "l" ? this.start : this.last());
   }
 

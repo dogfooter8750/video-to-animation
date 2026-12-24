@@ -1538,6 +1538,15 @@ def check_long(browser, url, movie):
         start, end = part(page)
         assert abs(end - start - 20) < .04, (start, end)
         expect(page.locator("#range-about")).to_contain_text("600 frames")
+        # With the keyboard as well. The handle was hidden for a moment, and the next key went nowhere.
+        for hand, key, back, at in (("#range-start", "Home", "ArrowRight", 0), ("#range-end", "End", "ArrowLeft", 299)):
+            page.press(hand, key)
+            expect(page.locator(hand)).to_be_focused()
+            assert at in part(page)
+            page.keyboard.press(back)
+            assert at not in part(page) and abs(part(page)[hand == "#range-end"] - at) < .04
+            page.keyboard.press(key)
+        expect(page.locator("#range-about")).to_contain_text("600 frames")
         layout(page, "#range")
         page.set_viewport_size({"width": 390, "height": 844})
         layout(page, "#range")
