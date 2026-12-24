@@ -66,6 +66,13 @@ def check(group: str, gpu=False, sources=False):
         torch.cuda.synchronize()
 
 
+def main(group: str, *flags):
+    check(group, "--gpu" in flags, "--sources" in flags)
+    from .backends import ahead
+    if not ahead.record(group).is_file():
+        ahead.note(group)                # so that the first conversion after an installation has something to go by
+
+
 if __name__ == "__main__":
     sys.addaudithook(offline)
-    check(sys.argv[1], "--gpu" in sys.argv, "--sources" in sys.argv)
+    main(*sys.argv[1:])

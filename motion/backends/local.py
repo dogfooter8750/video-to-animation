@@ -17,6 +17,7 @@ import time
 
 from .. import awake
 from ..doctor import gpu_info
+from .ahead import Reader
 from .pressure import Pressure, shared_mib
 from ..models import atomic_json
 from ..paths import ROOT, child_env, env_python, home
@@ -132,8 +133,45 @@ def execute(request, progress, cancel, timeout):
 class LocalBackend:
     def __init__(self):
         self.baselines = {}
+        self.reader = Reader()
+
+    def ahead(self, group="track"):
+        """Read what a program will need, so that it finds it in memory. A conversion begins with the one that tracks."""
+        self.reader.start(group)
+
+    def rest(self):
+        self.reader.stop()
+
+    def quiet(self):
+        """Hold that during a step that someone waits for."""
+        return self.reader.pause()
+
+    def after_opening(self, name, progress):
+        """`progress` that, at a model's first frame, turns to what the next one needs. This one has read everything."""
+        opened = False
+
+        def report(done, total, phase=None, **details):
+            nonlocal opened
+            if not opened:
+                opened = True
+                if name == "body":
+                    self.rest()
+                else:
+                    self.ahead("body")
+            progress(done, total, phase, **details)
+        return report if progress is not None else None
 
     def process(self, stage, folder, run, selection, progress, cancel):
+        if stage == "find":              # it also ends when a conversion or a new cut begins, so no end of the reading
+            with self.quiet():
+                return self.run(stage, folder, run, selection, progress, cancel)
+        try:
+            self.run(stage, folder, run, selection, progress, cancel)
+        finally:
+            if cancel.is_set():
+                self.rest()
+
+    def run(self, stage, folder, run, selection, progress, cancel):
         steps = {"track": ("prompt", "track"), "convert": ("keypoints", "body", "finish"),
                  "preview": ("preview",), "people": ("gprompt", "gtrack", "gscene"), "stage": ("gstage",),
                  "find": ("find",)}[stage]
@@ -141,6 +179,9 @@ class LocalBackend:
         stats = read_status(stats_file)
         if stats.get("run") != run:
             stats = {"run": run, "stages": {}}
+        opens = [GROUPS[name] for name in steps if GROUPS[name] != "ui"]
+        if opens and not cancel.is_set():
+            self.ahead(opens[0])        # goes on with it, when that has begun already
         for name in steps:
             if cancel.is_set():
                 return
@@ -159,7 +200,8 @@ class LocalBackend:
                     if progress is not None:
                         progress(0, 0, memory={"stage": name, "free": before})
                     monitor = Pressure(self.baselines.get(name))
-                    info = execute(dict(request, monitor=monitor), progress, cancel, TIMEOUTS[name])
+                    info = execute(dict(request, monitor=monitor), self.after_opening(name, progress), cancel,
+                                   TIMEOUTS[name])
                     if monitor.baseline is not None:
                         self.baselines[name] = monitor.baseline
                     info.update(shared_slow=monitor.warn)

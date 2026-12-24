@@ -12,7 +12,7 @@ import time
 from .. import models
 from ..paths import PINS, model_root
 from ..probe import offline
-from . import FrameIssue
+from . import FrameIssue, ahead
 
 
 GROUP_STAGES = ("find", "gprompt", "gtrack", "gscene", "gstage")
@@ -143,6 +143,8 @@ def main():
         result.update(error="processing", failure=type(exc).__name__,
                       trace=[[Path(t.filename).name, t.name, t.lineno] for t in trace])
     result["peak_ram_mib"] = peak_mib()
+    if "error" not in result:
+        ahead.finished()
     models.atomic_json(control / "result.json", result)
 
 

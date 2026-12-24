@@ -5,7 +5,7 @@
 """Durable, single-consumer queue with an optional local conversion backend."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import io
 import json
@@ -149,7 +149,10 @@ def issue(reason, frame, frames):
 class Backend(Protocol):
     """Trusted local implementation supplied at startup, never chosen by an HTTP request."""
     def process(self, stage: str, folder: Path, run: str, selection: dict, progress, cancel: threading.Event):
-        """Track first, then produce results, draft.json, terms.txt and verified.json for this run."""
+        """Track first, then produce results, draft.json, terms.txt and verified.json for this run.
+
+        A backend may also have `ahead`: a conversion is likely to follow, so it can read what its models need. `rest` ends
+        that, and `with quiet():` holds it during a step that someone waits for."""
 
 
 def fields(doc, required, optional=()):
@@ -264,6 +267,8 @@ class Sessions:
         self.address_file = root / ADDRESS
         self.address_file.unlink(missing_ok=True)      # left by a server that did not close
         self.backend, self.limits = backend, limits
+        self.ahead, self.rest = (getattr(backend, name, lambda: None) for name in ("ahead", "rest"))
+        self.quiet = getattr(backend, "quiet", nullcontext)
         self.downloader = Downloader(limits)
         self.lock = threading.RLock()
         self.receiving = set()
@@ -306,6 +311,7 @@ class Sessions:
         with self.lock:
             for event in (*self.active.values(), *self.finding.values(), *(end for end, _ in self.surveying.values())):
                 event.set()
+        self.rest()
 
     def close(self):
         self.halt()
@@ -525,6 +531,8 @@ class Sessions:
                 doc["before"] = before
         self.save(key, doc, state="queued", stage=stage, run=run,
                   error=None, done=0, total=0, phase=stage, issue=None, memory=None, slow=False)
+        if stage == "prepare" and not self.active:
+            self.ahead()                          # a conversion is likely to follow
         self.active[key] = threading.Event()
         (self.preparing if stage == "prepare" else self.pending).put((key, self.active[key]))
 
@@ -547,6 +555,8 @@ class Sessions:
                     over.wait(5)
                 with self.thumbing:
                     shutil.rmtree(root)
+                if not self.active:
+                    self.rest()
                 return {"deleted": True}
             if name == "range":
                 fields(payload, ("start", "end"))
@@ -810,7 +820,8 @@ class Sessions:
                 pass                              # a search that is ending still has the clip open
             # The two seconds of a test keep the rate at which their frame was picked.
             keep = {"halve": doc.get("halved", False)} if doc.get("trial_pending") else {}
-            clip = prepare(root, doc["range"], self.limits, cancel, **keep)
+            with self.quiet():
+                clip = prepare(root, doc["range"], self.limits, cancel, **keep)
             prepared = {"clip_hash": clip["sha256"], "halved": clip.get("halved", False),
                         **{k: clip[k] for k in ("width", "height", "fps", "frames")}}
             if not doc.get("trial_pending") or doc["selection"]["frame"] >= clip["frames"]:
