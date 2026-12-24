@@ -18,7 +18,7 @@ from ..io import canonical_json, read_json, read_npz, write_json, write_npz
 from ..m0_input import iter_frames, read_clip
 from ..paths import PINS, VERSION, model_root
 from ..rig import F_MHR_TO_CAMERA
-from .glance import Glance, joints
+from .glance import Glance, joints, outline
 from .tracking import unpack_masks
 from .worker import check_file, checked_sources
 
@@ -237,7 +237,7 @@ def run(job, request, progress, torch, dtype):
                 data[name][index - start] = a
             data["valid"][index - start] = True
         glance.see(index, [joints(data["kp70_2d"][index - start], clip["width"], clip["height"])
-                           if data["valid"][index - start] else None])
+                           if data["valid"][index - start] else None], outline(masks[index]))
         last = index == start + size - 1
         if last:
             if missing:

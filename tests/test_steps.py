@@ -12,9 +12,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from motion import models, paths, sessions, steps
+from motion import models, paths, sessions, shapes, steps
 from motion.backends import body, counting, local, pipeline, preview, tracking
-from motion.io import write_json
+from motion.io import read_json, write_json
 from motion.jobs import Job
 from motion.m2 import kp2d
 from test_group_sessions import GROUP, FakeGroup
@@ -100,21 +100,42 @@ def test_looking_for_the_clicked_person_counts_every_frame(tmp_path, monkeypatch
 def test_the_two_dimensional_joints_are_counted_and_a_kept_result_is_marked(tmp_path, monkeypatch):
     job, said = small_job(tmp_path), Said()
 
-    def compute(job, runner=None, progress=None):
+    places = [None if i == 2 else [[i + p, 2 * p, 0, 1, 1] for p in range(33)] for i in range(6)]      # nobody on the third
+
+    def compute(job, runner=None, progress=None, seen=None):
         for i in range(6):
+            seen(i, places[i])
             progress(i + 1, 6)
-        return {"detected": [True] * 6, "crop": {"used_track_boxes": False}}
+        return {"detected": [True] * 6, "crop": {"used_track_boxes": False},
+                "sets": {"mp33": {"frames": [{"i": i, "lm": lm} for i, lm in enumerate(places)]}}}
 
     monkeypatch.setattr(pipeline, "check_file", lambda name: None)
     monkeypatch.setattr(kp2d, "sha256_file", lambda path: "same")
     monkeypatch.setattr(kp2d, "model_path", lambda name: name)
     monkeypatch.setattr(kp2d, "mediapipe_version", lambda: "1")
     monkeypatch.setattr(kp2d, "compute_kp2d", compute)
-    pipeline.keypoints(job, {}, said)
+    clip = read_json(job.path("clip.json"))
+    masks = np.zeros((6, clip["height"], clip["width"]), bool)
+    for i in range(6):
+        masks[i, 5:15, 4 + i:12 + i] = True                    # one step to the right on every frame
+    job.path("m1").mkdir()
+    job.path("m1/masks.npz").write_bytes(tracking.pack_masks(masks))
+    pipeline.keypoints(job, {"folder": str(tmp_path)}, said)
     assert said.counts("joints") == [(i, 6) for i in range(1, 7)] and not any("reused" in e for e in said)
+    assert [e["film"] for e in said] == [1, 2, 3, 4, 5, 6] and said[2]["now"] == {"frame": 2, "people": [None]}
+    width, height = clip["width"], clip["height"]
+    assert [min(x for x, _ in said[i]["now"]["people"][0]["outline"]) * width for i in (0, 1, 5)] == pytest.approx([4.5, 5.5, 9.5], abs=.01)
+    points = said[4]["now"]["people"][0]["marks"]              # the nose, then the 16 of COCO, then toes and heels
+    assert [round(x * width) - 4 for x, _ in points] == [0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28,
+                                                         31, 31, 29, 32, 32, 30]
+    assert round(points[-1][1] * height) == 60
+    film, last = tmp_path / shapes.FILE, said[-1]["now"]
+    first = film.read_text(encoding="utf-8")
     said.clear()
-    pipeline.keypoints(job, {}, said)
-    assert said == [{"done": 6, "total": 6, "phase": None, "step": "joints", "reused": True}]
+    film.unlink()                                              # an older version has kept none
+    pipeline.keypoints(job, {"folder": str(tmp_path)}, said)
+    assert said == [{"done": 6, "total": 6, "phase": None, "step": "joints", "reused": True, "film": 6, "now": last}]
+    assert film.read_text(encoding="utf-8") == first
 
 
 class Predictor:
@@ -252,6 +273,8 @@ def test_steps_follow_each_other_and_an_unneeded_one_is_left_out():
     look, follow = shown["steps"][0], shown["steps"][2]
     assert look == {"key": "look", "state": "done", "seconds": 3, "done": 10, "total": 10}
     assert follow["seconds"] == 11 and shown["elapsed"] == 25
+    joints = next(s for s in shown["steps"] if s["key"] == "joints")
+    assert joints == {"key": "joints", "state": "running", "seconds": 4, "expected": 11}      # 10 seconds and .1 a frame
     assert "expected" in shown["steps"][-1] and "seconds" not in shown["steps"][-1]
     before = json.dumps(rows)
     say("look", 130, 10, 10)                                   # a late word about a finished step

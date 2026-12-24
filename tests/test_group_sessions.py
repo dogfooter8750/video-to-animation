@@ -437,7 +437,8 @@ def test_the_people_nobody_was_found_at_are_kept_for_the_result(tmp_path, movie)
         for bad in ([4], [2, 2], [0]):
             api.call(prefix + "select", GROUP | {"unfound": bad}, 400)
         api.call(prefix + "select", GROUP | {"unfound": [3, 2]})
-        assert api.wait(key, "done")["unfound"] == [2, 3]
+        view = api.wait(key, "done")
+        assert view["unfound"] == [2, 3] and view["picked"] == GROUP
         assert all("unfound" not in selection for _, selection in fake.selections)
 
 

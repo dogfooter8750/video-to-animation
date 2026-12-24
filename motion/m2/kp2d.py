@@ -274,8 +274,9 @@ def _r(a, nd=3) -> list:
     return np.round(np.asarray(a, dtype=np.float64), nd).tolist()
 
 
-def compute_kp2d(job: Job, runner: MediaPipeRunner | None = None, progress=None, frames=None, boxes=None) -> dict:
-    """프레임마다 돌려 `kp2d.json` 내용(2.3절)을 만든다. `frames`(BGR 프레임 반복자)와 `boxes` 를 주면 그것을 쓴다(시험용)."""
+def compute_kp2d(job: Job, runner: MediaPipeRunner | None = None, progress=None, frames=None, boxes=None, seen=None) -> dict:
+    """프레임마다 돌려 `kp2d.json` 내용(2.3절)을 만든다. `frames`(BGR 프레임 반복자)와 `boxes` 를 주면 그것을 쓴다(시험용).
+    `seen(i, 33점 또는 None)` 은 프레임마다 찾은 것을 `progress` 보다 먼저 알려 준다(화면에 보이는 용도)."""
     clip = read_clip(job)
     n = clip["frames"]
     own = runner is None
@@ -300,6 +301,8 @@ def compute_kp2d(job: Job, runner: MediaPipeRunner | None = None, progress=None,
                     hr = runner.hand(img, pr.lm, s)
                     hand_frames[s].append({"i": i, "lm": _r(hr.lm, 3) if hr else None, "score": round(hr.score, 4) if hr else 0.0})
                 detected.append(True)
+            if seen is not None:
+                seen(i, None if pr is None else pr.lm)
             if progress is not None:
                 progress(i + 1, n)
         if len(detected) != n:
@@ -396,7 +399,7 @@ def write_overlay(job: Job, kp2d: dict, out=None, long_side: int = 960) -> Path:
 # ---------------------------------------------------------------------------
 # 단계 `m2.kp2d`
 # ---------------------------------------------------------------------------
-def run_kp2d(job: Job, runner: MediaPipeRunner | None = None, overlay: bool = True, progress=None) -> dict:
+def run_kp2d(job: Job, runner: MediaPipeRunner | None = None, overlay: bool = True, progress=None, seen=None) -> dict:
     """단계 `m2.kp2d`(8.2절). 입력(클립 · 있으면 `track.json` · 모델 해시 · 자르기 값)이 같고 산출물이 있으면 건너뛴다. 돌려주는 값 = `kp2d.json` 내용."""
     clip_path = job.path("clip.mp4")
     track = job.path(TRACK_JSON)
@@ -415,7 +418,7 @@ def run_kp2d(job: Job, runner: MediaPipeRunner | None = None, overlay: bool = Tr
             if progress is not None:
                 progress(done, total)
 
-        doc = compute_kp2d(job, runner=runner, progress=prog)
+        doc = compute_kp2d(job, runner=runner, progress=prog, seen=seen)
         write_json(out_json, doc)
         if overlay:
             write_overlay(job, doc)

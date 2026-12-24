@@ -459,10 +459,10 @@ def test_short_trial_preserves_picked_frame_and_original_range(tmp_path, movie):
         api.call(route + "select", PICK | {"trial": True, "frame": 88})
         data = api.wait(key, "done")
         assert data["frames"] == 60 and data["range"] == {"start": 1, "end": 3}
-        assert data["trial"] == span
+        assert data["trial"] == span and data["picked"] == {"frame": 58, "points": [PICK["point"]]}
         api.call(route + "range", data["trial"])
         full = api.wait(key, "needs_user")
-        assert full["frames"] == 90 and full["trial"] is None
+        assert full["frames"] == 90 and full["trial"] is None and full["picked"] is None
         assert fake.calls == ["track", "convert"]
 
 

@@ -21,7 +21,8 @@ from ..m3.solve import solve
 from ..m5 import export, mapping
 from ..paths import PINS, model_root
 from . import FrameIssue, counting
-from .tracking import unpack_masks
+from .glance import Glance, marks, outline
+from .tracking import masks_at, unpack_masks
 from .worker import check_file
 
 
@@ -73,15 +74,24 @@ def prompt(job, request, progress):
 def keypoints(job, request, progress):
     for name in (kp2d.POSE_MODEL, kp2d.HAND_MODEL):
         check_file("mediapipe/" + name)
-    n, counted = read_clip(job)["frames"], []
+    clip, counted = read_clip(job), []
+    n = clip["frames"]
+    glance = Glance(request["folder"], n, "marks")
+    followed = masks_at(job.path("m1/masks.npz"), range(n))       # one after another, as the frames are
+
+    def seen(i, points):
+        glance.see(i, [None if points is None else marks(points, clip["width"], clip["height"])], outline(next(followed)[1]))
 
     def advance(done, total):
         counted.append(done)
-        progress(done, total, step="joints")
+        progress(done, total, step="joints", **glance.told())
 
-    kp2d.run_kp2d(job, overlay=False, progress=advance)
+    found = kp2d.run_kp2d(job, overlay=False, progress=advance, seen=seen)
     if not counted:                                   # read back from an earlier run
-        progress(n, n, step="joints", reused=True)
+        followed = masks_at(job.path("m1/masks.npz"), glance.places)
+        for i in glance.places:
+            seen(i, found["sets"]["mp33"]["frames"][i]["lm"])
+        progress(n, n, step="joints", reused=True, **glance.told())
     return {"frames": n}
 
 

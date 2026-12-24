@@ -16,6 +16,7 @@ import numpy as np
 
 from .. import shapes
 from ..io import read_json
+from ..m2.kp2d import MP_OF_COCO
 from ..rig import COCO17_FROM_KP70, KP70
 
 POINTS = 64              # corners of an outline
@@ -23,6 +24,8 @@ WIDE = 320               # the mask is thinned out to about this many pixels bef
 #: Sent in this order: the 17 of COCO (nose, eyes, ears, then left and right shoulders, elbows, wrists, hips, knees,
 #: ankles), then the left big toe, small toe and heel, and the same of the right foot.
 JOINTS = (*COCO17_FROM_KP70, *(KP70[part + side] for side in "LR" for part in ("bigtoe_", "smalltoe_", "heel_")))
+#: The same places among the 33 points of MediaPipe, which has a single point for the toes of a foot.
+MARKS = (*MP_OF_COCO, 31, 31, 29, 32, 32, 30)
 
 
 def outline(mask):
@@ -44,8 +47,14 @@ def joints(kp70, width, height):
     return (np.asarray(kp70, np.float64)[list(JOINTS)] + .5) / (width, height)
 
 
+def marks(points, width, height):
+    """The same places as `joints`, found in the picture before the pose is worked out."""
+    return np.asarray(points, np.float64)[list(MARKS), :2] / (width, height)
+
+
 class Glance:
-    """What the page is shown of one step: `kind` is "outline" while people are followed and "joints" for their poses.
+    """What the page is shown of one step: `kind` is "outline" while people are followed, "marks" while their joints are
+    looked for in the picture and "joints" for their poses.
 
     A clip cut around one of several people has `place` in its record, which leads back to the whole picture."""
 
@@ -60,7 +69,7 @@ class Glance:
         # Everyone was followed together before the clips were cut, and that film is the one to keep.
         self.film = folder if self.shown and not (cut and kind == "outline") else None
         self.places, self.passed = shapes.places(n), set()
-        if self.film and (cut or kind == "outline"):   # the joints of one person come after the outlines
+        if self.film and kind == ("marks" if cut else "outline"):        # the first of the kinds that are kept there
             (folder / shapes.FILE).write_bytes(b"")
 
     def whole(self, frame, points):
@@ -70,12 +79,15 @@ class Glance:
             points = self.origins[frame] + np.asarray(points) * self.size
         return [[round(float(x), 4), round(float(y), 4)] for x, y in points]
 
-    def see(self, frame, found):
-        """One entry of `found` for each person: the points from `outline` or `joints`, or None."""
+    def see(self, frame, found, outline=None):
+        """One entry of `found` for each person: the points from `outline`, `marks` or `joints`, or None.
+
+        `outline`: that of the only person, for a frame that shows something else as well."""
         if not self.shown:
             return
         frame, found = int(frame), [self.whole(frame, points) for points in found]
-        self.last = {"frame": frame, "people": [points and {self.kind: points} for points in found]}
+        around = {} if outline is None else {"outline": self.whole(frame, outline)}
+        self.last = {"frame": frame, "people": [points and {self.kind: points, **around} for points in found]}
         if self.film and frame in self.places and frame not in self.passed:
             self.passed.add(frame)
             shapes.add(self.film, self.kind, frame, found)

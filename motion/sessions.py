@@ -54,6 +54,7 @@ SAVED = {"compare": "compare.mp4", "all": "people.zip"}      # what the user get
 PERSON_FILE = re.compile(r"p([1-9])-(motion|inplace|contacts)")
 MIN_GAP = 0.02   # picked points closer than this (share of the frame) are one person clicked twice
 ACTIVE = {"queued", "running", "canceling"}
+FILMED = {"joints": "marked", "pose": "posed"}       # steps that go through one person at a time, and what they count
 HANDED_OVER = object()   # the preparing thread passed the job on to the conversions; it is not finished
 NEAR, WHOLE = 3, .8                                # see joined
 ISSUES = {"cut", "occluded", "lost", "nobody"}     # nobody: lost or hidden, and the click never found a person
@@ -421,11 +422,13 @@ class Sessions:
                         memory=data.get("memory"), slow=data.get("slow", False),
                         trial=data.get("trial"), progress=steps.show(data, time.time()),
                         issue=data.get("issue"), unfound=data.get("unfound") or [], kind=None, views=[])
+            picked = data.get("selection")
+            safe["picked"] = picked and {"frame": picked["frame"], "points": picked.get("points") or [picked["point"]]}
             if safe["progress"]:
                 step, now = self.showing.get(key, (None, None))
-                film = data.get("film") or {"followed": 0, "posed": {}}
-                safe["progress"].update(now=now if step == safe["progress"]["step"] else None,
-                                        film={"followed": film["followed"], "posed": sum(film["posed"].values())})
+                film = data.get("film") or {}
+                safe["progress"].update(now=now if step == safe["progress"]["step"] else None, film={
+                    "followed": film.get("followed", 0), **{k: sum(film.get(k, {}).values()) for k in FILMED.values()}})
             safe["confirmed"] = rights_ok(root)
             if safe["confirmed"]:
                 safe["kind"] = read(root, "rights.json")["kind"]
@@ -774,9 +777,9 @@ class Sessions:
             people = [{"n": person or n, **row} for n, row in enumerate(now["people"], 1) if isinstance(row, dict)]
             self.showing[doc["id"]] = step, {"frame": now.get("frame"), "people": people}
         if type(film) is int:                     # how many of its places are done. The shapes are in a file
-            kept = doc.setdefault("film", {"followed": 0, "posed": {}})
-            if step == "pose":
-                kept["posed"][str(person or 1)] = film
+            kept = doc.setdefault("film", {"followed": 0, "marked": {}, "posed": {}})
+            if step in FILMED:
+                kept.setdefault(FILMED[step], {})[str(person or 1)] = film
             else:
                 kept["followed"] = film
 
@@ -786,7 +789,7 @@ class Sessions:
         with self.lock:                           # Windows deletes no file that is being read
             root, doc = folder(self.jobs, key), self.get(key)
             count = (doc.get("group") or {}).get("count", 1)
-            people = [{"n": n, "outline": {}, "joints": {}} for n in range(1, count + 1)]
+            people = [{"n": n, "outline": {}, "marks": {}, "joints": {}} for n in range(1, count + 1)]
             # Everyone was followed together, and then each of several people was converted in a folder of their own.
             for at, first in ((root, 0), *((layout.person_dir(root, k), k) for k in range(count))):
                 for kind, frame, found in shapes.read(at):

@@ -407,6 +407,8 @@ def item(row, now=0, working=False):
         shown["state"] = ("stopped" if row.get("stopped") or not (working or "end" in row) else
                           "done" if "end" in row else "running")
         shown["seconds"] = round(max(0, row.get("end", now) - row["start"]), 1)
+        if shown["state"] == "running":
+            shown["expected"] = round(row["expected"])
         if row.get("total"):
             shown.update(done=row["done"], total=row["total"])
     return shown
