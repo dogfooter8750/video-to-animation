@@ -121,17 +121,21 @@ export class Waiting {
       this.film.clear(job.width / job.height,groupOf(job) ? null : picked?.points[0]);
       this.film.know(sampleFrames(job.frames,PLACES),[]);
       const turn = this.turn, seen = this.learn();
-      this.movie("clip").then(async blob => {
+      const ask = () => this.movie("clip").then(async blob => {
         if (turn !== this.turn || !await this.reel.open(blob,job.fps) || turn !== this.turn) return;
         this.blob = blob;
+        this.asked = null;
         this.stage();
         await seen;
         this.fill();
-      }).catch(() => {                       // the conversion goes on without its picture
+      }).catch(err => {                      // the conversion goes on without its picture
         if (turn !== this.turn) return;
         this.blob = false;
         this.stage();
+        // It is still being made, for another tab or for this one before it was loaded again.
+        if (err.message === "busy") setTimeout(() => {if (turn === this.turn) ask()},RETRY);
       });
+      ask();
     }
     this.job = job;
     this.words();

@@ -419,10 +419,10 @@ def results(page, timeout=None):
     wait(page, "#kind:enabled")
 
 
-def picture(page, canvas="#now-picture"):
+def picture(page, canvas="#now-picture", timeout=None):
     """Wait until there is a picture in the middle of a canvas."""
     page.wait_for_function("""q => { const c = document.querySelector(q); return c.clientWidth > 0 && c.width > 0 &&
-        c.getContext('2d').getImageData(c.width >> 1,c.height >> 1,1,1).data[3] === 255; }""", arg=canvas)
+        c.getContext('2d').getImageData(c.width >> 1,c.height >> 1,1,1).data[3] === 255; }""", arg=canvas, timeout=timeout)
 
 
 def check_late(browser, url, movie):
@@ -553,6 +553,43 @@ def check_waiting(browser, url, movie, backend, app):
                 wait(page, "#kind:enabled")
         assert not errors, errors
         print("Buttons wait for the running action", flush=True)
+    finally:
+        gate.set()
+        backend.hold.clear()
+        context.close()
+
+
+def check_busy_picture(browser, url, movie, backend):
+    """The page is loaded again while the server still makes the small copy of the clip for the page before. It makes no
+    second one meanwhile, so this page asks again. Its picture stayed away until the end of the conversion."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    making, gate, original = threading.Event(), threading.Event(), sessions.preview_video
+    gate.set()
+
+    def gated(*args):
+        making.set()
+        assert gate.wait(20)
+        return original(*args)
+
+    try:
+        with patch.object(sessions, "preview_video", gated):
+            backend.hold.set()
+            pick_file(page, movie)
+            page.click("#target")
+            page.click("#convert")
+            wait(page, "#stop:enabled")
+            picture(page)
+            making.clear()
+            gate.clear()
+            page.reload()
+            assert making.wait(9)
+            with page.expect_response(lambda answer: answer.url.endswith("/preview") and answer.status == 409):
+                page.reload()
+            gate.set()
+            wait(page, "#stop:enabled")
+            picture(page, timeout=15000)
+        assert not errors, errors
+        print("A picture that was being made already", flush=True)
     finally:
         gate.set()
         backend.hold.clear()
@@ -2112,6 +2149,7 @@ def main():
                 backend = ScreenBackend()
                 with local_server(root / "waiting", movie, backend, apps=apps) as url:
                     check_waiting(browser, url, movie, backend, apps[-1])
+                    check_busy_picture(browser, url, movie, backend)
                     check_status_reads(browser, url, movie, backend, apps[-1])
                     check_hang(browser, url, movie, backend, apps[-1])
                     check_running(browser, url, movie, backend)
