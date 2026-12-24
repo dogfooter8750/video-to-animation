@@ -737,7 +737,8 @@ class Sessions:
                         continue
                     doc = self.get(key)
                     self.save(key, doc, state="running")
-                result = self._run(key, doc, cancel) if not cancel.is_set() else {}
+                with awake.kept(doc["stage"] != "prepare"):
+                    result = self._run(key, doc, cancel) if not cancel.is_set() else {}
             except Exception as exc:
                 reason = exc.code if isinstance(exc, Problem) else "processing"
                 result = {"state": "failed", "error": reason}
