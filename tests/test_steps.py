@@ -493,6 +493,18 @@ def test_this_pc_keeps_its_last_ten_speeds_and_nothing_about_the_video(tmp_path)
         assert steps.runs() == []
 
 
+def test_what_an_older_version_remembered_is_not_used():
+    """It counted the time the PC slept as well. After a night of that it said hours where minutes were right."""
+    done = play(SHORT)[2]
+    steps.remember(done["steps"], 1)
+    told = json.loads(steps.speed_file().read_text(encoding="utf-8"))
+    assert len(steps.runs()) == 1
+    steps.speed_file().write_text(json.dumps(told | {"schema": "speed/1"}), encoding="utf-8")
+    assert steps.runs() == []
+    steps.remember(done["steps"], 1)                           # and the next conversion takes its place
+    assert json.loads(steps.speed_file().read_text(encoding="utf-8")) == told
+
+
 def test_a_conversion_that_read_back_old_work_says_nothing_about_speed():
     done = play(SHORT)[2]
     done["steps"][6]["reused"] = True

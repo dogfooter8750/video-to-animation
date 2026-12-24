@@ -64,6 +64,7 @@ STORED = {"open_track": "joints", "follow": "joints", "recheck": "joints", "join
 LIKE = {"recheck": "follow", "people_look": "look", "people_open": "open_track", "people_follow": "follow"}
 MAX = 99                 # after everyone, whose numbers go up to 9
 RUNS = 10                # finished conversions kept in speed.json
+SPEED = "speed/2"        # what is in it. The first version counted the time that the PC slept as well
 FRAMES, SECONDS = 5, 10  # what a step must have done before its own pace is used
 WINDOW = 60              # and its pace is that of the last minute: another program can start or end meanwhile
 CALM = 60                # seconds of "as usual" mixed into the pace of the opening steps, which say little when short
@@ -85,8 +86,8 @@ def speed_file():
 def runs():
     """The last finished conversions on this PC: seconds and frames of each step, nothing about the video."""
     try:
-        data = json.loads(speed_file().read_bytes())["runs"]
-        return [run for run in data if usable(run)][-RUNS:]
+        data = json.loads(speed_file().read_bytes())
+        return [run for run in data["runs"] if usable(run)][-RUNS:] if data["schema"] == SPEED else []
     except (OSError, ValueError, KeyError, TypeError):
         return []
 
@@ -129,7 +130,7 @@ def measured(rows, people):
 def remember(rows, people):
     run = measured(rows, people)
     if run:
-        atomic_json(speed_file(), {"schema": "speed/1", "runs": [*runs(), run][-RUNS:]})
+        atomic_json(speed_file(), {"schema": SPEED, "runs": [*runs(), run][-RUNS:]})
 
 
 def usual(key, known):

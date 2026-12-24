@@ -1375,7 +1375,7 @@ def check_range(browser, url, movie, backend):
         page.click("#home")
 
         # What the last conversion took says how long this one will take, while a handle is still held as well.
-        atomic_json(steps.speed_file(), {"schema": "speed/1", "runs": [{"people": 1, "steps": {
+        atomic_json(steps.speed_file(), {"schema": steps.SPEED, "runs": [{"people": 1, "steps": {
             key: {"still": 60, "each": 2 if steps.KINDS[key].counted else 0} for key in steps.ONE}}]})
 
         def minutes(frames, people=1):
