@@ -41,9 +41,11 @@ Tracking computes in FP32. In the pose model only weights that can be restored e
 ## While it converts
 
 - After a finished conversion, the time each step took is written to `speed.json` in the data folder. From then on you see an estimate while you choose the part and the people. It holds the times of the last ten conversions and nothing about the videos.
+- When you open a video, the program starts to read the model files that a conversion needs. It reads only while there is memory to spare, and stops when you delete the job or close the program. What it reads is listed in the `ahead` folder of the data folder, with nothing about the videos.
 - During the conversion you see the overall progress, the time left, when it ends and what is being done. The tab title shows the progress and the time left as well. Loading a model can take much longer at one time than at another, so the time left can go up or down on the way. When it takes far longer than expected, “Working out the time left” is shown instead of a time.
 - Select **Tell me when it is done** and allow notifications when the browser asks. You are then told when the conversion ends or stops while you look at another window. Keep the tab open.
 - If you close the tab, the conversion goes on as long as the program is running. Open the address again to get back to it.
+- While a conversion runs, the program keeps a Windows PC from going to sleep by itself. The screen still turns off. Keep a laptop plugged in: on battery it can go to sleep all the same.
 - Meanwhile you can select the name at the top left, open the next video and choose its part and people. Select **Start conversion** too and it runs after the current one. **Converting 41%** at the top takes you back to the running job.
 
 ## Several people
