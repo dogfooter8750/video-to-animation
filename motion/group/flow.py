@@ -136,8 +136,10 @@ class Flow:
         """The list of steps for this run: only the people who are still to be converted are in it."""
         left = [p["n"] for k, p in enumerate(self.g["people"])
                 if p["state"] != "failed" and not (p["state"] == "done" and self.finished(k))]
+        known = steps.runs()
         with self.s.lock:
-            self.s.turn(self.key, self.doc, steps.plan(people=left, number=not numbered))
+            self.s.turn(self.key, self.doc, steps.plan(self.frames, known, people=left, number=not numbered,
+                                                       count=self.g["count"]), known)
 
     def step(self, name, current=None):
         self.g["step"], self.g["current"] = name, current

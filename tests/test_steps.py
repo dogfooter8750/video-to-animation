@@ -237,7 +237,7 @@ def test_finishing_never_says_zero_of_all_frames(tmp_path, monkeypatch):
 
 # ---- the rows of one conversion ----------------------------------------------------------------------------------
 def test_steps_follow_each_other_and_an_unneeded_one_is_left_out():
-    rows = steps.plan()
+    rows = steps.plan(10)
     say = lambda key, now, *count: steps.note(rows, key, now, done=count[0] if count else 0, total=count[1] if count else 0)
     say("look", 100)
     say("look", 101, 4, 10)
@@ -245,13 +245,14 @@ def test_steps_follow_each_other_and_an_unneeded_one_is_left_out():
     say("follow", 110, 1, 10)
     say("follow", 119, 10, 10)
     say("joints", 121)                                         # no second look this time
-    shown = steps.show({"state": "running", "steps": rows, "began": 100}, 125)
+    shown = steps.show({"state": "running", "steps": rows, "began": 100, "known": False}, 125)
     state = {s["key"]: s["state"] for s in shown["steps"]}
     assert state["look"] == state["open_track"] == state["follow"] == "done" and state["recheck"] == "skipped"
     assert state["joints"] == "running" and state["pose"] == "waiting" and shown["step"] == "joints"
     look, follow = shown["steps"][0], shown["steps"][2]
     assert look == {"key": "look", "state": "done", "seconds": 3, "done": 10, "total": 10}
-    assert follow["seconds"] == 11 and shown["elapsed"] == 25 and shown["steps"][-1] == {"key": "preview", "state": "waiting"}
+    assert follow["seconds"] == 11 and shown["elapsed"] == 25
+    assert "expected" in shown["steps"][-1] and "seconds" not in shown["steps"][-1]
     before = json.dumps(rows)
     say("look", 130, 10, 10)                                   # a late word about a finished step
     say("dance", 131, 1, 2)                                    # or about one this version does not know
@@ -259,19 +260,171 @@ def test_steps_follow_each_other_and_an_unneeded_one_is_left_out():
 
 
 def test_a_stopped_conversion_stays_where_it_was():
-    rows = steps.plan()
+    rows = steps.plan(100)
     steps.note(rows, "look", 0, done=100, total=100)
     steps.note(rows, "open_track", 5)
     steps.note(rows, "follow", 50, done=1, total=100)
     steps.note(rows, "follow", 90, done=40, total=100)
+    running = steps.show({"state": "running", "steps": rows, "began": 0}, 91)
     # A server that was killed wrote nothing more. A later one shows the job as it was, not the time since.
     cut = steps.show({"state": "interrupted", "steps": rows, "began": 0}, 9999)
-    assert cut["elapsed"] == 90 and cut["step"] is None and cut["steps"][2]["state"] == "stopped"
+    assert cut["elapsed"] == 90 and cut["percent"] == running["percent"] and cut["remaining"] is None
     steps.finish(rows, 92, ok=False)
     shown = steps.show({"state": "canceled", "steps": rows, "began": 0, "ended": 92}, 9999)
-    assert shown["elapsed"] == 92 and shown["step"] is None
+    assert shown["percent"] == running["percent"] and shown["elapsed"] == 92 and shown["step"] is None
     assert [s["state"] for s in shown["steps"][:4]] == ["done", "done", "stopped", "waiting"]
     assert shown["steps"][2]["done"] == 40
+
+
+# ---- two real conversions, played again ---------------------------------------------------------------------------
+# Seconds from the records and file times of two conversions on one PC with a GTX 1660 SUPER (2026-12-24): 378 frames of
+# 1280x720 in the morning, 69 of 1080x1920 in the afternoon while other programs kept it busy. `head` is before the
+# first counted frame and `tail` after the last. Only the split of the tracking program is worked out: five calm runs
+# gave 1.1 s a frame both ways, and the rest of its time was loading.
+A_FRAME = 1.1
+POSES = {378: (35, 72, 112, 151.6, 193.4, 222.4, 247.8, 272.6, 297.6, 322.6, 347.8, 372.6, 397.6, 422.7, 446.7, 470.3,
+               493.9, 510.3, 531.7),
+         69: (23.7, 48.8, 73.6, 84.8)}
+
+
+def real(n, look, tracking, saving, joints, opening, smooth, export, drawing):
+    """`(step, seconds, head, tail, frames counted)` in order."""
+    follow = n * A_FRAME
+    return [("look", *look, n), ("open_track", tracking - 2 * follow - saving, 0, 0, 0), ("follow", follow, 0, 0, n),
+            ("recheck", follow + saving, A_FRAME, saving, n), ("joints", *joints, n), ("open_body", opening, 0, 0, 0),
+            ("pose", POSES[n][-1] + 1, 0, 1, n), ("smooth", smooth, 0, 0, 0), ("export", export, 0, 0, 0),
+            ("preview", *drawing, 2 * n)]
+
+
+LONG = real(378, (7.3, 1.7, .5), 1133.9, 22, (38.1, 3, .5), 157, 34.6, 12.7, (60.2, 3, 6))
+SHORT = real(69, (103.7, 40, 8), 548.9, 34, (46.2, 30, 5), 286, 29.7, 15.5, (21.5, 5, 4))
+
+
+def words(record):
+    """Every word of the worker as `(second, step, done, total)`, and how long it all took."""
+    now, found = 0, []
+    for key, seconds, head, tail, frames in record:
+        found.append((now, key, 0, 0))
+        times = np.linspace(head, seconds - tail, frames)
+        if key == "pose":                                      # these times are known for every twenty frames
+            times = np.interp(range(1, frames + 1), [0, *range(20, frames, 20), frames], [0, *POSES[frames]])
+        found += [(now + float(t), key, i + 1, frames) for i, t in enumerate(times)]
+        now += seconds
+    return found, now
+
+
+def play(record, known=()):
+    """The conversion again, looked at once a second."""
+    said, end = words(record)
+    frames = record[0][4]
+    doc = {"state": "running", "steps": steps.plan(frames, known), "began": 0, "known": bool(known)}
+    seen = []
+    for now in range(int(end) + 1):
+        while said and said[0][0] <= now:
+            at, key, done, total = said.pop(0)
+            steps.note(doc["steps"], key, at, done=done, total=total)
+        seen.append((now, steps.show(doc, now)))
+    for at, key, done, total in said:
+        steps.note(doc["steps"], key, at, done=done, total=total)
+    steps.finish(doc["steps"], end, ok=True)
+    return seen, end, doc
+
+
+@pytest.mark.parametrize("record", [LONG, SHORT], ids=["378 frames", "69 frames"])
+@pytest.mark.parametrize("known", [False, True], ids=["first on this PC", "after another"])
+def test_a_real_conversion_always_moves_and_never_goes_back(record, known):
+    other = play(SHORT if record is LONG else LONG)[2]
+    seen, end, doc = play(record, [steps.measured(other["steps"], 1)] if known else ())
+    assert seen[-1][1]["percent"] >= 90
+    still = 0
+    for (_, before), (now, after) in zip(seen, seen[1:]):
+        assert before["percent"] <= after["percent"] <= 99
+        running = [next(s for s in shown["steps"] if s["key"] == shown["step"]) for shown in (before, after)]
+        still = still + 1 if (before["percent"], running[0]) == (after["percent"], running[1]) else 0
+        assert still < 5, now
+        assert now - 1 <= after["elapsed"] <= now
+    assert steps.show({**doc, "state": "done", "ended": end, "took": end}, 0)["percent"] == 100
+
+
+def test_time_left_is_right_within_a_third_after_half_way():
+    """This PC knows the long conversion only. The short one is played, and the time left is compared once a minute."""
+    known = [steps.measured(play(LONG)[2]["steps"], 1)]
+    seen, end, _ = play(SHORT, known)
+    fifth = next(now for now, shown in seen if any(s["key"] == "follow" and s.get("done", 0) >= 5 for s in shown["steps"]))
+    table = [(now, shown["remaining"], round(end - now)) for now, shown in seen if now >= fifth and not now % 60]
+    print(*(f"{now // 60:3} min: {left:4} s shown, {true:4} s left, {left / true - 1:+.0%}" for now, left, true in table), sep="\n")
+    assert len(table) >= 10
+    for now, left, true in table:
+        assert abs(left / true - 1) <= .35, (now, left, true)
+    # Nor does it leap about. The first step took ten times as long as on the run before, and the others did not.
+    shown = [(now, s["remaining"]) for now, s in seen if s["remaining"] is not None]
+    assert max(abs(b - a) for (_, a), (now, b) in zip(shown, shown[1:]) if end - now > 60) <= .1 * end
+
+
+def test_time_left_is_not_guessed_before_anything_was_timed():
+    seen, _, _ = play(SHORT)
+    first = next(now for now, shown in seen if shown["remaining"] is not None)
+    shown = seen[first][1]
+    follow = next(s for s in shown["steps"] if s["key"] == "follow")
+    assert shown["step"] == "follow" and follow["done"] >= 5 and follow["seconds"] >= 10
+    assert all(shown["remaining"] is not None for now, shown in seen[first:])
+
+
+# ---- what this PC remembers --------------------------------------------------------------------------------------
+def test_this_pc_keeps_its_last_ten_speeds_and_nothing_about_the_video(tmp_path):
+    done = play(SHORT)[2]
+    for _ in range(12):
+        steps.remember(done["steps"], 1)
+    text = steps.speed_file().read_text(encoding="utf-8")
+    kept = json.loads(text)["runs"]
+    assert steps.speed_file() == tmp_path / "home" / "speed.json" and len(kept) == 10 == len(steps.runs())
+    assert set(kept[0]) == {"people", "steps"} and set(kept[0]["steps"]) == set(steps.ONE)
+    assert all(set(step) == {"still", "each"} for step in kept[0]["steps"].values())
+    assert kept[0]["steps"]["pose"]["each"] == pytest.approx(84.8 / 69, rel=.05)
+    for broken in ("", "[]", '{"runs": [{"steps": {"pose": {"still": -1, "each": 1}}}]}', '{"runs": [{"steps": {"x": 1}}]}'):
+        steps.speed_file().write_text(broken, encoding="utf-8")
+        assert steps.runs() == []
+
+
+def test_a_conversion_that_read_back_old_work_says_nothing_about_speed():
+    done = play(SHORT)[2]
+    done["steps"][6]["reused"] = True
+    steps.remember(done["steps"], 1)
+    assert not steps.speed_file().exists()
+
+
+def test_the_estimate_spans_the_recent_conversions():
+    assert steps.estimate(120, []) is None
+    slow, quick = (steps.measured(play(r)[2]["steps"], 1) for r in (SHORT, LONG))
+    alone = steps.estimate(69, [slow])
+    assert alone["one"][0] == alone["one"][1] == pytest.approx(words(SHORT)[1], rel=.05)
+    both = steps.estimate(120, [slow, quick])
+    assert both["one"][0] < both["one"][1] and both["person"][1] < both["one"][1]
+    calm = {"people": 1, "steps": {k: v for k, v in quick["steps"].items() if k != "recheck"}}
+    assert steps.estimate(120, [quick, calm])["one"][0] < steps.estimate(120, [quick])["one"][0] - 100
+    # One conversion that ran beside something heavy does not stretch the estimates after it.
+    heavy = {"people": 1, "steps": {k: {"still": 9 * v["still"], "each": 9 * v["each"]} for k, v in quick["steps"].items()}}
+    assert steps.estimate(120, [quick] * 4 + [heavy]) == steps.estimate(120, [quick])
+
+
+def test_the_page_can_work_out_the_time_for_any_range():
+    """While a range is dragged the page has no clip yet, only the number of frames."""
+    assert steps.rate([]) is None
+    known = [steps.measured(play(r)[2]["steps"], 1) for r in (SHORT, LONG)]
+    rate = steps.rate(known)
+    json.dumps(rate)
+    for frames in (1, 69, 378, 600):
+        told = steps.estimate(frames, known)
+        for name in ("one", "group", "person"):
+            assert told[name] == [round(a + b * frames) for a, b in zip(rate[name]["fixed"], rate[name]["frame"])]
+            assert 0 < told[name][0] <= told[name][1]
+    # Three people were followed at 1.58 s a frame where one takes 1.1 s, and five at 2.29 s.
+    calm = {"people": 1, "steps": {key: {"still": 0, "each": 1.1 if key == "follow" else 0} for key in steps.ONE}}
+    group = {"people": 3, "steps": {key: {"still": 0, "each": 1.1 if key == "people_follow" else 0}
+                                    for key in (*steps.BEFORE, *steps.AFTER)}}
+    rate = steps.rate([calm, group])
+    for people, each in ((3, 1.58), (5, 2.09)):
+        assert rate["group"]["frame"][1] + people * (rate["person"]["frame"][1] - 1.1) == pytest.approx(each, abs=.03)
 
 
 # ---- through the server ------------------------------------------------------------------------------------------
@@ -309,13 +462,14 @@ def test_the_page_can_follow_a_job_from_its_turn_to_its_end(tmp_path, movie):
         assert backend.entered.wait(5)
         view = api.call("jobs/" + first)
         assert view["state"] == "running" and view["progress"]["step"] == "recheck"
+        assert 0 < view["progress"]["percent"] < 99 and view["progress"]["remaining"] is None
         by = {s["key"]: s for s in view["progress"]["steps"]}
         assert (by["follow"]["done"], by["recheck"]["done"], by["recheck"]["total"]) == (24, 25, 25)
         assert api.call("jobs/" + second)["progress"] is None             # its clock has not started
         time.sleep(1.2)
         backend.hold.clear()
         done = api.wait(first, "done")["progress"]
-        assert done["step"] is None and done["elapsed"] >= 1
+        assert done["percent"] == 100 and done["remaining"] == 0 and done["step"] is None and done["elapsed"] >= 1
         assert {s["state"] for s in done["steps"]} == {"done", "skipped"}
         assert api.wait(second, "done")["progress"]["elapsed"] <= 1       # and the wait in the queue is not in it
 
@@ -329,11 +483,14 @@ def test_a_job_that_stops_and_starts_again_begins_a_new_count(tmp_path, movie):
         assert backend.entered.wait(5)
         api.call(f"jobs/{key}/cancel", {})
         stopped = api.wait(key, "canceled")["progress"]
-        assert stopped["step"] is None and stopped["steps"][3]["state"] == "stopped"
+        assert 0 < stopped["percent"] < 99 and stopped["remaining"] is None and stopped["step"] is None
         backend.hold.clear()
         assert api.call(f"jobs/{key}/resume", {})["progress"] is None
-        assert {s["state"] for s in api.wait(key, "done")["progress"]["steps"]} == {"done", "skipped"}
+        assert api.wait(key, "done")["progress"]["percent"] == 100
+        # Drawing the preview again keeps what the conversion took.
         root = api.app.sessions.jobs / key
+        doc = sessions.read(root, "session.json")
+        models.atomic_json(root / "session.json", doc | {"took": 700.4})
         models.atomic_json(root / "verified.json", sessions.read(root, "verified.json") | {"preview": "missing"})
         backend.entered.clear()
         backend.hold.set()
@@ -345,7 +502,27 @@ def test_a_job_that_stops_and_starts_again_begins_a_new_count(tmp_path, movie):
         end = time.monotonic() + 5
         while (after := api.call("jobs/" + key))["state"] != "done" and time.monotonic() < end:
             time.sleep(.02)
-        assert after["progress"]["steps"][-1]["state"] == "done"
+        assert after["progress"]["elapsed"] == 700 and after["progress"]["percent"] == 100
+
+
+def test_only_a_finished_conversion_is_remembered(tmp_path, movie):
+    backend = Talking()
+    with running(tmp_path, backend) as api:
+        key = api.create(movie)
+        backend.error = True
+        api.call(f"jobs/{key}/select", PICK)
+        api.wait(key, "failed")
+        assert steps.runs() == []
+        backend.error = False
+        api.call(f"jobs/{key}/select", PICK)
+        api.wait(key, "done")
+        kept = steps.runs()
+        assert len(kept) == 1 and "follow" in kept[0]["steps"]
+        api.call(f"jobs/{key}/delete", {"confirm": True})
+        assert steps.runs() == kept                                       # the speed of this PC outlives the job
+        assert api.call("uploads", movie, 201)["rate"] == steps.rate(kept)
+        view = api.call("jobs/" + api.create(movie))
+        assert view["rate"] == steps.rate(kept) and view["estimate"] == steps.estimate(24, kept)
 
 
 class TalkingGroup(FakeGroup):
@@ -396,10 +573,22 @@ def test_several_people_are_counted_one_after_another(tmp_path, movie):
         assert {s["state"] for s in rows if s.get("person") == 3} == {"waiting"}
         gate.set()
         done = api.wait(key, "done")["progress"]
-        assert {s["state"] for s in done["steps"]} <= {"done", "skipped", "stopped"}
+        assert done["percent"] == 100 and {s["state"] for s in done["steps"]} <= {"done", "skipped", "stopped"}
         # Converting the failed person again is a run of its own: that person and the stage.
         fake.fail.clear()
         api.call(f"jobs/{key}/retry", {})
         again = api.wait(key, "done")["progress"]["steps"]
         assert [(s["key"], s.get("person")) for s in again] == [
             *((k, 1) for k in steps.PERSON), *((k, None) for k in steps.AFTER)]
+
+
+def test_a_person_who_is_lost_early_frees_the_rest_of_their_share():
+    rows = steps.plan(100, people=[1, 2], count=2)
+    for key in steps.BEFORE:
+        steps.note(rows, key, 10)
+    steps.note(rows, "look", 20, person=1)
+    before = steps.percent(rows, 21)
+    steps.drop(rows, 1, 22)
+    after = steps.percent(rows, 22)
+    steps.note(rows, "look", 22, person=2)
+    assert after >= before + 25 and after == steps.percent(rows, 22)

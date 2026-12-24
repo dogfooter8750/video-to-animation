@@ -353,7 +353,7 @@ class Sessions:
             meta.update(bytes=count, expires=time.time() + self.limits.expiry)
             atomic_json(path / "upload.json", meta)
             ok = True
-            return {"upload": key, "begins": meta.get("begins", 0),
+            return {"upload": key, "begins": meta.get("begins", 0), "rate": steps.rate(steps.runs()),
                     **{k: meta[k] for k in ("bytes", "seconds", "width", "height", "fps", "expires", "scenes")}}
         finally:
             with self.lock:
@@ -407,8 +407,11 @@ class Sessions:
             if safe["confirmed"]:
                 safe["kind"] = read(root, "rights.json")["kind"]
             safe["available"] = self.backend is not None
+            known = [] if data["state"] in ACTIVE else steps.runs()
+            safe.update(rate=steps.rate(known), estimate=None)
             if safe["frames"]:
                 safe["space"] = space(root, safe["frames"])
+                safe["estimate"] = steps.estimate(safe["frames"], known)
             safe.update(files=[], warnings=[], preview=None, group=None)
             group = data.get("group")
             if group:
@@ -490,7 +493,7 @@ class Sessions:
             self.finding[key].set()               # the page waits a few seconds for a search, then starts without it
         run = doc["run"] if stage == "preview" else secrets.token_hex(16)
         if stage != "preview":
-            for field in ("steps", "began", "ended"):
+            for field in ("steps", "began", "ended", "took"):
                 doc.pop(field, None)
         self.save(key, doc, state="queued", stage=stage, run=run,
                   error=None, done=0, total=0, phase=stage, issue=None, memory=None, slow=False)
@@ -714,10 +717,10 @@ class Sessions:
                 except (ValueError, OSError, Problem, TypeError, KeyError):
                     pass
 
-    def turn(self, key, doc, rows):
+    def turn(self, key, doc, rows, known):
         """The job has its turn on the GPU: the clock starts now. The time it stood in the queue is not counted."""
         doc.pop("ended", None)
-        self.save(key, doc, steps=rows, began=time.time())
+        self.save(key, doc, steps=rows, began=time.time(), known=bool(known))
 
     def report_step(self, doc, step, count, person=None, reused=False):
         """What the worker says about its small step. It can never stop a conversion, so odd values are left out."""
@@ -729,10 +732,18 @@ class Sessions:
         steps.note(doc["steps"], step, time.time(), person=person, done=done, total=total, reused=reused is True)
 
     def settle(self, doc, ok):
-        """The turn is over."""
-        if doc.get("steps") and not doc.get("ended"):
-            doc["ended"] = time.time()
-            steps.finish(doc["steps"], doc["ended"], ok=ok)
+        """The turn is over. A finished conversion tells how fast this PC is, for the next one."""
+        if not doc.get("steps") or doc.get("ended"):
+            return
+        now = time.time()
+        steps.finish(doc["steps"], now, ok=ok)
+        doc["ended"] = now
+        if ok and doc["stage"] != "preview":
+            doc["took"] = now - doc["began"]
+            try:
+                steps.remember(doc["steps"], (doc.get("group") or {}).get("count", 1))
+            except OSError:
+                pass
 
     def _run(self, key, doc, cancel):
         root = folder(self.jobs, key)
@@ -776,14 +787,15 @@ class Sessions:
             from .group.flow import Flow
             Flow(self, key, doc, cancel).run()
         else:
+            known = steps.runs()
             again = doc["stage"] == "preview"
-            rows = steps.again(doc.get("steps")) if again else steps.plan()
+            rows = steps.again(doc.get("steps"), doc["frames"], known) if again else steps.plan(doc["frames"], known)
             for stage in ("preview",) if again else ("track", "convert"):
                 with self.lock:
                     if cancel.is_set():
                         return {}
                     if rows:
-                        self.turn(key, doc, rows)
+                        self.turn(key, doc, rows, known)
                         rows = None
                     self.save(key, doc, stage=stage, phase=stage, done=0, total=0)
                 self.backend.process(stage, root, doc["run"], doc["selection"], progress, cancel)
