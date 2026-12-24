@@ -293,11 +293,17 @@ def local_backend(status, experimental=False):
     return LocalBackend()
 
 
+def leave(number, frame):
+    """The terminal of the program was closed, or it was told to end: the same as Ctrl+C."""
+    signal.signal(number, signal.SIG_IGN)         # the shell sends it once more, which must not cut the closing short
+    raise KeyboardInterrupt
+
+
 def start(status, launch=True, experimental=False):
-    if os.name != "nt":                           # its terminal was closed, or it was told to end: the same as Ctrl+C
+    if os.name != "nt":
         for number in (signal.SIGHUP, signal.SIGTERM):
             if signal.getsignal(number) is signal.SIG_DFL:                    # not under nohup
-                signal.signal(number, signal.default_int_handler)
+                signal.signal(number, leave)
     backend = local_backend(status, experimental)
     with create_server(status, backend=backend) as server:
         url = "http://" + server.address + "/"

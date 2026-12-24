@@ -284,8 +284,19 @@ def test_a_second_start_shows_the_running_address(monkeypatch, capsys):
 @pytest.mark.skipif(os.name == "nt", reason="Windows ends the worker of a program that is gone")
 @pytest.mark.parametrize("name,ignored", [("SIGHUP", False), ("SIGTERM", False), ("SIGHUP", True)])
 def test_a_closed_terminal_ends_the_program_as_ctrl_c_does(name, ignored):
-    code = ("import signal; from motion import server; " + "signal.signal(signal.SIGHUP, signal.SIG_IGN); " * ignored
-            + "server.start({}, launch=False); print('closed')")
+    code = f"""
+import signal
+from motion import server
+close = server.LocalServer.server_close
+def closing(app):
+    signal.raise_signal(signal.{name})                # the shell in that terminal sends it once more
+    close(app)
+server.LocalServer.server_close = closing
+if {ignored}:
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+server.start({{}}, launch=False)
+print("closed")
+"""
     program = subprocess.Popen([sys.executable, "-B", "-c", code], cwd=paths.ROOT, stdout=subprocess.PIPE, text=True)
     assert "Ctrl+C" in program.stdout.readline()
     program.send_signal(getattr(signal, name))
