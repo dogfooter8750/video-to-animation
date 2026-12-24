@@ -49,7 +49,7 @@ def test_screen_copy_and_substitutions():
 def test_one_word_names_a_frame_and_scene_means_a_cut():
     words = {lang: json.loads((paths.ROOT / f"web/locales/{lang}.json").read_text(encoding="utf-8"))
              for lang in ("ko", "ja", "zh-Hant")}
-    cuts = {"cut", "personCut", "scenes", "scene"}          # these are about the shot changing
+    cuts = {"cut", "personCut", "scenes", "sceneNumber"}    # these are about the shot changing
     for key, line in words["ko"].items():
         assert "프레임" not in line, key
         assert key in cuts or "장면" not in line, key
@@ -261,15 +261,16 @@ def source(root, rate, args):
     return meta
 
 
-def screen(cases):
+def screen(call, cases):
     """Ask the browser module for the same numbers the server and FFmpeg use."""
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is needed to compare the browser rule")
-    script = (f"import {{rangeInfo}} from {json.dumps((paths.ROOT / 'web/stage.mjs').as_uri())};"
-              "const cases = JSON.parse(process.argv[1]);"
-              "console.log(JSON.stringify(cases.map(c => rangeInfo(c.job, String(c.start), String(c.end)))))")
-    out = subprocess.run([node, "--input-type=module", "-e", script, json.dumps(cases)],
+    script = (f"import * as part from {json.dumps((paths.ROOT / 'web/part.mjs').as_uri())};"
+              "import {readFileSync} from 'node:fs';"
+              "const cases = JSON.parse(readFileSync(0, 'utf8'));"
+              f"console.log(JSON.stringify(cases.map(args => part.{call}(...args))))")
+    out = subprocess.run([node, "--input-type=module", "-e", script], input=json.dumps(cases).encode(),
                          capture_output=True, check=True, timeout=30)
     return json.loads(out.stdout)
 
@@ -282,12 +283,11 @@ def test_screen_server_and_clip_count_the_same_frames(tmp_path, movie, rate):
     step = 1 / min(60, Fraction(rate))
     cuts = [("short", 0, short_meta["seconds"], whole), ("long", 0, longest, at_limit),
             ("long", 1.5, 4.25, between), ("long", 2, float(2 + step), single)]
-    metas = {"short": short_meta, "long": long_meta}
-    info = screen([{"job": {"range": {"start": 0, "end": 1}, "seconds": metas[name]["seconds"], "source_rate": rate},
-                    "start": start, "end": end} for name, start, end, _ in cuts])
-    for (name, start, end, frames), shown in zip(cuts, info):
-        assert shown["valid"] and shown["frames"] == frames, (name, start, end, shown)
-        clip = web_media.prepare(tmp_path / name, {"start": start, "end": end}, Limits(), threading.Event())
+    shown = screen("framesIn", [[{"source_rate": rate}, start, end] for _, start, end, _ in cuts])
+    for (name, start, end, frames), count in zip(cuts, shown):
+        assert count == frames, (name, start, end, count)
+        # At 60 fps this small pattern shows most frames twice. The count of a halved clip is in test_repeats.py.
+        clip = web_media.prepare(tmp_path / name, {"start": start, "end": end}, Limits(), threading.Event(), False)
         assert clip["frames"] == frames == web_media.read(tmp_path / name, "clip.json")["frames"], (name, start, end)
 
 
@@ -305,8 +305,32 @@ def test_frame_and_duration_limits_agree(rate, start, end, ok):
     else:
         with pytest.raises(Problem, match="range"):
             web_media.interval(meta, start, end)
-    job = {"range": {"start": 0, "end": 1}, "seconds": meta["seconds"], "source_rate": rate}
-    assert screen([{"job": job, "start": start, "end": end}])[0]["valid"] is ok
+
+
+@pytest.mark.parametrize("rate", [*CUTS, "24", "50", "240", "12", "1"])
+def test_the_longest_part_on_the_screen_is_the_longest_the_server_takes(rate):
+    meta = {"seconds": 31.0, "rate": rate, "fps": float(Fraction(rate))}
+    longest = screen("longest", [[{"source_rate": rate}]])[0]
+    assert web_media.interval(meta, 0, longest)["end"] == longest
+    with pytest.raises(Problem, match="range"):
+        web_media.interval(meta, 0, longest + float(1 / web_media.clip_rate(rate)))
+
+
+@pytest.mark.parametrize("rate", [*CUTS, "24", "50", "240", "12", "1"])
+def test_every_part_the_handles_reach_is_taken_by_the_server(rate):
+    def record(seconds):
+        return {"seconds": seconds, "rate": rate, "source_rate": rate, "fps": float(Fraction(rate))}
+
+    cases = [[record(seconds), start, start + length, moved]
+             for seconds in (1.1, 2.301, 9.983333, 20.02, 31.0, 299.966667)
+             for start in (-.4, 0, .013, seconds * .31, seconds * .77, seconds - .1, seconds + 2)
+             for length in (-3, 0, .11, 1.234, 9.99, 10.02, 20, 20.01, 45) for moved in "lr"]
+    parts = screen("pulled", cases)
+    counts = screen("framesIn", [[case[0], part["start"], part["end"]] for case, part in zip(cases, parts)])
+    for (meta, *asked), part, count in zip(cases, parts, counts):
+        start, end = part["start"], part["end"]
+        assert web_media.interval(meta, start, end) == {"start": start, "end": end}, (asked, part)
+        assert count == web_media.frame_count(end - start, web_media.clip_rate(rate)), (asked, part)
 
 
 def test_space_is_measured_for_the_prepared_frames_without_a_restart(tmp_path, movie, monkeypatch):

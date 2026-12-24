@@ -2,16 +2,11 @@
 // Copyright 2026 dogfooter and contributors
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
-export const phases = ["prepare", "track", "convert", "smooth", "verify", "preview"];
 export const active = job => ["queued", "running", "canceling"].includes(job?.state);
+export const converting = job => active(job) && job.stage !== "prepare";       // not only cut out of its video
 export const modes = ["ko", "en", "ja", "zh-Hant"];
 export const maxPeople = 9;
 export const palette = ["#e04d52", "#57b866", "#f5d147", "#9e70db", "#47c2db", "#f58fc2", "#9aa0a6", "#f0933b", "#a3b341"];
-export const groupPhases = ["people", "persons", "stage", "export"];
-
-// These stages read their model before the first frame. The first time that can take minutes with no count to show.
-export const awaitingFirstFrame = job => job?.state === "running" &&
-  ["people", "track", "convert"].includes(job.phase || job.stage) && !(job.done > 0);
 
 export function preferred(languages) {
   for (const code of languages) {
@@ -22,32 +17,12 @@ export function preferred(languages) {
   return "en";
 }
 
-export function screenFor(job) {
+// `settled`: the part of the video to convert was chosen, and what is left is who to follow.
+export function screenFor(job, settled = false) {
   if (!job) return "opening";
   if (active(job)) return "progress";
-  if (job.state === "needs_user") return "selection";
+  if (job.state === "needs_user") return settled ? "selection" : "range";
   return job.state === "done" ? "results" : "recover";
-}
-
-export function rangeInfo(job, from, to) {
-  const start = Number(from), end = Number(to);
-  const length = end - start;
-  // The same expression as frame_count in motion/web_media.py, at the exact source rate.
-  const [top, bottom = 1] = job.source_rate.split("/").map(Number);
-  const [num, den] = top > 60 * bottom ? [60, 1] : [top, bottom];
-  const frames = Math.floor(length * num / den + .501);
-  const valid = from !== "" && to !== "" && Number.isFinite(frames) &&
-    start >= 0 && end <= job.seconds + .001 && length > 0 && length <= 20 + 1e-6 && frames >= 1 && frames <= 600;
-  return {valid, start, end, frames, length, changed: start !== job.range.start || end !== job.range.end};
-}
-
-export function shorterRange(job) {
-  let {start, end} = job.range;
-  const frame = job.issue?.frame;
-  // The boxes show two decimals. Round inwards so that the frame where tracking stopped stays out.
-  if (frame === 0 && job.frames > 1) start = Math.ceil((start + 1 / job.fps) * 100 - 1e-4) / 100;
-  else end = Math.floor((start + (frame ? frame / job.fps : (end - start) / 2)) * 100 + 1e-4) / 100;
-  return {start, end};
 }
 
 export function fit(width, height, imageWidth, imageHeight) {
@@ -138,14 +113,6 @@ export function foundPeople(data, frame) {
 // Free space is compared with the first person's need plus a smaller amount for each extra one.
 export const groupNeed = (space, count) => space.need + Math.max(0, count - 1) * (space.per_person || 0);
 export const groupShort = (space, count) => !!space && groupNeed(space, count) > space.free;
-
-export function groupStep(group) {
-  const at = groupPhases.indexOf(group?.step);
-  return at < 0 ? groupPhases.length : at;
-}
-
-export const personFiles = (job, n) => ["motion", "inplace", "contacts"].map(name => `p${n}-${name}`)
-  .filter(name => job.files.includes(name));
 
 export function personWarnings(group, n) {
   return (group.warnings || []).filter(row => row.person === n);

@@ -22,7 +22,7 @@ button,input,select { color:inherit; font:inherit; min-width:0 }
 button,select,input[type=url],input[type=number] {
   background:var(--paper); border:1px solid var(--line); border-radius:5px; padding:10px 14px; font-size:14px;
 }
-button,.tools,.top,.row,.deck,.deck button,.rule,.tag,.alert,#phases,#phases li,.range label,#rights label,dialog form {
+button,.tools,.top,.row,.deck,.deck button,.rule,.tag,.alert,#rights label,dialog form {
   display:flex; align-items:center; gap:9px;
 }
 button { cursor:pointer; font-weight:600; justify-content:center; min-height:42px; line-height:1.35 }
@@ -50,6 +50,8 @@ h2 { font-size:17px; line-height:1.42 }
 @media(max-width:480px) { .brand small { display:none } }
 .tools .code { padding:8px 10px; color:inherit; text-decoration:none; font-size:13px }
 #system { color:var(--muted) }
+#running { color:var(--accent); background:var(--soft); border-color:#e4ed6b66 }
+#running-short { display:none }
 #summary { margin-left:auto; text-align:center }
 .cinema,#workspace,#visual { display:flex; flex-direction:column; flex:1; min-width:0 }
 .cinema { padding:14px 28px 0 }
@@ -123,12 +125,10 @@ h2 { font-size:17px; line-height:1.42 }
 #review-list button { text-align:left; justify-content:start; white-space:normal }
 #memory-row,#space-row { flex-basis:100%; justify-content:flex-end }
 #risk,#space { flex:1 1 250px }
-#risk.warn,#usage,#space { color:var(--sun) }
-#scene-row { margin-right:auto; max-width:100% }
-#scenes { max-width:100% }
-.range label { color:var(--muted); font-size:13px }
-.range input { color:var(--text); padding:7px; width:6.2em }
-#count,#picked,#amount,.ok { color:var(--accent); font-weight:600 }
+#risk.warn,#space { color:var(--sun) }
+#picked,#amount,#chosen-range,.ok { color:var(--accent); font-weight:600 }
+#chosen { margin-top:8px; font-size:14px }
+#halved { display:block; margin-top:7px }
 summary { cursor:pointer; padding:6px 0 }
 details[open] { flex-basis:100% }
 details[open] p { margin:0 0 8px }
@@ -141,12 +141,6 @@ details button { display:inline-flex }
 #error { margin:0 0 9px }
 .status { flex:1 }
 #meter { flex:1; min-width:60px; max-width:265px }
-#phases { list-style:none; width:100%; justify-content:end; flex-wrap:wrap; padding:0; gap:3px }
-#phases li { font-size:13px; color:var(--muted); border-radius:5px; padding:6px 8px; gap:5px }
-#phases li::before { content:"○" }
-#phases .past::before { content:"✓"; color:var(--good) }
-#phases li[aria-current] { background:var(--soft); color:var(--accent) }
-#phases li[aria-current]::before { content:"◉" }
 #rights { font-size:14px }
 #confirmed { width:17px; height:17px; margin:0 }
 #warning { text-align:left }
@@ -161,13 +155,14 @@ dialog ol { padding-inline-start:20px; margin-bottom:16px }
 code { display:block; padding:8px; background:var(--bg); font-size:13px; margin-block:7px }
 #jobs .row,dl div { margin:9px 0; border-top:1px solid var(--line); padding-top:9px }
 #jobs .row button:first-child { flex:1; text-align:left; justify-content:start }
+#jobs button span { display:grid; gap:2px; min-width:0 }
 #jobs img { width:64px; height:40px; flex:none; object-fit:cover; border-radius:4px; margin-inline-end:10px }
 .danger { color:var(--sun) }
 dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
 @media(max-width:1020px) {
   #system span,#recent span,#summary { display:none }
   .mix { grid-template-columns:1fr; gap:14px }
-  .control,#phases { justify-content:start }
+  .control { justify-content:start }
   .start-box { width:min(45%,460px) }
   .sample-card { max-width:42%; right:18px }
   #thumbnails { width:42% }
@@ -181,6 +176,9 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   .tools .code { display:none }
   .tools button,.tools select { font-size:12px; padding:6px; min-height:36px }
   .tools .icon { width:19px; height:19px }
+  #running { font-size:12px; padding:6px 8px; min-height:36px }
+  #running-words { display:none }
+  #running-short { display:inline }
   .cinema { padding:0 }
   .premiere { flex-direction:column; align-items:stretch; background:var(--bg); padding:0 14px 16px; border-radius:0; min-height:auto }
   #backdrop { position:relative; margin:0 -14px -12px; height:clamp(125px,25dvh,220px) }
@@ -212,15 +210,12 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   #frames button span { font-size:10px; padding:1px }
   .mix { padding:18px 15px }
   .control { display:grid; gap:12px; justify-content:stretch; grid-template-columns:minmax(0,1fr) }
-  .range { justify-content:space-between }
-  .range b { flex-basis:45% }
-  .range label { width:48%; justify-content:space-between }
-  #cut,.actions button { flex:1 }
+  .actions button { flex:1 }
+  #estimate { flex-basis:100% }
   #downloads button:last-child { flex-basis:100% }
   #picked { flex-basis:100% }
   #rights { font-size:12px }
   #rights label { gap:5px }
-  #phases { display:grid; grid-template-columns:1fr 1fr }
   .alert { font-size:13px; padding:9px 11px }
   footer { padding:15px }
   dialog { padding-inline:14px }
@@ -243,13 +238,8 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
 .person { display:grid; grid-template-columns:14px 24px 20px minmax(0,1fr); gap:8px; align-items:center; padding:7px 10px;
   border:1px solid var(--line); border-radius:7px; background:var(--paper); font-size:13.5px }
 .person s { width:12px; height:12px; border-radius:50%; background:var(--c) }
-.person progress { grid-column:1/-1; width:100% }
-.person.running { border-color:var(--accent); background:var(--soft) }
-.person.done>span:not(.note) { color:var(--good) }
 .person.failed { border-color:#d4664a; background:#2f1d1a }
 .person.failed>span:not(.note) { color:#ff805d }
-.person.waiting { opacity:.7 }
-#people-alert { width:100%; display:grid; gap:3px }
 #group-table { width:100%; border-collapse:collapse; font-size:13.5px }
 #group-table td { padding:6px; border-top:1px solid var(--line); vertical-align:middle }
 #group-table b { font-weight:800; margin-left:6px }
@@ -264,4 +254,109 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   #group-table td:last-child { grid-column:1/-1 }
   .saves { justify-content:flex-start }
   .saves button { flex:1 }
+}
+
+/* The part to convert (range.js) and the conversion that runs (waiting.js). */
+.unseen { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+.view { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; position:relative }
+.stage { position:relative; flex:1; min-height:220px; overflow:hidden; border-radius:var(--radius); background:var(--bg) }
+.stage canvas,.stage video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain }
+.acts { display:flex; align-items:center; gap:8px; flex:none }
+.acts .bell[aria-pressed=true] { background:var(--soft); border-color:#e4ed6b66 }
+.acts .ghost { border-color:var(--line) }
+.sep:not(:empty)::before { content:"·"; margin:0 .5em }
+.count { display:inline-block; white-space:nowrap; font-style:normal; color:var(--text); font-weight:600; margin-left:.35em }
+.view strong { letter-spacing:-.04em }
+.view ol { list-style:none; padding:0; margin:0 }
+
+.film { display:flex; gap:10px; height:138px; margin-top:12px; flex:none }
+.reel { position:relative; flex:1; min-width:0 }
+.reel canvas { display:block; width:100%; height:100%; border-radius:5px }
+.film .tail { display:flex; gap:4px; flex:none }
+.tail li { position:relative; width:66px; border-radius:5px; background:var(--paper); overflow:hidden; display:grid; place-items:center; align-content:center; gap:4px; font-size:12.5px; color:var(--muted) }
+.tail i { position:absolute; inset:auto 0 0; height:0; background:#e4ed6b2b; border-top:2px solid var(--accent) }
+.tail .waiting i { border:0 }
+.tail .done i { border:0; background:#e4ed6b1f }
+.tail b { font-weight:600; position:relative }
+.tail span { position:relative; color:var(--good); font-size:15px; line-height:1 }
+.tail span:empty { display:none }
+.tail .running b { color:var(--accent) }
+.tail .done b { color:var(--text) }
+.v-d.crowd .film { height:226px }
+.film .who,.film .why { display:grid; grid-auto-rows:1fr; gap:5px }
+.film .who { width:24px }
+.film .who li { display:grid; place-items:center; background:var(--c); color:#111; font:800 13px/1 system-ui; border-radius:4px }
+.film .why { position:absolute; inset:0 }
+.why li { display:flex; align-items:center; min-height:0; padding-left:10px }
+.why span { background:#2f1d1af2; color:#ff9d83; font-size:12.5px; line-height:1.3; border-radius:4px; padding:3px 9px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.d-foot { display:flex; align-items:center; gap:22px; padding:12px 0 16px }
+.d-num { display:flex; align-items:baseline; color:var(--accent); font-weight:750; line-height:1; letter-spacing:-.06em }
+.d-num b { font-size:60px; font-variant-numeric:normal }
+.d-num i { font-size:27px; font-style:normal; font-weight:600; margin-left:.12em }
+.d-say { flex:1; min-width:0; display:grid; grid-template-columns:auto 1fr; column-gap:14px; align-items:baseline }
+.d-say strong { font-size:22px }
+.d-say p { font-size:15px; color:#d6dae3; margin:0 }
+.d-say small { grid-column:1/-1; margin-top:2px }
+.d-say .more { color:var(--sun) }
+
+.r-foot { display:flex; align-items:center; gap:18px; padding:12px 0 18px }
+.r-foot .sum { flex:1; min-width:0 }
+.r-foot strong { font-size:22px }
+.r-foot .sum p { font-size:14px; margin-top:2px }
+.r-foot .sum em { font-style:normal; color:var(--accent); font-weight:600 }
+.warnline { color:var(--sun)!important }
+.making { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); background:#0e161fe6; border-radius:6px; padding:7px 13px; font-size:13px; white-space:nowrap }
+.tline { position:relative; flex:none; margin-top:12px; user-select:none; -webkit-user-select:none }
+.tline .marks { position:relative; height:28px }
+.tline .marks button { position:absolute; top:0; height:24px; min-height:0; padding:0 2px; font-size:12px; font-weight:600; color:var(--muted); background:none; border:0; border-left:2px solid #5a5f69; border-radius:0; justify-content:flex-start; padding-left:7px; overflow:hidden; white-space:nowrap; gap:0 }
+.tline .marks button[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:none }
+.tline .marks i { font-style:normal; white-space:pre }
+.track { position:relative; height:78px; touch-action:none; cursor:pointer }
+.track canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:6px }
+.track .dim { position:absolute; top:0; bottom:0; background:#0a0b0ecc }
+.track .sel { position:absolute; top:-3px; bottom:-3px; border:3px solid var(--accent); border-width:3px 0; cursor:grab; touch-action:none }
+.track .sel:active { cursor:grabbing }
+.track .hand { position:absolute; top:-3px; bottom:-3px; width:16px; background:var(--accent); border:0; padding:0; min-height:0; cursor:ew-resize; touch-action:none }
+.track .hand::before { content:""; position:absolute; inset:-10px -8px -10px -14px }  /* no further out than the margin of the page */
+.track .hand.l::before { inset:-10px -14px -10px -8px }
+.track .hand::after { content:""; width:3px; height:24px; border-radius:2px; background:#11120d8c }
+.track .hand:hover:enabled { background:#f0f595 }
+.track .hand.l { border-radius:7px 0 0 7px; transform:translateX(-100%) }
+.track .hand.r { border-radius:0 7px 7px 0 }
+.track .head { position:absolute; top:-6px; bottom:-6px; width:2px; background:#fff; pointer-events:none }
+.ruler { position:relative; height:20px; font-size:11.5px; color:var(--muted); margin-top:6px }
+.ruler span { position:absolute; transform:translateX(-50%); white-space:nowrap }
+.ruler span:first-child { transform:none }
+.ruler span:last-child { transform:translateX(-100%) }
+/* The whole of a long video: the part that the line below shows, and the one to convert. */
+.thin { position:relative; height:34px; cursor:pointer; touch-action:none }
+.thin::before { content:""; position:absolute; inset:13px 0; border-radius:4px; background:#2b2e35 }
+.thin b { position:absolute; top:7px; bottom:7px; border:2px solid #aeb4c0; border-radius:5px; background:#ffffff14 }
+.thin i { position:absolute; top:13px; bottom:13px; min-width:3px; background:var(--accent); border-radius:4px }
+.thin u { position:absolute; top:5px; bottom:5px; width:3px; margin-left:-1px; border-radius:2px; background:#fff }
+@media(max-width:760px) {
+  .d-foot,.r-foot { padding-inline:14px }
+  .acts { flex-basis:100%; order:4 }
+  .acts button { flex:1; white-space:nowrap }
+  .view .stage { min-height:290px }
+  .film { height:92px; margin:10px 14px 0; gap:6px }
+  .tail li { width:34px; font-size:10px; letter-spacing:-.06em }
+  .tail b { writing-mode:vertical-rl; letter-spacing:0; font-size:11px }
+  .v-d.crowd .film { height:190px }
+  .film .who { width:18px }
+  .film .who li { font-size:11px }
+  .why span { font-size:11px }
+  .d-foot { flex-wrap:wrap; gap:8px 14px }
+  .d-num b { font-size:50px }
+  .d-num i { font-size:22px }
+  .d-say { display:block }
+  .d-say strong { font-size:20px }
+  .d-say p { font-size:13.5px }
+  .d-say .more { display:block }
+  .tline { margin:12px 24px 0 }
+  .track { height:64px }
+  .tline .marks button { padding-left:5px }
+  .tline .marks i { display:none }
+  .r-foot { flex-wrap:wrap; gap:10px }
+  .r-foot .sum { flex-basis:100% }
 }

@@ -2,12 +2,16 @@
 // Copyright 2026 dogfooter and contributors
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
-import {active, awaitingFirstFrame, canSave, foundPeople, groupNeed, groupOf, groupPhases, groupShort, groupStep, maxPeople,
-  modes, nearest, palette, personFiles, personWarnings, phases, picks, preferred, rangeInfo, request, screenFor,
-  shorterRange, unseen} from "./stage.mjs";
+import {Follower} from "./follow.js";
 import {createJob, download, jobs, jobPath, json, proxy} from "./intake.js";
+import {sameRange, shorterRange} from "./part.mjs";
 import {Player} from "./player.js";
+import {RangePicker} from "./range.js";
 import {studio} from "./sample.js";
+import {active, canSave, converting, foundPeople, groupNeed, groupOf, groupShort, maxPeople, modes, nearest, palette,
+  personWarnings, picks, preferred, request, screenFor, unseen} from "./stage.mjs";
+import {estimate, lasting, moment, takes} from "./times.mjs";
+import {Waiting} from "./waiting.js";
 
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value };
@@ -15,9 +19,10 @@ const visible = (id, show) => { $(id).hidden = !show };
 const pressed = (id, value) => $(id).setAttribute("aria-pressed",String(value));
 const keys = ["motion","inplace","contacts"];
 const panels = ["selection","progress","recover","results"];
-let copy, diagnostics, status, job, selection, pendingDelete, timer, found, tableKey, alerted = "";
+let copy, diagnostics, status, job, selection, pendingDelete, timer, found, tableKey;
 let screen = "opening", view = "", excluding = false, busy = false, generation = 0, errorKey, misses = 0, finding = false;
-let showing = false, noClip = false;
+let settled = false;      // the part of the video is chosen, and who to follow comes next
+let since = 0;            // when the job got in line
 let sending = null;       // the file being copied: how far it got and the way to stop it
 let asking = null;        // the question before converting: nobody was found at some of the picked spots
 let checking = null;      // the button that is waiting for that look
@@ -33,12 +38,27 @@ const decimal = value => Number(value.toFixed(3)).toLocaleString($("lang").value
 const span = (seconds,frames) => t("selected",{seconds:decimal(seconds), frames});
 const listed = numbers => numbers.join(t("listSeparator"));
 const issueText = issue => t("problemTime",{time:decimal(issue.frame / job.fps), n:issue.frame+1});
-const activeRange = () => rangeInfo(job,$("from").value,$("to").value);
-const changing = () => screen === "selection" && activeRange().changed;
 const demo = () => screen === "results" && !job;
+// The conversion has a screen of its own. It also says that it is done, before the results.
+const waits = () => screen === "progress" && !!job && job.stage !== "prepare";
+const place = () => waits() ? "waiting" : screen;
 // The server measures the space for the prepared clip on every job read.
 const short = () => !!job?.space && job.frames > job.space.max_frames;
 const player = new Player(t, choose, fail);
+const waiting = new Waiting(t, movie, failReason);
+const picker = new RangePicker(t, decimal);
+const follower = new Follower(t, showFollowed, openJob);
+
+// What the server made for the screen, kept for as long as it is the same.
+const movies = new Map();
+function movie(name) {
+  if (!movies.has(name)) {
+    const made = proxy(job,name);
+    movies.set(name,made);
+    made.catch(() => {if (movies.get(name) === made) movies.delete(name)});
+  }
+  return movies.get(name);
+}
 
 function fail(err) {
   showError(({range:"shorter",expired:"again",disk:"space",too_large:"limits",duration:"limits",
@@ -107,7 +127,6 @@ function language() {
   const code = $("lang").value;
   ui = {...diagnostics[code], ...copy[code]};
   document.documentElement.lang = code;
-  document.title = t("brand");
   visible("brand-en",t("brand") !== $("brand-en").textContent);
   document.querySelectorAll("[data-t]").forEach(el => {el.textContent = t(el.dataset.t)});
   document.querySelectorAll("[data-label]").forEach(el => el.setAttribute("aria-label",t(el.dataset.label)));
@@ -115,6 +134,7 @@ function language() {
   diagnosticPanel();
   showError(errorKey);
   player.labels();
+  picker.labels();
   render();
 }
 
@@ -124,19 +144,19 @@ function title(name, hint, values) {
 }
 
 function deck() {
-  const step = screen === "opening" ? 0 :
-    screen === "selection" ? (selection && !changing() ? 2 : 1) :
-    screen === "progress" ? (job?.stage === "prepare" || !job ? 1 : 3) :
-    screen === "results" ? 4 : job?.frames ? 2 : 1;
+  const step = screen === "opening" ? 0 : screen === "range" ? 1 : screen === "selection" ? 2 :
+    screen === "results" || job?.state === "done" ? 4 : screen === "progress" ? (waits() ? 3 : 1) : job?.frames ? 2 : 1;
   [...$("deck").children].forEach((button,i) => {
     button.classList.toggle("past", i < step);
     button.querySelector("b").textContent = i < step ? "✓" : "0" + (i+1);
     if (i === step) button.setAttribute("aria-current","step");
     else button.removeAttribute("aria-current");
-    const usable = [true,screen === "selection" || canEdit(),canEdit() && player.loaded && !changing(),
+    const usable = [true,screen === "range" || canEdit(),screen === "range" || canEdit(),
       screen === "selection" && !$("convert").disabled,job?.state === "done" || demo()];
     button.disabled = busy || !usable[i];
   });
+  const percent = step === 3 && job.progress ? " " + job.progress.percent + "%" : "";
+  text("convert-label",t("convert") + percent);
 }
 function canEdit() {
   return !!job?.frames && !active(job);
@@ -158,37 +178,23 @@ async function measure() {
   }
 }
 
-function showScenes(info) {
-  const ranges = job.scenes || [];
-  visible("scene-row",ranges.length > 0 || !!job.trial);
-  const options = [new Option(t("manual"),"")];
-  ranges.forEach(({start,end},i) => options.push(new Option(
-    t("scene",{n:i+1,start:decimal(start),end:decimal(end)}),String(i))));
-  if (job.trial) options.push(new Option(t("fullRange"),"full"));
-  const which = ranges.findIndex(r => r.start === info.start && r.end === info.end);
-  $("scenes").replaceChildren(...options);
-  $("scenes").value = which < 0 ? "" : String(which);
-  $("scenes").disabled = busy;
-}
-
 function showSelection() {
-  const info = activeRange();
-  showScenes(info);
-  const edited = info.changed || !info.valid;
-  const selectable = player.loaded && !edited;
-  title("rangeTitle", edited ? "applyHint" : excluding ? "excludeHint" : "rangeHelp");
-  text("count", info.valid ? span(info.length,info.frames) : t("shorter"));
-  text("bounds",t("bounds",{total:decimal(job.seconds),fps:decimal(Math.min(60,job.source_fps))}));
-  visible("cut",edited);
-  $("cut").disabled = busy || !info.valid;
-  $("from").disabled = $("to").disabled = busy;
+  const {start, end} = job.range;
+  const selectable = player.loaded;
+  title("peopleTitle", excluding ? "excludeHint" : "rangeHelp");
+  visible("chosen",true);
+  text("chosen-range",job.seconds < 60 ? t("rangeLine",{start:decimal(start), end:decimal(end), frames:job.frames}) :
+    t("fromTo",{start:moment(t,start,job.seconds), end:moment(t,end,job.seconds)}) + " · " + t("framesOnly",{n:job.frames}));
+  $("change-range").disabled = busy;
+  visible("halved",!!job.halved);
+  if (job.halved) text("halved",t("halved",{fps:decimal(job.fps)}));
   visible("target",selectable);
-  const picked = !edited && selection;
+  const picked = !!selection;
   const count = picked ? selection.points.length : 0;
   text("picked",!picked ? "" : count > 1 ? t("pickedPeople",{n:selection.frame+1,count,max:maxPeople}) :
     t("picked",{n:selection.frame+1,count:selection.exclude.length}));
   text("left-tag",count > 1 ? t("peopleSet",{count}) : t(picked ? "personSet" : "original"));
-  visible("undo",!!picked);
+  visible("undo",picked);
   $("undo").disabled = busy;
   pressed("exclude",excluding);
   // Exclusion points belong to a single pick. With several people, remove or add people instead.
@@ -200,19 +206,23 @@ function showSelection() {
   const ready = !busy && picked && selectable && job.available;
   $("convert").disabled = !ready || short() || (crowd && groupShort(job.space,count));
   text("convert",count > 1 ? t("convertPeople",{n:count}) : t("next"));
-  showPeople(!!picked,selectable);
-  visible("memory-row",job.available);
+  text("estimate",job.available ? estimate(t,takes(job.rate,job.frames,count)) : "");
+  showPeople(picked,selectable);
+  // Memory that a running conversion holds says nothing about this one. It waits until that one is over.
+  const next = !!follower.job && follower.job.id !== job.id;
   const low = status.checks?.free_vram === false || status.checks?.vram === false;
+  const gpu = status.gpu || {}, tried = end - start > 2 && count < 2;
+  visible("memory-row",job.available && (!next || tried));
   $("risk").classList.toggle("warn",low);
-  const gpu = status.gpu || {};
-  text("risk",Number.isFinite(gpu.free) ? t(low ? "risk" : "memory",{free:gpu.free,total:gpu.vram}) : "");
+  text("risk",Number.isFinite(gpu.free) && !next ? t(low ? "risk" : "memory",{free:gpu.free,total:gpu.vram}) : "");
+  visible("measure",!next);
   // The test converts two seconds, so it can fit when the whole range does not.
   $("trial").disabled = !ready || Math.round(2 * job.fps) > job.space?.max_frames;
-  visible("trial",info.length > 2 && count < 2);
+  visible("trial",tried);
   visible("unavailable",!job.available);
-  player.pins(picked || null);
-  player.boxes(selectable ? found : null,picked || null);
-  const asked = asking = question();      // any change of the pick or the range answers it
+  player.pins(selection);
+  player.boxes(selectable ? found : null,selection);
+  const asked = asking = question();      // any change of the pick answers it
   visible("ask",!!asked);
   visible("pick-row",!asked);
   if (asked) {
@@ -224,7 +234,7 @@ function showSelection() {
 }
 
 const askKey = () => JSON.stringify([selection?.frame, selection?.points, selection?.exclude]);
-const question = () => asking && screen === "selection" && !changing() && asking.key === askKey() ? asking : null;
+const question = () => asking && screen === "selection" && asking.key === askKey() ? asking : null;
 
 // "Pick again" takes back only the spots nobody was found at.
 function pickAgain() {
@@ -275,11 +285,6 @@ const phaseName = phase => {
   return typeof (ui?.[key] ?? copy?.en?.[key]) === "string" ? t(key) : t("processing");
 };
 
-function groupHeadline(group) {
-  const values = {count:group.count, current:group.current || 1};
-  return t(["groupFinding","groupProgress","groupStaging","groupExporting"][Math.min(groupStep(group),3)],values);
-}
-
 function failReason(person) {
   if (person.error === "nobody") return t("personNobody");      // no frame number: there was no one to lose
   const key = ({lost:"personLost",occluded:"personOccluded",cut:"personCut",memory:"memoryError",
@@ -288,102 +293,71 @@ function failReason(person) {
   return t(key) + frame;
 }
 
-// One row per person: waiting, running with its own meter, done, or failed with the reason.
-function showPeopleRows(list, group, failedOnly = false) {
-  const rows = group.people.filter(person => !failedOnly || person.state === "failed").map(person => {
+// The people who failed, each with the reason.
+function showFailed(group) {
+  const failed = (group?.people || []).filter(person => person.state === "failed");
+  $("people-fail").replaceChildren(...failed.map(person => {
     const row = document.createElement("li");
     const label = document.createElement("b");
     const mark = document.createElement("span");
     const note = document.createElement("span");
     const dot = document.createElement("s");
-    row.className = "person " + person.state;
+    row.className = "person failed";
     row.style.setProperty("--c",palette[(person.n - 1) % palette.length]);
     label.textContent = String(person.n);
+    mark.textContent = "!";
     note.className = "note";
+    note.textContent = t("personFailed",{reason:failReason(person)});
     row.append(dot,label,mark,note);
-    if (person.state === "running") {
-      mark.textContent = "◉";
-      const phase = job?.phase || "track";
-      note.textContent = t("personRun",{n:person.n,phase:phaseName(phase)});
-      const meter = document.createElement("progress");
-      meter.setAttribute("aria-label",note.textContent);
-      if (job?.total) {
-        meter.max = job.total;
-        meter.value = job.done;
-        if (!awaitingFirstFrame(job)) note.textContent += " · " + t("amount",{done:job.done,total:job.total});
-      }
-      row.append(meter);
-    } else if (person.state === "done") {
-      mark.textContent = "✓";
-      note.textContent = t("personDone");
-    } else if (person.state === "failed") {
-      mark.textContent = "!";
-      note.textContent = t("personFailed",{reason:failReason(person)});
-    } else {
-      mark.textContent = "○";
-      note.textContent = t("personWait");
-    }
     return row;
-  });
-  list.replaceChildren(...rows);
-  list.hidden = !rows.length;
+  }));
+  visible("people-fail",failed.length > 0);
 }
 
+// The part is being cut out of the video, or the video is on its way here.
 function showProgress() {
-  const phase = job?.phase || job?.stage || "prepare";
   const stopping = job?.state === "canceling";
-  const queued = job?.state === "queued";
-  const group = groupOf(job);
-  const steady = group && !stopping && !queued && phase !== "prepare";
-  if (steady) {
-    text("title",groupHeadline(group));
-    text("hint",t("progressHelp"));
-  } else title(stopping ? "stopping" : queued ? "queued" : phase === "prepare" ? "preparing" : "progressTitle",
-               job ? "progressHelp" : "intakeHint");
-  const label = phaseKeys[phase] || phase;
-  const running = group?.people.find(person => person.state === "running");
-  const name = group && running && !["people","stage","export"].includes(phase) ?
-    t("personRun",{n:running.n,phase:phaseName(phase)}) : group ? phaseName(phase) : t(label);
-  text("left-tag",name);
-  text("phase",name);
-  showPeopleRows($("people-list"),group || {people:[]});
-  const failed = group ? group.people.filter(person => person.state === "failed") : [];
-  visible("people-alert",failed.length > 0);
-  // An alert region is rebuilt only when its words change, so it is announced once per failure.
-  const lines = failed.map(person => t("personFailAlert",{n:person.n,reason:failReason(person)}));
-  if (failed.length) lines.push(t("personFailKeep"));
-  if (lines.join("\n") !== alerted) {
-    alerted = lines.join("\n");
-    $("people-alert").replaceChildren(...lines.map(line => {
-      const row = document.createElement("div");
-      row.textContent = line;
-      return row;
-    }));
-  }
-  const sample = job?.memory;
-  visible("usage",!!sample && (sample.stage === "body" ? phase === "convert" : phase === "track"));
-  if (sample) text("usage",Number.isFinite(sample.free) ?
-    t("stageMemory",{phase:t(sample.stage === "body" ? "pose" : "track"),free:sample.free}) : t("measureError"));
-  visible("slow",!!job?.slow);
-  text("amount",awaitingFirstFrame(job) ? t("loadingModel") :
-    job?.total ? t("amount",{done:job.done,total:job.total}) : "");
+  // Its turn comes at once when nothing else is cut, so "after the current one" waits a moment.
+  const queued = job?.state === "queued" && performance.now() - since > 1200;
+  title(stopping ? "stopping" : queued ? "queued" : "preparing",job ? "progressHelp" : "intakeHint");
+  text("left-tag",t("prepare"));
+  text("phase",t("prepare"));
+  text("amount",job?.total ? t("amount",{done:job.done,total:job.total}) : "");
   if (job?.total) {
     $("meter").max = job.total;
     $("meter").value = job.done;
   } else $("meter").removeAttribute("value");
-  $("meter").setAttribute("aria-label", group ? phaseName(phase) : t(label));
-  visible("stop",!!job);
+  $("meter").setAttribute("aria-label",t("prepare"));
+  visible("stop-cutting",!!job);
   visible("stop-info",!!job);
+  $("stop-cutting").disabled = busy || stopping;
+}
+
+function showWaiting() {
+  const over = job.state === "done", stopping = job.state === "canceling";
+  waiting.show(job);
+  visible("bell",follower.offered && !over);
+  pressed("bell",follower.on);
+  text("bell-text",t(follower.on ? "bellOn" : "bell"));
+  visible("bell-blocked",follower.blocked && !over);
+  visible("stop",!over);
+  visible("look",over);
+  $("bell").disabled = stopping;
   $("stop").disabled = busy || stopping;
-  const names = group ? groupPhases : phases;
-  const current = group ? groupStep(group) : phases.indexOf(phase);
-  $("phases").replaceChildren(...names.map((name,i) => {
-    const el = document.createElement("li");
-    el.textContent = group ? t("groupStep_" + name) : t(name === "convert" ? "pose" : name);
-    if (i === current) el.setAttribute("aria-current","step");
-    else if (i < current) el.className = "past";
-    return el;
-  }));
+}
+
+// At the top of the page and in the title of the tab.
+function showFollowed() {
+  const note = follower.note(job?.id), name = follower.title() || t("brand");
+  visible("running",!!note);
+  if (note) {
+    text("running-words",note.words);
+    text("running-short",note.short);
+    $("running").dataset.id = note.id;
+    $("running").setAttribute("aria-label",note.words);
+  }
+  $("running").disabled = busy;
+  if (document.title !== name) document.title = name;
 }
 
 function recovery() {
@@ -397,8 +371,7 @@ function recovery() {
   text("left-tag",reason ? issueText(job.issue) : t("original"));
   visible("issue",!!reason && !nobody);                       // cutting a frame out would not help here
   if (reason) text("issue",issueText(job.issue)+" · "+t("issueHelp"));
-  const group = groupOf(job);
-  showPeopleRows($("people-fail"),group || {people:[]},true);
+  showFailed(groupOf(job));
   visible("resume",!reason && (!job.frames || job.available));
   visible("shorten",!!job.seconds);
   visible("reselect",!!job.frames);
@@ -424,13 +397,13 @@ function review() {
   const rows = [...(group?.warnings || []),...(job?.warnings || [])];
   visible("review",rows.length > 0);
   text("review-count",t("reviewCount",{n:rows.length}));
-  $("review-list").replaceChildren(...rows.map(({kind,start,end,person}) => {
+  $("review-list").replaceChildren(...rows.map(({kind,start,end,person,whole}) => {
     const button = document.createElement("button");
     button.className = "small";
     const named = Number.isInteger(person) && crowdKinds.has(kind);
     const key = "review_" + (named || !crowdKinds.has(kind) ? kind : "tracking");
     button.textContent = (named ? t("personTag",{n:person}) + " · " : "") +
-      t("reviewSpan",{start:start+1,end:end+1}) + " · " + t(Object.hasOwn(ui,key) ? key : "review_pose");
+      (whole ? t("wholeVideo") : t("reviewSpan",{start:start+1,end:end+1})) + " · " + t(Object.hasOwn(ui,key) ? key : "review_pose");
     button.onclick = () => { player.pause(); player.seek(start) };
     return button;
   }));
@@ -538,33 +511,45 @@ function saveFile(name) {
 }
 
 function render() {
-  const home = screen === "opening";
+  const home = screen === "opening", cutting = screen === "progress" && !waits();
   visible("opening",home);
-  visible("workspace",!home);
-  for (const name of panels) visible(name,name === screen);
+  visible("range",screen === "range");
+  visible("waiting",waits());
+  visible("workspace",cutting || ["selection","recover","results"].includes(screen));
+  for (const name of panels) visible(name,name === "progress" ? cutting : name === screen);
   $("app").classList.toggle("problem",screen === "recover");
   $("home").disabled = $("recent").disabled = busy;
   for (const id of ["pick","sample","fetchLink","link"]) $(id).disabled = busy;
   for (const button of $("jobs").querySelectorAll("button:not(.danger)")) button.disabled = busy;
-  text("summary",job?.frames ? span(job.frames/job.fps,job.frames) : demo() ? t("sampleTitle") : "");
+  const people = groupOf(job)?.count;
+  text("summary",screen === "range" ? "" : job?.frames ? span(job.frames/job.fps,job.frames) +
+    (people ? " · " + t("peopleCount",{n:people}) : "") : demo() ? t("sampleTitle") : "");
   if (screen !== "selection") visible("target",false);
+  visible("chosen",false);
   visible("right-tag",false);
   if (screen === "selection") showSelection();
-  if (screen === "progress") showProgress();
+  if (cutting) showProgress();
+  if (waits()) showWaiting();
+  else if (waiting.job) waiting.leave();
   if (screen === "recover") recovery();
   if (screen === "results") results();
+  if (screen === "range") $("choose-people").disabled = busy;
+  else picker.close();
   if (!home) {
     visible("frames",player.loaded && (["selection","recover"].includes(screen) ||
       (screen === "results" && $("keys").getAttribute("aria-pressed") === "true")));
     visible("left-tag",player.loaded);
-    visible("buffer",!player.loaded && !errorKey && screen !== "recover" && !(noClip && screen === "progress"));
+    visible("buffer",!player.loaded && !errorKey && screen !== "recover");
   }
   showCopy();
   deck();
+  // What ended counts as seen once it was on the screen of a tab in front.
+  if (job && ["results","recover"].includes(screen) && !document.hidden) follower.looked(job);
+  showFollowed();
 }
 
 function choose(frame, point) {
-  if (busy || screen !== "selection" || changing()) return;
+  if (busy || screen !== "selection") return;
   const asked = question();
   if (asked) {                             // a click on the picture is already picking again
     const pin = frame === selection.frame ? nearest(selection.points,point,player.size()) : -1;
@@ -614,7 +599,7 @@ function clearChoice(keepFound = false) {
 
 // Backspace removes the most recent person, a keyboard path next to the chips.
 player.dropped = () => {
-  if (busy || screen !== "selection" || changing() || !selection) return;
+  if (busy || screen !== "selection" || !selection) return;
   selection.points.pop();
   if (!selection.points.length) clearChoice(true);
   showError(null);
@@ -634,10 +619,10 @@ async function findPeople() {
   });
 }
 
-// A reload keeps the open job (in the address) and the chosen language (in a cookie, because the
+// A reload keeps the open job (in the address), whether its part was chosen, and the language (in a cookie, because the
 // port, and with it the page's own storage, changes at every start).
 function remember() {
-  history.replaceState(null,"",job ? "#job=" + job.id : location.pathname);
+  history.replaceState({settled},"",job ? "#job=" + job.id : location.pathname);
 }
 const savedLanguage = () => document.cookie.match(/(?:^|; )vta-lang=([A-Za-z-]+)/)?.[1];
 
@@ -645,11 +630,13 @@ function clearJob() {
   generation++;
   clearTimeout(timer);
   player.reset();
+  picker.forget();
   job = null;
+  settled = false;
   remember();
+  movies.clear();
   view = "";
   misses = 0;
-  noClip = false;
   clearChoice();
   $("link").value = $("file").value = "";
   $("advanced").open = false;
@@ -666,7 +653,7 @@ function home() {
 
 async function media(nextView, frame = 0) {
   const token = generation;
-  const body = await proxy(job,nextView);
+  const body = await movie(nextView);
   if (generation !== token) return;
   await player.load(body,job,["recover","selection"].includes(screen));
   if (generation !== token) return;
@@ -674,58 +661,51 @@ async function media(nextView, frame = 0) {
   player.seek(frame);
 }
 
-function rangeValues() {
-  $("from").value = job.range.start;
-  $("to").value = job.range.end;
-  $("from").max = $("to").max = job.seconds;
-}
-
-// A running job can already have its clip: one opened again, or a trial whose clip was just cut.
-// If it cannot be shown, the conversion goes on without a preview.
-async function showRunning() {
-  if (showing || noClip || !active(job) || !job.frames || player.loaded) return;
-  showing = true;
-  try {await media("clip",job.issue?.frame || 0)}
-  catch {noClip = true}
-  finally {showing = false; render()}
-}
-
 async function accept(data) {
-  const before = screen;
+  const before = place();
+  // It ended in front of someone. That screen says so, and the results wait behind its button.
+  const watched = waits() && active(job) && data.state === "done" && data.stage !== "preview" && data.views.includes("compare");
+  if (data.state === "queued" && job?.state !== "queued") since = performance.now();
   job = data;
+  screen = watched ? "progress" : screenFor(job,settled);
   remember();
-  screen = screenFor(job);
-  if (screen === "selection") {
-    rangeValues();
-    if (job.available && status.gpu?.name) await measure();
-  }
+  follower.see(job);
+  if (screen === "range") picker.open(job,job.trial || job.range);
+  if (screen === "selection" && job.available && status.gpu?.name) await measure();
   if (screen === "results") {
     $("kind").value = job.kind || "";
     $("confirmed").checked = job.confirmed;
     visible("frames",false);
   }
+  if (waits() && player.loaded) {            // its video is shown by the waiting screen
+    player.reset();
+    view = "";
+  }
   render();
-  if (screen !== before) $("headline").focus({preventScroll:true});
-  if (active(job)) {
-    showRunning();      // not awaited, so that the stop button does not wait for the clip
-    return;
-  }
-  if (job.frames) {
-    const requested = screen === "results" && job.views.includes("compare") ? "compare" : "clip";
-    const frame = job.issue?.frame || 0;
-    if (!player.loaded || view !== requested) {
-      try {await media(requested,frame)}
-      catch (err) {
-        if (requested !== "compare") throw err;
-        await media("clip",frame);
-        showError("unverified");
-      }
-    } else player.seek(frame);
-    if (screen === "selection") {
-      showSelection();
-      if (!$("history").open && !$("diagnostics").open) $("target").focus();
+  if (watched) return onto("look");
+  if (place() !== before) onto({range:"", waiting:"waiting-title"}[place()] ?? "headline");
+  if (active(job) || screen === "range" || !job.frames) return;
+  const requested = screen === "results" && job.views.includes("compare") ? "compare" : "clip";
+  const frame = job.issue?.frame || 0;
+  if (!player.loaded || view !== requested) {
+    try {await media(requested,frame)}
+    catch (err) {
+      if (requested !== "compare") throw err;
+      await media("clip",frame);
+      showError("unverified");
     }
+  } else player.seek(frame);
+  if (screen === "selection") {
+    showSelection();
+    onto("target");
   }
+}
+
+// The keyboard goes along to the new screen, unless a window is open over it.
+function onto(id) {
+  if (document.querySelector("dialog[open]")) return;
+  if (id) $(id).focus({preventScroll:true});
+  else picker.focus();
 }
 
 // All user mutations run serially. Discard polls from a previous job or before cancellation.
@@ -738,17 +718,19 @@ function watch() {
       if (generation !== token || busy) return;
       misses = 0;
       if (errorKey === "pollError" || errorKey === "offline") showError(null);
-      if (!active(next)) return perform(() => accept(next));
+      if (!active(next) || waits() !== converting(next)) return perform(() => accept(next));
       job = next;
+      follower.see(job);
       render();
-      showRunning();
       watch();
     } catch (err) {
       if (generation !== token) return;
       if (err.message === "missing") return fail(err);
-      // The job keeps running on the server. One failed read says nothing about it, unless the app is gone.
-      if (err.message === "offline") showError("offline");
-      else if (++misses >= 8) showError("pollError");
+      // The job keeps running on the server. One failed read says nothing about it. Only an app that does not answer
+      // the next one either is gone.
+      misses++;
+      if (err.message === "offline" && misses > 1) showError("offline");
+      else if (misses >= 8) showError("pollError");
       watch();
     }
   },250);
@@ -767,6 +749,7 @@ async function reopened(err) {
 
 async function perform(action) {
   if (busy) return;
+  const held = document.activeElement;
   busy = true;
   generation++;
   clearTimeout(timer);
@@ -780,6 +763,8 @@ async function perform(action) {
   } finally {
     busy = false;
     render();
+    // A button loses the keyboard when it is disabled. In a window that is still open it gets it back.
+    if (held?.closest("dialog[open]") && document.activeElement !== held) held.focus();
     if (active(job)) watch();
   }
 }
@@ -831,11 +816,14 @@ function start(input) {
 async function send(name, payload = {}) {
   const next = await json(jobPath(job,name),payload);
   player.pause();
-  if (name === "range" || name === "render" || payload.trial) {
-    if (name === "range" || payload.trial) clearChoice();
+  if (name === "range" || payload.trial) {             // another clip
+    clearChoice();
+    movies.clear();
     player.reset();
     view = "";
-    noClip = false;
+  } else if (name !== "cancel") {                      // another result
+    for (const old of ["compare","side"]) movies.delete(old);
+    if (name === "render") player.reset();
   }
   await accept(next);
 }
@@ -869,34 +857,59 @@ function convert(trial) {
   }).then(() => {if (question()) $("ask-again").focus()});
 }
 
-async function edit(shorten = false) {
-  if (!job || busy || active(job)) return;
+// The part of the video, once more. Who was picked stays until another part is cut.
+function openRange(range, moved) {
+  if (!job?.seconds || busy || active(job)) return;
+  player.pause();
+  showError(null);
+  screen = "range";
+  settled = false;
+  remember();
+  picker.open(job,range || job.trial || job.range,moved);
+  render();
+  picker.focus();
+}
+
+function shorten() {
+  const range = shorterRange(job);
+  openRange(range,range.start !== job.range.start ? "l" : "r");
+}
+
+// On to the people of the part that is cut out already, or of another one after it was cut.
+async function pickPeople() {
+  if (screen !== "range") return openPeople(true);
+  if (job.frames && sameRange(job,picker.range,job.range)) return openPeople();
+  settled = true;
+  await perform(() => send("range",picker.range));
+  if (screen === "range") settled = false;             // refused: the words above say why
+}
+
+async function openPeople(fresh = false) {
+  if (!canEdit() || busy) return;
   await perform(async () => {
     screen = "selection";
-    rangeValues();
-    clearChoice();
+    settled = true;
+    remember();
     // A conversion of several people restores its pins, so one can change who is picked.
     const group = groupOf(job);
-    if (group?.points?.length > 1 && !shorten) {
+    if (fresh || !selection) clearChoice();
+    if (!selection && group?.points?.length > 1) {
       selection = {frame:Number.isInteger(group.frame) ? group.frame : 0,points:group.points.map(p => [...p]),exclude:[]};
     }
-    if (shorten) {
-      const {start,end} = shorterRange(job);
-      $("from").value = start;
-      $("to").value = end;
-    }
+    render();
     const at = selection ? selection.frame : job.issue?.frame || 0;
-    if (job.frames && (!player.loaded || view !== "clip")) await media("clip",at);
+    const measured = job.available && status.gpu?.name ? measure() : null;
+    if (!player.loaded || view !== "clip") await media("clip",at);
     else player.seek(at);
+    await measured;
   });
-  if (shorten || !job.frames) $(Number($("from").value) !== job.range.start ? "from" : "to").focus();
-  else $("target").focus();
+  onto("target");
 }
 
 async function recheck() {
   await perform(async () => {
     const next = await json(jobPath(job));
-    if (screenFor(next) !== screen) return accept(next);
+    if (active(next) || (screen === "recover" && screenFor(next) !== screen)) return accept(next);
     job = next;
   });
   if (screen === "selection") (short() ? $("space-check") : $("target")).focus();
@@ -918,15 +931,30 @@ async function rights() {
   });
 }
 
+function openJob(id) {
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  // It ended on this screen. Its video may still be in the making, and the server does not make it twice at a time.
+  if (waits() && job.id === id && job.state === "done") return perform(() => accept(job));
+  return perform(async () => {
+    const next = await json(jobPath({id}));
+    clearJob();
+    await accept(next);
+  });
+}
+
 function jobRow(item) {
   const row = document.createElement("div");
   row.className = "row";
   const open = document.createElement("button");
-  const date = new Date(item.created * 1000);
-  const when = date.toLocaleString($("lang").value,{dateStyle:"short",timeStyle:"medium"});
-  const state = active(item) ? "processing" :
-    ({needs_user:"person",done:"done",failed:"failedTitle"})[item.state] || "stopped";
-  open.textContent = t("job",{when,start:decimal(item.range.start),end:decimal(item.range.end),state:t(state)});
+  const words = document.createElement("span"), name = document.createElement("b"), about = document.createElement("small");
+  const when = new Date(item.created * 1000).toLocaleString($("lang").value,{dateStyle:"short",timeStyle:"short"});
+  const state = item.percent !== null ? t("converting",{n:item.percent}) : item.took !== null ? t("took",{t:lasting(t,item.took)}) :
+    t(active(item) ? "processing" : ({needs_user:"person",done:"done",failed:"failedTitle"})[item.state] || "stopped");
+  name.textContent = item.name || t("unnamed");
+  about.textContent = [t("secondsOnly",{s:decimal(Math.round((item.range.end - item.range.start) * 100) / 100)}),
+    ...(item.people > 1 ? [t("peopleCount",{n:item.people})] : []),state,when].join(" · ");
+  words.append(name,about);
+  open.append(words);
   if (item.thumb) {
     const picture = new Image();
     picture.loading = "lazy";
@@ -936,14 +964,7 @@ function jobRow(item) {
     open.prepend(picture);
   }
   open.disabled = busy;
-  open.onclick = () => {
-    $("history").close();
-    perform(async () => {
-      const next = await json(jobPath(item));
-      clearJob();
-      await accept(next);
-    });
-  };
+  open.onclick = () => openJob(item.id);
   const remove = document.createElement("button");
   remove.className = "small danger";
   remove.disabled = active(item);
@@ -1022,11 +1043,6 @@ function bind() {
     finally {$("remove").disabled = false}
   };
 
-  $("from").oninput = $("to").oninput = () => {
-    showError(null);
-    excluding = false;
-    render();
-  };
   $("measure").onclick = $("remeasure").onclick = measure;
   $("space-check").onclick = $("recheck").onclick = recheck;
   $("trial").onclick = () => convert(true);
@@ -1039,15 +1055,6 @@ function bind() {
   };
   $("find").onclick = findPeople;
   $("hide-boxes").onclick = () => {found = null; render(); $("target").focus()};
-  $("scenes").onchange = () => {
-    const index = $("scenes").value;
-    if (index === "") return $("from").focus();
-    action("range",index === "full" ? job.trial : job.scenes[Number(index)]);
-  };
-  $("cut").onclick = () => {
-    const {start,end,valid} = activeRange();
-    if (valid) action("range",{start,end});
-  };
   $("undo").onclick = () => {clearChoice(true); render(); $("target").focus()};
   $("exclude").onclick = () => {
     excluding = !excluding;
@@ -1056,19 +1063,21 @@ function bind() {
     $("target").focus();
   };
   $("convert").onclick = () => convert(false);
-  $("stop").onclick = () => action("cancel");
+  $("stop").onclick = $("stop-cutting").onclick = () => action("cancel");
+  $("look").onclick = () => perform(() => accept(job));
+  $("bell").onclick = () => follower.ask().then(render);
+  $("running").onclick = () => openJob($("running").dataset.id);
   $("resume").onclick = () => action("resume");
   $("log").onclick = () => perform(() => download(job,"log"));
   $("retry-people").onclick = () => action("retry");
   $("download-all").onclick = $("download-stage").onclick = e => saveFile(e.currentTarget.dataset.file);
   $("render").onclick = () => action("render");
-  $("reselect").onclick = () => edit();
-  $("shorten").onclick = () => edit(true);
-  $("range-step").onclick = async () => {
-    if (screen !== "selection") await edit();
-    $("from").focus();
-  };
-  $("person-step").onclick = () => screen === "selection" && !changing() ? $("target").focus() : edit();
+  $("reselect").onclick = () => openPeople(true);
+  $("shorten").onclick = shorten;
+  $("range-step").onclick = () => screen === "range" ? picker.focus() : openRange();
+  $("change-range").onclick = () => openRange();
+  $("choose-people").onclick = pickPeople;
+  $("person-step").onclick = () => screen === "selection" ? $("target").focus() : pickPeople();
   $("convert-step").onclick = () => $(question() ? "ask-again" : "convert").focus();
   $("result-step").onclick = () => {
     if (screen === "results") $("sync").focus();
@@ -1114,11 +1123,18 @@ async function main() {
     status = await json("/status.json");
     diagnosticPanel();
   } catch {showError("statusError")}
+  document.addEventListener("visibilitychange",() => {if (!document.hidden) render()});
+  const looked = follower.start();
   const id = location.hash.match(/^#job=([0-9a-f]{32})$/)?.[1];
+  settled = !!id && history.state?.settled === true;
   if (id) await perform(async () => {
     try {await accept(await json(jobPath({id})))}
     catch (err) {remember(); throw err}       // deleted since: drop it from the address
   });
+  else if (history.state === null) {          // a tab opened anew goes to the conversion that runs. A reload stays
+    await looked;
+    if (follower.job && screen === "opening" && !busy) await openJob(follower.job.id);
+  }
 }
 main().catch(() => {
   const locale = copy?.[preferred(navigator.languages)] || copy?.en || copy?.ko;

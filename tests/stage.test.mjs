@@ -5,10 +5,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {preferred, screenFor, rangeInfo, shorterRange, fit, move, sampleFrames, canSave, awaitingFirstFrame} from "../web/stage.mjs";
-import {boxHit, foundPeople, groupNeed, groupOf, groupShort, groupStep, inBox, maxPeople, nearest,
-  palette, personFiles, personWarnings, picks, request, savedName, unseen} from "../web/stage.mjs";
-import {longest, onFrame, pulled, sameRange, ticks, windowAt} from "../web/part.mjs";
+import {boxHit, canSave, converting, fit, foundPeople, groupNeed, groupOf, groupShort, inBox, maxPeople, move, nearest,
+  palette, personWarnings, picks, preferred, request, sampleFrames, savedName, screenFor, unseen} from "../web/stage.mjs";
+import {framesIn, longest, onFrame, pulled, sameRange, shorterRange, ticks, windowAt} from "../web/part.mjs";
 import {doing, filmRows, picture, share, stepNow, tail} from "../web/steps.mjs";
 import {clockTime, estimate, lasting, moment, roughly, takes, timeLeft} from "../web/times.mjs";
 
@@ -29,62 +28,18 @@ test("only a completed job opens results", () => {
   assert.equal(screenFor(null),"opening");
   for (const state of ["queued","running","canceling"]) assert.equal(screenFor({state}),"progress");
   for (const state of ["failed","interrupted","canceled"]) assert.equal(screenFor({state}),"recover");
-  assert.equal(screenFor({state:"needs_user"}),"selection");
   assert.equal(screenFor({state:"done"}),"results");
 });
 
-test("range edits share the 20 second and 600 frame limits", () => {
-  const job = {range:{start:1,end:6},seconds:30,source_rate:"120"};
-  assert.equal(rangeInfo(job,"1","6").changed,false);
-  assert.equal(rangeInfo(job,"1","11").frames,600);
-  for (const [a,b] of [["",1],[0,10.1],[1,1],[20,31],[-1,2]]) assert.equal(rangeInfo(job,a,b).valid,false);
-  job.source_rate = "24";
-  assert.equal(rangeInfo(job,0,20).valid,true);
-  assert.equal(rangeInfo(job,0,20.1).valid,false);
-});
-
-test("the shown count follows the exact source rate, not rounded seconds", () => {
-  const count = (source_rate, seconds) => rangeInfo({range:{start:0,end:1},seconds,source_rate},0,seconds).frames;
-  assert.equal(count("60",2.666667),160);
-  assert.equal(count("60",3.016667),181);
-  assert.equal(count("30000/1001",20),599);
-  assert.equal(count("30000/1001",3.236567),97);
-  assert.equal(count("25",2.75),69);
-  // 10.01 to 30.01 is 20.000000000000004 in floating point.
-  assert.equal(rangeInfo({range:{start:0,end:1},seconds:31,source_rate:"30"},10.01,30.01).valid,true);
-});
-
-test("shortening skips a bad first frame and preserves the source offset", () => {
-  const job = {range:{start:7,end:12},frames:150,fps:30};
-  assert.deepEqual(shorterRange(job),{start:7,end:9.5});
-  assert.deepEqual(shorterRange({...job,issue:{frame:12}}),{start:7,end:7.4});
-  assert.deepEqual(shorterRange({...job,issue:{frame:0}}),{start:7.04,end:12});
-});
-
-test("a shortened range fits its two-decimal boxes and still ends before the lost frame", () => {
-  const job = {range:{start:0,end:5},seconds:5,source_rate:"30",frames:150,fps:30};
-  assert.deepEqual(shorterRange({...job,issue:{frame:142}}),{start:0,end:4.73});
-  assert.equal(rangeInfo(job,"0","4.73").frames,142);                    // frames 0..141, the lost one stays out
-  assert.deepEqual(shorterRange({...job,issue:{frame:141}}),{start:0,end:4.7});
-  for (const fps of [24,30,60]) {
-    for (let frame = 1; frame < 5 * fps; frame++) {
-      const cut = shorterRange({range:{start:0,end:5},frames:5*fps,fps,issue:{frame}});
-      const info = rangeInfo({range:{start:0,end:5},seconds:5,source_rate:String(fps)},String(cut.start),String(cut.end));
-      assert.ok(String(cut.end).length <= 4 && info.frames <= frame && info.valid, `${fps} fps, frame ${frame}`);
-    }
-  }
-});
-
-test("the model loading note covers only the wait for the first frame", () => {
-  const job = phase => ({state:"running",stage:"convert",phase,done:0,total:90});
-  for (const phase of ["people","track","convert"]) {
-    assert.equal(awaitingFirstFrame(job(phase)),true,phase);
-    assert.equal(awaitingFirstFrame({...job(phase),total:0}),true,phase);        // before the worker has started
-    assert.equal(awaitingFirstFrame({...job(phase),done:1}),false,phase);
-  }
-  for (const phase of ["prepare","smooth","verify","preview","stage","export"]) assert.equal(awaitingFirstFrame(job(phase)),false,phase);
-  for (const state of ["queued","canceling","failed","done"]) assert.equal(awaitingFirstFrame({...job("track"),state}),false,state);
-  assert.equal(awaitingFirstFrame(null),false);
+test("the part is chosen first, and who to follow once that is settled", () => {
+  assert.equal(screenFor({state:"needs_user"}),"range");
+  assert.equal(screenFor({state:"needs_user"},true),"selection");
+  assert.equal(screenFor({state:"done"},true),"results");
+  // Only cutting the part has the short screen. Everything after it is followed on the long one.
+  assert.equal(converting({state:"running",stage:"prepare"}),false);
+  for (const stage of ["track","convert","preview"]) assert.equal(converting({state:"queued",stage}),true);
+  assert.equal(converting({state:"done",stage:"convert"}),false);
+  assert.equal(converting(null),false);
 });
 
 test("a part is at most 20 seconds and 600 frames, and as long as the video allows", () => {
@@ -111,6 +66,36 @@ test("both ends of a part are on frames of the video", () => {
     }
   }
   assert.equal(onFrame({seconds:2.301,source_rate:"30"},9),2.301);        // the last picture ends with the video
+});
+
+test("the shown count follows the exact source rate, not rounded seconds", () => {
+  const count = (source_rate, seconds, half) => framesIn({source_rate},0,seconds,half);
+  assert.equal(count("60",2.666667),160);
+  assert.equal(count("60",3.016667),181);
+  assert.equal(count("30000/1001",20),599);
+  assert.equal(count("30000/1001",3.236567),97);
+  assert.equal(count("25",2.75),69);
+  // 10.01 to 30.01 is 20.000000000000004 in floating point.
+  assert.equal(framesIn({source_rate:"30"},10.01,30.01),600);
+  assert.equal(framesIn({source_rate:"60"},286 / 60,456 / 60),170);
+  // A video with each frame twice is cut with every second one.
+  assert.deepEqual([4.2,4.216667].map(seconds => count("60",seconds,true)),[126,127]);
+});
+
+test("a shorter part keeps out the frame where following stopped", () => {
+  const job = {range:{start:7,end:12},seconds:30,source_rate:"30",frames:150,fps:30};
+  assert.deepEqual(shorterRange(job),{start:7,end:9.5});                       // half, when no frame is known
+  assert.deepEqual(shorterRange({...job,issue:{frame:12}}),{start:7,end:7.4});
+  const later = shorterRange({...job,issue:{frame:0}});                        // the first one: the part starts after it
+  assert.ok(Math.abs(later.start - 7 - 1 / 30) < 1e-9 && later.end === 12);
+  for (const source_rate of ["24","30000/1001","30","60"]) {
+    const [num,den = 1] = source_rate.split("/").map(Number), fps = num / den, frames = Math.floor(5 * fps);
+    for (let frame = 1; frame < frames; frame++) {
+      const cut = shorterRange({range:{start:.1,end:5.1},seconds:9,source_rate,frames,fps,issue:{frame}});
+      const left = framesIn({source_rate},cut.start,cut.end);
+      assert.ok(left <= frame && left >= frame - 1, `${source_rate} fps, frame ${frame}: ${left}`);
+    }
+  }
 });
 
 test("parts that differ by less than half a frame are the same", () => {
@@ -303,14 +288,6 @@ test("the large picture shows the frame being worked on", () => {
   assert.deepEqual(picture(later,{places,people:[]}).people.map(person => person.n),[2]);
 });
 
-test("a step and its person have words in every language", () => {
-  const all = ["look","open_track","follow","recheck","crop","joints","open_body","pose","smooth","export","preview","stage","packing"];
-  const keys = [...all.map(key => "doing_" + key),"doing_look_people","doing_follow_people",...PERSON.map(key => "short_" + key),
-    ...["following","posing","smoothing","making","drawing","gathering","staging","packing"].map(key => "part_" + key),
-    ...["smoothing","making","drawing","staging","packing"].map(key => "tail_" + key)];
-  for (const code of languages) for (const key of keys) assert.ok(words[code][key]?.trim(),code + " " + key);
-});
-
 test("the picker fits the displayed video inside the letterbox", () => {
   assert.deepEqual(fit(390,260,1920,1080),[390,219.375]);
   assert.deepEqual(fit(1200,640,1080,1920),[360,640]);
@@ -332,27 +309,15 @@ test("download eligibility is specific to a verified file", () => {
   assert(!canSave({...job,state:"running"},"motion"));
 });
 
-test("fractional scene boundaries retain the exact frame count", () => {
-  const start = 286/60, end = 456/60;
-  const job = {range:{start,end},seconds:1197/60,source_rate:"60"};
-  const selection = rangeInfo(job,String(start),String(end));
-  assert.equal(selection.changed,false);
-  assert.equal(selection.frames,170);
-  assert.equal(selection.valid,true);
-  assert.equal(rangeInfo(job,0,601/60).valid,false);
-});
-
-test("all languages include the same scene, memory and warning tokens", async () => {
-  const keys = ["scene","scenes","manual","fullRange","measure","risk","trial","measureError",
-                "stageMemory","slow","review_floor","review_turn","shorter","bounds"];
+test("all languages include the same scene, memory and warning tokens", () => {
+  const keys = ["sceneNumber","scenes","measure","risk","trial","measureError","slow","review_floor","review_turn","shorter"];
   const tokens = strings => keys.map(key => {
     assert.ok(strings[key]?.trim(),key);
     return (strings[key].match(/\{\w+\}/g) || []).sort();
   });
   let reference;
-  for (const code of ["en","ko","ja","zh-Hant"]) {
-    const file = new URL("../web/locales/" + code + ".json",import.meta.url);
-    const list = tokens(JSON.parse(await readFile(file,"utf8")));
+  for (const code of languages) {
+    const list = tokens(words[code]);
     reference ??= list;
     assert.deepEqual(list,reference);
   }
@@ -430,16 +395,20 @@ test("space for several people adds the smaller per-person need", () => {
   assert.equal(groupShort(null, 3), false);
 });
 
-test("group progress, files, warnings and download names", () => {
+test("a step and its person have words in every language", () => {
+  const all = ["look","open_track","follow","recheck","crop","joints","open_body","pose","smooth","export","preview","stage","packing"];
+  const keys = [...all.map(key => "doing_" + key),"doing_look_people","doing_follow_people",...PERSON.map(key => "short_" + key),
+    ...["following","posing","smoothing","making","drawing","gathering","staging","packing"].map(key => "part_" + key),
+    ...["smoothing","making","drawing","staging","packing"].map(key => "tail_" + key)];
+  for (const code of languages) for (const key of keys) assert.ok(words[code][key]?.trim(),code + " " + key);
+});
+
+test("warnings and download names of several people", () => {
   assert.equal(groupOf({group:{count:1}}), null);
   assert.equal(groupOf({group:null}), null);
-  const group = {count:3, step:"persons", warnings:[{kind:"swap", person:2, start:1, end:4}, {kind:"filled", person:3, start:5, end:6}]};
+  const group = {count:3, warnings:[{kind:"swap", person:2, start:1, end:4}, {kind:"filled", person:3, start:5, end:6}]};
   assert.equal(groupOf({group}), group);
-  assert.equal(groupStep(group), 1);
-  assert.equal(groupStep({step:"people"}), 0);
-  assert.equal(groupStep({step:"done"}), 4);
   assert.deepEqual(personWarnings(group, 2).map(row => row.kind), ["swap"]);
-  assert.deepEqual(personFiles({files:["p1-motion", "p1-contacts", "p2-inplace", "all"]}, 1), ["p1-motion", "p1-contacts"]);
   assert.equal(savedName("attachment; filename=\"_motion.fbx\"; filename*=UTF-8''%EA%B3%B5%EC%9B%90%20(1)_motion.fbx"),
     "공원 (1)_motion.fbx");
   assert.equal(savedName(null), "");
@@ -452,21 +421,17 @@ test("a group job with some failed people still opens the results, and none done
   assert(canSave(job, "all") && canSave(job, "p1-motion") && !canSave(job, "p2-motion"));
 });
 
-test("people strings share tokens in every language", async () => {
+test("people strings share tokens in every language", () => {
   const keys = ["pickedPeople", "peopleSet", "convertPeople", "removePerson", "findDone", "groupSpace", "groupLowSpace",
-    "groupProgress", "groupFinding", "personRun", "personFailed", "personFailAlert", "personTag", "personFrame",
+    "doing_stage", "peopleCount", "personRun", "personFailed", "personFailAlert", "personTag", "personFrame",
     "groupPartial", "groupPartialHelp", "stageTag", "peopleWarn", "downloadStage", "retryFailed"];
-  const all = {};
-  for (const code of ["ko", "en", "ja", "zh-Hant"]) {
-    all[code] = JSON.parse(await readFile(new URL("../web/locales/" + code + ".json", import.meta.url), "utf8"));
-  }
   for (const key of keys) {
-    const tokens = code => (all[code][key].match(/\{\w+\}/g) || []).sort();
+    const tokens = code => (words[code][key].match(/\{\w+\}/g) || []).sort();
     for (const code of ["en", "ja", "zh-Hant"]) assert.deepEqual(tokens(code), tokens("ko"), key + " " + code);
     assert.ok(tokens("ko").length > 0, key);
   }
-  for (const code of Object.keys(all)) {
-    for (const key of ["peopleMax", "rangeHelp"]) assert.match(all[code][key], /9/, key + " " + code);
+  for (const code of languages) {
+    for (const key of ["peopleMax", "rangeHelp"]) assert.match(words[code][key], /9/, key + " " + code);
   }
 });
 
@@ -487,24 +452,22 @@ test("a conversion of spots without a person says which ones", () => {
     {frame:0, points:[[.2,.5],[.6,.5]], unfound:[2]});
 });
 
-test("the question about an empty spot and its warning are written in every language", async () => {
-  for (const code of ["ko", "en", "ja", "zh-Hant"]) {
-    const words = JSON.parse(await readFile(new URL("../web/locales/" + code + ".json", import.meta.url), "utf8"));
+test("the question about an empty spot and its warning are written in every language", () => {
+  for (const code of languages) {
     for (const key of ["askNobody", "askNobodyPeople", "pickAgain", "convertAnyway", "unfoundResult",
-      "unfoundResultPeople", "listSeparator", "connect"]) assert.ok(words[key], code + " " + key);
-    for (const key of ["askNobodyPeople", "unfoundResultPeople"]) assert.match(words[key], /\{list\}/, code + " " + key);
+      "unfoundResultPeople", "listSeparator", "connect"]) assert.ok(words[code][key], code + " " + key);
+    for (const key of ["askNobodyPeople", "unfoundResultPeople"]) assert.match(words[code][key], /\{list\}/, code + " " + key);
   }
 });
 
-test("running out of GPU memory is answered with closing other apps, not with a shorter clip", async () => {
+test("running out of GPU memory is answered with closing other apps, not with a shorter clip", () => {
   // The pose step takes the same memory however short the clip is.
-  const words = {ko:[/닫/, /구간|짧/], en:[/close/i, /short|clip|range/i], ja:[/閉じ/, /区間|範囲|短/],
+  const said = {ko:[/닫/, /구간|짧/], en:[/close/i, /short|clip|range/i], ja:[/閉じ/, /区間|範囲|短/],
     "zh-Hant":[/關閉/, /片段|範圍|縮短/]};
-  for (const [code, [close, shorten]] of Object.entries(words)) {
-    const copy = JSON.parse(await readFile(new URL("../web/locales/" + code + ".json", import.meta.url), "utf8"));
+  for (const [code, [close, shorten]] of Object.entries(said)) {
     for (const key of ["memoryError", "slow"]) {
-      assert.match(copy[key], close, code + " " + key);
-      assert.doesNotMatch(copy[key], shorten, code + " " + key);
+      assert.match(words[code][key], close, code + " " + key);
+      assert.doesNotMatch(words[code][key], shorten, code + " " + key);
     }
   }
 });

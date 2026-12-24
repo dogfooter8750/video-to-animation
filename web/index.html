@@ -21,6 +21,7 @@
         <small id="brand-en" lang="en">Video to Animation</small>
       </button>
       <span id="summary"></span>
+      <button class="small" id="running" type="button" hidden><span id="running-words"></span><span id="running-short"></span></button>
       <div class="tools">
         <button class="small ghost" id="system" data-label="state">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20v13H2zM12 17v4m-5 0h10"/></svg>
@@ -69,6 +70,65 @@
           </div>
         </article>
       </section>
+      <section class="view v-r1" id="range" aria-labelledby="range-title" hidden>
+        <h1 class="unseen" id="range-title" data-t="rangeTitle"></h1>
+        <div class="stage">
+          <video id="whole" playsinline muted preload="auto" disablepictureinpicture hidden></video>
+          <canvas id="whole-strip" aria-hidden="true"></canvas>
+          <span class="tag" data-t="chosenPart"></span>
+          <span class="making" id="whole-note" role="status" data-t="makingCopy" hidden></span>
+        </div>
+        <div class="tline">
+          <div class="thin" id="thin" aria-hidden="true" hidden><b id="thin-view"></b><i id="thin-part"></i><u id="thin-now"></u></div>
+          <div class="marks" id="scene-marks" role="group" data-label="scenes" hidden></div>
+          <div class="track" id="track">
+            <canvas id="strip" aria-hidden="true"></canvas>
+            <div class="dim" id="dim-before"></div><div class="dim" id="dim-after"></div><div class="sel" id="range-part"></div>
+            <button class="hand l" id="range-start" type="button" role="slider" data-label="moveStart"></button>
+            <button class="hand r" id="range-end" type="button" role="slider" data-label="moveEnd"></button>
+            <i class="head" id="range-now"></i>
+          </div>
+          <div class="ruler" id="ruler" aria-hidden="true"></div>
+        </div>
+        <div class="r-foot">
+          <div class="sum"><strong id="range-times"></strong><p id="range-about"></p></div>
+          <div class="acts">
+            <button class="small" id="range-play" type="button"></button>
+            <button class="small" id="range-back" type="button" data-t="prevFrame"></button>
+            <button class="small" id="range-on" type="button" data-t="nextFrame"></button>
+            <button class="primary" id="choose-people" type="button" data-t="choosePeople"></button>
+          </div>
+        </div>
+      </section>
+      <section class="view v-d" id="waiting" aria-labelledby="waiting-title" hidden>
+        <h1 class="unseen" id="waiting-title" tabindex="-1" data-t="convert"></h1>
+        <div class="stage">
+          <canvas id="now-picture" aria-hidden="true"></canvas>
+          <video id="outcome" playsinline muted loop disablepictureinpicture hidden></video>
+          <span class="tag" id="now-tag"></span>
+        </div>
+        <div class="film">
+          <ol class="who" id="who" aria-hidden="true" hidden></ol>
+          <div class="reel"><canvas id="film" aria-hidden="true"></canvas><ol class="why" id="failures" aria-hidden="true" hidden></ol></div>
+          <ol class="tail" id="tail" aria-hidden="true"></ol>
+        </div>
+        <div class="d-foot">
+          <p class="d-num" id="percent" role="progressbar" aria-labelledby="waiting-title" aria-valuemin="0" aria-valuemax="100"><b id="percent-number"></b><i>%</i></p>
+          <div class="d-say">
+            <strong id="time-left"></strong>
+            <p><span id="doing" role="status"></span> <em class="count" id="frame-count"></em></p>
+            <small><span id="ends"></span><span class="sep" id="spent"></span></small>
+            <small class="more" id="slow" role="status" data-t="slow" hidden></small>
+            <small class="more" id="bell-blocked" role="status" data-t="bellBlocked" hidden></small>
+            <small class="more" id="people-alert" role="alert" hidden><span class="unseen" id="people-alert-list"></span><span data-t="personFailKeep"></span></small>
+          </div>
+          <div class="acts">
+            <button class="small ghost bell" id="bell" type="button" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 16 6 10m4 11h4"/></svg><span id="bell-text"></span></button>
+            <button class="small" id="stop" type="button" data-t="stop"></button>
+            <button class="small primary" id="look" type="button" data-t="seeResult" hidden></button>
+          </div>
+        </div>
+      </section>
       <section id="workspace" hidden>
         <div id="visual">
           <div id="screen">
@@ -99,19 +159,12 @@
         </div>
         <div class="mix">
           <div class="headline" tabindex="-1" id="headline">
-            <h1 id="title"></h1><p id="hint"></p>
+            <h1 id="title"></h1>
+            <div class="row" id="chosen" hidden><span id="chosen-range"></span><button class="small" id="change-range" data-t="changeRange"></button></div>
+            <small id="halved" hidden></small>
+            <p id="hint"></p>
           </div>
           <div id="selection" class="control" hidden>
-            <label class="row" id="scene-row" hidden>
-              <span data-t="scenes"></span><select id="scenes" data-label="scenes"></select>
-            </label>
-            <div class="row range">
-              <b data-t="range"></b><output id="count"></output>
-              <label><span data-t="startTime"></span><input id="from" type="number" min="0" step="0.01"></label>
-              <label><span data-t="endTime"></span><input id="to" type="number" min="0" step="0.01"></label>
-              <button class="small" id="cut" data-t="apply" hidden></button>
-            </div>
-            <small id="bounds"></small>
             <div class="row" id="space-row" hidden>
               <small id="space" role="status"></small>
               <button class="small" id="space-check" data-t="recheck"></button>
@@ -131,6 +184,7 @@
               <span id="picked" role="status"></span>
               <button id="undo" class="ghost small" data-t="undo"></button>
               <button id="exclude" aria-pressed="false" data-t="exclude"></button>
+              <small id="estimate"></small>
               <button id="convert" class="primary" data-t="next"></button>
             </div>
             <div id="ask" hidden>
@@ -154,14 +208,9 @@
           <div id="progress" class="control" hidden>
             <div class="row status">
               <b id="phase"></b><output id="amount"></output><progress id="meter"></progress>
-              <button id="stop" data-t="stop"></button>
+              <button id="stop-cutting" data-t="stop"></button>
             </div>
-            <small id="usage" role="status" hidden></small>
-            <small id="slow" class="alert" role="alert" data-t="slow" hidden></small>
-            <div class="alert" id="people-alert" role="alert" hidden></div>
-            <ol id="people-list" class="people" hidden></ol>
             <small data-t="stopInfo" id="stop-info"></small>
-            <ol id="phases"></ol>
           </div>
           <div id="recover" class="control" hidden>
             <div class="alert" id="issue" hidden></div>
@@ -221,7 +270,7 @@
       <button id="new"><b></b><span data-t="first"></span></button>
       <button id="range-step"><b></b><span data-t="adjust"></span></button>
       <button id="person-step"><b></b><span data-t="person"></span></button>
-      <button id="convert-step"><b></b><span data-t="convert"></span></button>
+      <button id="convert-step"><b></b><span id="convert-label"></span></button>
       <button id="result-step"><b></b><span data-t="result"></span></button>
     </nav>
   </div>

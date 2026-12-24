@@ -45,8 +45,10 @@ def workflow(browser, app, movie, root):
     page.goto(url)
     start = time.monotonic()
     page.set_input_files("#file", movie)
+    page.wait_for_selector("#range:visible")
+    assert [float(page.get_attribute(hand, "aria-valuenow")) for hand in ("#range-start", "#range-end")] == [0, 3]
+    page.click("#choose-people")
     page.wait_for_selector("#target:visible")
-    assert float(page.input_value("#from")) == 0 and float(page.input_value("#to")) == 3
     assert page.locator("#seek").get_attribute("max") == "89"
     target = page.locator("#target")
     box = target.bounding_box()
@@ -54,14 +56,16 @@ def workflow(browser, app, movie, root):
     assert page.locator("#pins .pin").count() == 1
     selected = time.monotonic()
     page.click("#convert")
-    page.wait_for_selector("#progress:visible")
+    page.wait_for_selector("#waiting:visible")
     (folder,) = [p for p in app.sessions.jobs.iterdir() if p.is_dir()]
     print("Selected", read(folder, "session.json")["selection"], round(selected - start, 3), flush=True)
-    page.wait_for_selector("#kind:enabled:visible, #recover:visible", timeout=7_200_000)
+    page.wait_for_selector("#look:visible, #recover:visible", timeout=7_200_000)
     session = read(folder, "session.json")
     print("Conversion", session["state"], round(time.monotonic() - selected, 3), flush=True)
     print(read(folder, "timings.json")["stages"], flush=True)
     assert session["state"] == "done", session.get("error")
+    page.click("#look")
+    page.wait_for_selector("#kind:enabled:visible")
     report = read(folder, "verified.json")
     assert len(report["error_mm"]) == 2 and max(report["error_mm"]) <= 1
     assert page.locator("#right-tag").is_visible()

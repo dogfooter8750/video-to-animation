@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ from unittest.mock import patch
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from motion import names, paths, server, sessions, transfer
+from motion import names, paths, server, sessions, shapes, steps, transfer
 from motion.models import atomic_json, digest
 from motion.tool_paths import find_media_tool
 from test_sessions import FakeBackend
@@ -65,6 +66,7 @@ class ScreenBackend(FakeBackend):
                 raise sessions.TrackingIssue("occluded", 12)
             if self.nobody:
                 raise sessions.TrackingIssue("nobody", 0)
+            self.follow(folder, progress)
         super().process(stage, folder, run, selection, progress, cancel)
         if stage == "convert" and not cancel.is_set():
             # Distinct test patterns for the two comparison panels and the optional side view.
@@ -91,6 +93,22 @@ class ScreenBackend(FakeBackend):
             report.update(preview="rendered", side=digest(folder / "side.mp4"))
             atomic_json(folder / "verified.json", report)
             progress(2, 2, "preview")
+
+    def follow(self, folder, progress):
+        """The first half of what a real worker says while it follows someone."""
+        frames = sessions.read(folder, "clip.json")["frames"]
+        (folder / shapes.FILE).write_bytes(b"")
+        for i, at in enumerate(shapes.places(frames)[:shapes.PLACES // 2], 1):
+            shapes.add(folder, "outline", at, [body(at / frames)])
+            now = {"frame": at, "people": [{"outline": body(at / frames)}]}
+            progress(at + 1, frames, step="follow", now=now, film=i)
+
+
+def body(x):
+    """The outline of someone who walks through the picture, from the left at 0 to the right at 1."""
+    x = .15 + .7 * x
+    shape = (-.05, .2), (.05, .2), (.09, .45), (.05, .85), (-.05, .85), (-.09, .45)
+    return [[round(x + dx, 4), y] for dx, y in shape]
 
 
 @contextmanager
@@ -140,7 +158,8 @@ def layout(page, panel):
     wait(page, panel)
     problems = page.evaluate("""() => {
       const tooWide = document.documentElement.scrollWidth > innerWidth;
-      const controls = [...document.querySelectorAll('button, .mix, .control, .top, .deck, .start-box, .tag, .alert')];
+      const controls = [...document.querySelectorAll(
+        'button:not(.hand),.mix,.control,.top,.deck,.start-box,.tag,.alert,.sum,.d-say,.acts,.film,.why span')];
       const errors = controls.filter(el=>el.clientWidth && (el.scrollWidth>el.clientWidth+2 ||
         el.scrollHeight>el.clientHeight+2 || el.getBoundingClientRect().right>innerWidth+1));
       const visible = document.body.innerText;
@@ -160,6 +179,11 @@ def open_page(browser, url, width, browser_lang):
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("request", lambda req: errors.append("external request") if not req.url.startswith((url,"blob:"+url)) else None)
     page.on("console", lambda m: errors.append(m.text[:100]) if "Content Security Policy" in m.text else None)
+    # A conversion that another check has left behind would be opened in place of the first screen.
+    end = time.monotonic() + 10
+    while time.monotonic() < end and any(job["state"] in ("queued", "running", "canceling")
+                                         for job in context.request.get(url + "api/jobs").json()["jobs"]):
+        page.wait_for_timeout(50)
     page.goto(url)
     layout(page, "#opening")
     elapsed = page.evaluate("performance.now()")
@@ -221,8 +245,22 @@ def workflow(browser, url, movie, backend, width):
             tab(page, "#link")
             page.keyboard.insert_text("https://example.org/movie")
             press(page, "#fetchLink")
+        wait(page, "#range")
+        expect(page.locator("#range-start")).to_be_focused()
+        assert part(page) == (0, 5)
+        all_languages(page, "#range")
+        # The arrow keys move a handle by one frame, with Shift by ten.
+        press(page, "#range-start", "Shift+ArrowRight")
+        page.keyboard.press("ArrowRight")
+        assert part(page) == (.37, 5)
+        page.keyboard.press("Home")
+        press(page, "#range-end", "ArrowLeft")
+        assert part(page) == (0, 4.97)
+        assert page.get_attribute("#range-end", "aria-valuetext") == ("4.97초" if width > 700 else "4.97 s")
+        expect(page.locator("#range-about")).to_contain_text("149")
+        page.keyboard.press("ArrowRight")
+        press(page, "#choose-people")
         wait(page, "#target")
-        assert page.input_value("#to") == "5"
         assert not page.locator("#advanced").evaluate("el=>el.open")
         count = 14 if width > 700 else 7
         expect(page.locator("#frames canvas")).to_have_count(count)
@@ -245,8 +283,9 @@ def workflow(browser, url, movie, backend, width):
         assert backend.entered.wait(5)
         wait(page, "#stop:enabled")
         assert backend.points[-1] == {"frame": 0, "point": [.6, .5], "exclude": [[.59, .5]]}
-        expect(page.locator("#meter")).to_have_js_property("value", 1)
-        all_languages(page, "#progress")
+        expect(page.locator("#frame-count")).to_have_text("74 / 150장" if width > 700 else "74 / 150 frames")
+        picture(page)
+        all_languages(page, "#waiting")
         press(page, "#stop")
         wait(page, "#resume:enabled")
         backend.hold.clear()
@@ -264,14 +303,18 @@ def workflow(browser, url, movie, backend, width):
             wait(page, "#issue")
             assert backend.points[-1]["frame"] == 12
         press(page, "#shorten")
-        wait(page, "#cut:enabled")
-        expect(page.locator("#to")).to_be_focused()
-        assert float(page.input_value("#to")) == .4
-        press(page, "#cut")
+        wait(page, "#range")
+        expect(page.locator("#range-end")).to_be_focused()
+        assert part(page) == (0, .4)
+        press(page, "#choose-people")
         wait(page, "#target")
         assert page.locator("#seek").get_attribute("max") == "11"
         press(page, "#target")
         press(page, "#convert")
+        wait(page, "#look:enabled")
+        expect(page.locator("#look")).to_be_focused()
+        all_languages(page, "#waiting")
+        press(page, "#look")
         wait(page, "#kind:enabled")
         assert page.locator("#right-tag").is_visible()
         assert page.locator("#warning").is_enabled()
@@ -280,8 +323,10 @@ def workflow(browser, url, movie, backend, width):
         assert page.locator("#side").is_hidden()
         press(page, "#review-count")
         wait(page, "#review-list button")
-        assert page.locator("#review-list button").count() == 2
-        press(page, "#review-list button:first-child")
+        rows = page.locator("#review-list button")
+        assert rows.count() == 2
+        expect(rows.first).to_contain_text("영상 전체" if width > 700 else "The whole video")
+        press(page, "#review-list button:last-child")
         assert page.input_value("#seek") == "5"
         all_languages(page, "#results")
         press(page, "#review-count")
@@ -354,9 +399,30 @@ def workflow(browser, url, movie, backend, width):
 
 
 def pick_file(page, movie):
+    """Open a video and keep the part that is chosen at first."""
     page.set_input_files("#file", str(movie))
+    wait(page, "#range")
+    page.click("#choose-people")
     wait(page, "#target")
     expect(page.locator("#target")).to_be_focused()
+
+
+def part(page):
+    """The seconds between the two handles."""
+    return tuple(float(page.get_attribute(hand, "aria-valuenow")) for hand in ("#range-start", "#range-end"))
+
+
+def results(page, timeout=None):
+    """A conversion that ends in front of someone says so first, and its button leads to the results."""
+    page.locator("#look:enabled").wait_for(state="visible", timeout=timeout)
+    page.click("#look")
+    wait(page, "#kind:enabled")
+
+
+def picture(page, canvas="#now-picture"):
+    """Wait until there is a picture in the middle of a canvas."""
+    page.wait_for_function("""q => { const c = document.querySelector(q); return c.clientWidth > 0 && c.width > 0 &&
+        c.getContext('2d').getImageData(c.width >> 1,c.height >> 1,1,1).data[3] === 255; }""", arg=canvas)
 
 
 def check_late(browser, url, movie):
@@ -365,10 +431,11 @@ def check_late(browser, url, movie):
     ffmpeg("-itsoffset", "1.1", "-i", str(movie), "-f", "lavfi", "-i", "sine=d=7", "-map", "0:v", "-map", "1:a",
            "-c:v", "copy", "-c:a", "aac", str(late))
     context, page, errors, _ = open_page(browser, url, 390, "ko-KR")
-    pick_file(page, late)
-    start, end = (float(page.locator(box).input_value()) for box in ("#from", "#to"))
+    page.set_input_files("#file", str(late))
+    wait(page, "#range")
+    start, end = part(page)
     assert 1.1 <= start < 1.2 and abs(end - start - 5) < .001, (start, end)
-    layout(page, "#selection")
+    layout(page, "#range")
     assert not errors, errors
     context.close()
     print("A picture that starts after its sound", flush=True)
@@ -408,7 +475,7 @@ def check_space(browser, url, movie, free, width):
         expect(page.locator("#recheck")).to_be_hidden()
         expect(page.locator("#resume")).to_be_enabled()
         page.click("#resume")
-        wait(page, "#kind:enabled")
+        results(page)
         assert not errors, errors
         print("Space measured per range and again", width, flush=True)
     finally:
@@ -450,19 +517,21 @@ def check_waiting(browser, url, movie, backend, app):
             expect(page.locator("#resume")).to_be_enabled()
             expect(page.locator("#resume")).to_have_text("다시 시작")
             calls = len(backend.calls)
+            backend.entered.clear()
             page.click("#resume")
             wait(page, "#stop:enabled")
+            assert backend.entered.wait(9)        # the button is there while the job still waits for its turn
             assert backend.calls[calls:] == ["track"]
 
-            # A job finishing behind the open history list locks its rows too.
+            # A job that finishes behind the open history list says so there, and leaves the keyboard in the list.
             page.click("#recent")
             row = page.locator("#jobs .row button:first-child").first
             expect(row).to_be_enabled()
-            gate.clear()
+            row.focus()
             backend.hold.clear()
-            expect(row).to_be_disabled()
-            gate.set()
+            expect(page.locator("#look")).to_be_visible()
             expect(row).to_be_enabled()
+            expect(row).to_be_focused()
             page.keyboard.press("Escape")
 
             # While a history entry is still loading, the start buttons wait.
@@ -515,12 +584,69 @@ def check_status_reads(browser, url, movie, backend, app):
             expect(page.locator("#error")).to_be_hidden()
             failures[0] = 16
             expect(page.locator("#error")).to_have_text("진행 상황을 불러오지 못했어요. 자동으로 다시 확인하고 있어요.")
-            layout(page, "#progress")
+            layout(page, "#waiting")
             expect(page.locator("#error")).to_be_hidden()
             assert failures[0] == 0
             backend.hold.clear()
-            wait(page, "#kind:enabled")
+            results(page)
         print("A failed status read is retried without a false error", flush=True)
+    finally:
+        backend.hold.clear()
+        context.close()
+
+
+def check_hang(browser, url, movie, backend, app):
+    """Opening a file can take many seconds, as while Windows tidies the disk. The conversion goes on, so the page must not
+    say that the app has stopped. Its clock goes on as well, and the requests do not pile up."""
+    context, page, errors, _ = open_page(browser, url, 390, "ko-KR")
+    waiting, most, others, lost = set(), [0], [], [0]
+
+    def asked(request):
+        if re.search(r"/api/jobs/[0-9a-f]{32}$", request.url):
+            waiting.add(request)
+            most[0] = max(most[0], len(waiting))
+
+    def lose(route):
+        if not lost[0]:
+            return route.continue_()
+        lost[0] -= 1
+        route.abort("connectionrefused")
+
+    def spent():
+        minutes, seconds = re.fullmatch(r"지금까지 (?:(\d+)분 ?)?(?:(\d+)초)?", page.locator("#spent").inner_text()).groups()
+        return 60 * int(minutes or 0) + int(seconds or 0)
+
+    page.on("request", asked)
+    for event in ("requestfinished", "requestfailed"):
+        page.on(event, lambda request: waiting.discard(request))
+    try:
+        backend.hold.set()
+        pick_file(page, movie)
+        page.click("#target")
+        page.click("#convert")
+        expect(page.locator("#spent")).to_contain_text("초")
+        page.evaluate("""() => { const el = document.getElementById("error"); window.told = [];
+            new MutationObserver(() => told.push(el.textContent)).observe(el,{childList:true, characterData:true, subtree:true}); }""")
+        with app.sessions.lock:                       # held by a request that waits for the disk
+            app.next_cleanup = 0                      # and it is time to look for old uploads
+            others += [socket.create_connection(app.server_address, timeout=9) for _ in range(4)]        # another tab
+            before, at = spent(), time.monotonic()
+            page.wait_for_timeout(9000)
+            assert abs(spent() - before - (time.monotonic() - at)) <= 2
+        for peer in others:
+            peer.close()
+        assert most[0] <= 2, most
+        page.wait_for_timeout(600)
+        # Nor does a single read that gets no answer say anything.
+        page.route(re.compile(r"/api/jobs/[0-9a-f]{32}$|/status\.json$"), lose)
+        with page.expect_event("requestfailed", lambda request: request.url.endswith("/status.json")):
+            lost[0] = 2                               # the job, and then whether the app is there at all
+        page.wait_for_timeout(600)
+        assert page.evaluate("told") == []
+        layout(page, "#waiting")
+        backend.hold.clear()
+        results(page)
+        print("A disk that hangs for a while", flush=True)
     finally:
         backend.hold.clear()
         context.close()
@@ -536,6 +662,8 @@ def check_tabs(browser, url, movie, backend):
         first.click("#target")
         second = context.new_page()
         second.goto(first.url)                        # the address names the job
+        wait(second, "#range")
+        second.click("#choose-people")
         wait(second, "#target")
         second.click("#target")
         first.click("#convert")
@@ -546,20 +674,25 @@ def check_tabs(browser, url, movie, backend):
             expect(second.locator("#pins .pin")).to_have_count(1)
         layout(second, "#selection")
         backend.hold.clear()
-        wait(first, "#kind:enabled")
+        results(first)
         second.click("#convert")
-        wait(second, "#kind:enabled")
+        results(second)
         expect(second.locator("#error")).to_be_hidden()
 
         second.click("#person-step")
         second.click("#target")
         expect(second.locator("#pins .pin")).to_have_count(1)
         first.click("#range-step")
-        first.fill("#to", "3")
-        first.press("#to", "Tab")
+        for _ in range(6):
+            first.press("#range-end", "Shift+ArrowLeft")
         with patch.object(sessions, "prepare", lambda root, opts, limits, cancel: cancel.wait(40)):
-            first.click("#cut")
-            first.click("#stop")
+            first.click("#choose-people")
+            wait(first, "#stop-cutting:enabled")      # cutting a part has the short screen, with the words it always had
+            expect(first.locator("#title")).to_have_text("영상을 확인하고 있어요.")
+            expect(first.locator("#hint")).to_have_text("이 창을 닫아도 프로그램을 켜 두면 작업이 계속돼요.")
+            expect(first.locator("#waiting")).to_be_hidden()
+            layout(first, "#progress")
+            first.click("#stop-cutting")
             wait(first, "#resume:enabled")
         second.click("#find")
         wait(second, "#resume:enabled")
@@ -569,8 +702,10 @@ def check_tabs(browser, url, movie, backend):
         assert second.locator("#video").get_attribute("src") is None
         expect(second.locator("#target")).to_be_hidden()
         second.click("#resume")
+        wait(second, "#range")
+        assert part(second) == (0, 3)
+        second.click("#choose-people")
         wait(second, "#target")
-        expect(second.locator("#to")).to_have_value("3")
         expect(second.locator("#pins .pin")).to_have_count(0)
         print("The same video in two tabs", flush=True)
     finally:
@@ -602,6 +737,8 @@ def check_drop(browser, url, movie):
     encoded = base64.b64encode(movie.read_bytes()).decode("ascii")
     # Anywhere on the first screen takes the file, not only the dashed box.
     assert page.evaluate(DROP, [encoded, "footer"])
+    wait(page, "#range")
+    page.click("#choose-people")
     wait(page, "#target")
     page.click("#target")
     wait(page, "#unavailable")
@@ -623,7 +760,7 @@ def check_drop(browser, url, movie):
     page.click("#home")
     wait(page, "#drop")
     assert page.evaluate(DROP, [encoded, "#drop"])
-    wait(page, "#target")
+    wait(page, "#range")
     assert not errors, errors
     context.close()
     print("Drop, pointer selection and missing backend", flush=True)
@@ -692,8 +829,8 @@ def check_copy(browser, url, movie, app):
             expect(note).to_have_text(copying)
             expect(note).to_have_text(checking)
             expect(cancel).to_be_hidden()
-            expect(page.locator("#target")).to_be_hidden()
-            wait(page, "#target")
+            expect(page.locator("#range")).to_be_hidden()
+            wait(page, "#range")
         expect(cancel).to_be_hidden()
         assert sent and all(h.get("x-vta-request") == "1" and h.get("content-type") == "application/octet-stream"
                             for h in sent)
@@ -707,7 +844,7 @@ def check_copy(browser, url, movie, app):
             new MutationObserver(() => window.said.push(note.textContent)).observe(note, {childList: true});
         }""")
         started(movie)
-        wait(page, "#target")
+        wait(page, "#range")
         said = page.evaluate("window.said")
         assert not [text for text in said if "복사" in text], said
 
@@ -745,6 +882,17 @@ def check_copy(browser, url, movie, app):
         context.close()
 
 
+# The strongest colour of a part of the film, 0 for grey: between two heights in shares, a little inside both sides.
+COLOURS = """([top, bottom, left = 0, right = 1]) => { const c = document.getElementById('film'), {width, height} = c;
+    const x = Math.floor(width * left) + 3, y = Math.floor(height * top) + 3;
+    const w = Math.floor(width * (right - left)) - 6, h = Math.floor(height * (bottom - top)) - 6;
+    const {data} = c.getContext('2d').getImageData(x,y,w,h); let most = 0;
+    for (let i = 0; i < data.length; i += 4) most = Math.max(most,Math.max(data[i],data[i+1],data[i+2]) -
+        Math.min(data[i],data[i+1],data[i+2]));
+    return most; }"""
+COLOURFUL = f"at => ({COLOURS})(at) > 40"
+GREY = f"at => ({COLOURS})(at) < 8"
+
 GIB = 1024 ** 3
 POINTS = [[.2, .5], [.5, .5], [.8, .5]]
 WARNINGS = [{"kind": "swap", "person": 1, "start": 1, "end": 4}, {"kind": "filled", "person": 3, "start": 5, "end": 8}]
@@ -762,6 +910,24 @@ def crowd(states=("done", "running", "waiting"), step="persons", current=2, warn
             "people": people, "warnings": list(warnings), "failed": [p["n"] for p in people if p["state"] == "failed"]}
 
 
+def crowd_progress(step, person=None, done=0, failed=()):
+    """The `progress` of three people while one step of them runs, worked out as the server does."""
+    rows, now = steps.plan(69, people=[1, 2, 3], count=3), 0
+    for row in rows:
+        frames = 69 * steps.KINDS[row["key"]].per if steps.KINDS[row["key"]].counted else 0
+        here = (row["key"], row.get("person")) == (step, person)
+        steps.note(rows, row["key"], now, person=row.get("person"), done=done if here else frames, total=frames)
+        if here:
+            break
+        now += row["expected"]
+    for n in failed:
+        steps.drop(rows, n, now)
+    shown = steps.show({"state": "running", "steps": rows, "began": 0, "known": True}, now + 5)
+    seen = [{"n": n, "outline": body(n / 4)} for n in (1, 2, 3) if n == (person or n)]
+    return {**shown, "now": {"frame": max(0, done - 1), "people": seen} if done else None,
+            "film": {"followed": 40, "marked": 0, "posed": 0}}
+
+
 def crowd_view(group, **changes):
     state = changes.pop("state", "running")
     files = [name for person in group["people"] for name in person["files"]]
@@ -769,7 +935,7 @@ def crowd_view(group, **changes):
         files += ["stage", "all"]
     return {"state": state, "stage": "convert", "phase": "convert", "done": 5, "total": 12, "error": None, "issue": None,
             "files": files if state == "done" else [], "views": ["compare"] if state == "done" else [],
-            "group": group, "warnings": [], **changes}
+            "group": group, "warnings": [], "progress": crowd_progress("pose", group["current"], 5), **changes}
 
 
 class FakePeople:
@@ -779,6 +945,7 @@ class FakePeople:
         self.id, self.origin = job_id, origin
         self.override, self.after_select, self.after_retry = None, None, None
         self.calls, self.found = [], FOUND
+        self.film = {"frames": [], "people": []}
 
     def real(self, route):
         return route.fetch(url=f"{self.origin}api/jobs/{self.id}", method="GET").json()
@@ -791,6 +958,8 @@ class FakePeople:
         body = request.post_data_json if request.method == "POST" else None
         if request.method == "GET" and tail == "":
             return route.fulfill(json=self.merged(route)) if self.override else route.fallback()
+        if tail == "film":
+            return route.fulfill(json=self.film)
         if tail.startswith("files/"):
             name = tail[6:]
             self.calls.append(("file", name))
@@ -835,30 +1004,43 @@ def check_running(browser, url, movie, backend):
         page.click("#target")
         page.click("#trial")
         wait(page, "#stop:enabled")
-        expect(page.locator("#video")).to_be_visible()
-        expect(page.locator("#buffer")).to_be_hidden()
+        expect(page.locator("#waiting-title")).to_be_focused()          # the keyboard goes along to its screen
+        picture(page)
 
         # A reload keeps the job and the chosen language.
         page.select_option("#lang", "ja")
         page.reload()
         wait(page, "#stop:enabled")
         expect(page.locator("#lang")).to_have_value("ja")
-        expect(page.locator("#video")).to_be_visible()
+        picture(page)
         page.select_option("#lang", "ko")
 
+        # A tab that is opened anew goes to the conversion that runs, and one that has left it stays away from it.
+        page.goto("about:blank")
         page.goto(url)
-        wait(page, "#opening")
-        page.click("#recent")
-        picture = page.locator("#jobs .row img").first
-        expect(picture).to_be_visible()
-        expect(picture).to_have_js_property("naturalWidth", 160)        # the server's small picture arrived
-        layout(page, "#history")
-        page.click("#jobs .row button:first-child")
         wait(page, "#stop:enabled")
-        expect(page.locator("#video")).to_be_visible()
-        expect(page.locator("#buffer")).to_be_hidden()
+        assert "#job=" in page.url
+        page.click("#home")
+        wait(page, "#opening")
+        page.reload()
+        expect(page.locator("#running")).to_be_visible()
+        expect(page.locator("#opening")).to_be_visible()
+        page.click("#recent")
+        small = page.locator("#jobs .row img").first
+        expect(small).to_be_visible()
+        expect(small).to_have_js_property("naturalWidth", 160)          # the server's small picture arrived
+        row = page.locator("#jobs .row button:first-child").first       # what it is called, how long it is and how far
+        expect(row).to_have_text(re.compile(r"^pattern2초 · 변환 중 \d+% · "))
+        layout(page, "#history")
+        row.click()
+        wait(page, "#stop:enabled")
+        picture(page)
         page.click("#stop")
         wait(page, "#resume:enabled")
+        # The part that was chosen before the two seconds were tried out is there again.
+        page.click("#range-step")
+        wait(page, "#range")
+        assert part(page) == (0, 5)
         assert not errors, errors
         # An address left over from a deleted job goes back to the first screen.
         page.goto("about:blank")
@@ -1026,61 +1208,70 @@ def check_people(browser, url, movie, width):
         with page.expect_response(re.compile(r"/select$")):   # a clicked spot is looked at first, then sent
             page.click("#convert")
         wait(page, "#picked")
-        name, body = fake.calls[-1]
-        assert name == "select" and set(body) == {"frame", "point", "exclude"} and body["exclude"] == [], body
-        assert abs(body["point"][0] - .3) < .02 and abs(body["point"][1] - .5) < .02
+        name, sent = fake.calls[-1]
+        assert name == "select" and set(sent) == {"frame", "point", "exclude"} and sent["exclude"] == [], sent
+        assert abs(sent["point"][0] - .3) < .02 and abs(sent["point"][1] - .5) < .02
         spot(page, .7, .5)
         fake.after_select = crowd_view(crowd())
+        places = shapes.places(69)
+        fake.film = {"frames": places, "people": [{"n": n, "outline": {str(at): body(n / 4) for at in places},
+                                                   "marks": {}, "joints": {}} for n in (1, 2, 3)]}
         page.click("#convert")
-        wait(page, "#people-list")
-        name, body = fake.calls[-1]
-        assert name == "select" and set(body) == {"frame", "points"} and len(body["points"]) == 2, body
+        wait(page, "#who")
+        name, sent = fake.calls[-1]
+        assert name == "select" and set(sent) == {"frame", "points"} and len(sent["points"]) == 2, sent
 
-        # Progress: "3 of 5" style heading, one row per person, and the step list.
-        fake.override = crowd_view(crowd(("done", "running", "waiting")))
-        expect(page.locator("#title")).to_have_text("3명 중 2번째를 변환하고 있어요" if ko else "Converting person 2 of 3")
-        expect(page.locator("#people-list li")).to_have_count(3)
-        expect(page.locator("#people-list li.running progress")).to_have_js_property("value", 5)
-        expect(page.locator("#people-list li.done")).to_have_count(1)
+        # A row of the film for each person, and who is being worked on beside what is done.
+        run_of = ("2번 · {}" if ko else "Person 2 · {}").format
+        expect(page.locator("#who li")).to_have_text(["1", "2", "3"])
+        expect(page.locator("#doing")).to_have_text(run_of("한 장씩 3D 자세로 바꾸고 있어요" if ko else
+                                                           "Turning each frame into a 3D pose"))
+        expect(page.locator("#frame-count")).to_have_text("5 / 69장" if ko else "5 / 69 frames")
+        expect(page.locator("#now-tag")).to_have_text(run_of("한 장씩 3D로" if ko else "Each frame to 3D"))
+        expect(page.locator("#failures")).to_be_hidden()
         expect(page.locator("#people-alert")).to_be_hidden()
-        expect(page.locator("#phases li[aria-current]")).to_have_text("한 명씩 변환" if ko else "Convert one by one")
-        assert page.locator("#phases li").count() == 4
-        all_languages(page, "#progress")
+        page.wait_for_function(COLOURFUL, arg=[0, .3])             # the cells of the first row have their pictures
+        all_languages(page, "#waiting")
 
-        # Until the first frame of a stage the screen says that the model is loading, for one person at a time and
-        # for the stage that numbers everyone.
-        loading = "모델을 불러오고 있어요. 처음에는 몇 분 걸릴 수 있어요." if ko else \
-            "Loading the model. The first time can take a few minutes."
-        for view in (crowd_view(crowd(("done", "running", "waiting")), done=0),
-                     crowd_view(crowd(("waiting",) * 3, step="people", current=None),
-                                stage="track", phase="people", done=0, total=0)):
-            fake.override = view
-            expect(page.locator("#amount")).to_have_text(loading)
-            expect(page.locator("#people-list")).not_to_contain_text("0 /")
-        fake.override = crowd_view(crowd(("done", "running", "waiting")))
-        expect(page.locator("#amount")).to_have_text("5 / 12장" if ko else "5 / 12 frames")
+        # Everyone is followed together. Nothing is counted while a model is opened.
+        fake.override = crowd_view(crowd(("waiting",) * 3, step="people", current=None),
+                                   progress=crowd_progress("people_follow", done=30))
+        expect(page.locator("#doing")).to_have_text(
+            "고른 사람을 따라가고 있어요" if ko else "Following the people you picked")
+        expect(page.locator("#frame-count")).to_have_text("30 / 69장" if ko else "30 / 69 frames")
+        fake.override = crowd_view(crowd(), progress=crowd_progress("open_body", 2))
+        expect(page.locator("#doing")).to_have_text(
+            run_of("3D로 바꿀 준비를 하고 있어요" if ko else "Getting ready for 3D"))
+        expect(page.locator("#frame-count")).to_have_text("")
 
-        # One person fails: the alert names the person and the reason at once while the others go on.
-        fake.override = crowd_view(crowd(("done", "failed", "running"), current=3))
+        # One person fails: the alert names the person and the reason at once while the others go on. The row says why
+        # as well, and stays grey.
+        states = ("done", "failed", "running")
+        fake.override = crowd_view(crowd(states, current=3), progress=crowd_progress("pose", 3, 5, failed=[2]))
         wait(page, "#people-alert")
-        expect(page.locator("#people-alert")).to_contain_text("2")
+        expect(page.locator("#people-alert")).to_contain_text("2번 사람 실패" if ko else "Person 2 failed")
         expect(page.locator("#people-alert")).to_contain_text("12" if ko else "Frame 12")
-        expect(page.locator("#people-list li.failed")).to_have_count(1)
-        expect(page.locator("#title")).to_have_text("3명 중 3번째를 변환하고 있어요" if ko else "Converting person 3 of 3")
+        expect(page.locator("#failures span")).to_have_text(
+            "실패 · 가려져서 놓쳤어요 · 12번째 장" if ko else "Failed · Hidden behind someone or something · Frame 12")
+        expect(page.locator("#failures li").nth(1).locator("span")).to_be_visible()
+        expect(page.locator("#doing")).to_contain_text("3번" if ko else "Person 3")
+        page.wait_for_function("""([colour]) => { const row = n => (""" + COLOURS + """)([(n + .1) / 3,(n + .6) / 3]);
+            return row(0) > colour && row(1) < 8 && row(2) > colour; }""", arg=[40])
         assert page.locator("#stop").is_enabled()
-        all_languages(page, "#progress")
+        all_languages(page, "#waiting")
 
         # A click that found nobody is named as such on that person's row, without a frame number.
-        group = crowd(("done", "failed", "running"), current=3)
+        group = crowd(states, current=3)
         group["people"][1]["error"] = "nobody"
-        fake.override = crowd_view(group)
-        expect(page.locator("#people-list li.failed .note")).to_have_text(
+        fake.override = crowd_view(group, progress=crowd_progress("pose", 3, 6, failed=[2]))
+        expect(page.locator("#failures span")).to_have_text(
             "실패 · 누른 자리에서 사람을 찾지 못했어요. 사람 몸 가운데를 다시 눌러 주세요." if ko else
             "Failed · No person was found where you clicked. Click the middle of the person's body again.")
 
         # Done with one failure: table, review list, stage tag, downloads behind the rights check.
         group = crowd(("done", "failed", "done"), step="done", current=None, warnings=WARNINGS)
         fake.override = crowd_view(group, state="done")
+        results(page)
         wait(page, "#group-table")
         expect(page.locator("#group-table tbody tr")).to_have_count(3)
         expect(page.locator("#group-table tr .bad")).to_have_count(1)
@@ -1118,11 +1309,11 @@ def check_people(browser, url, movie, width):
         # Only the failed person runs again, and the screen comes back to a finished set.
         fake.after_retry = {**crowd_view(crowd(("done", "running", "done"), current=2)), "confirmed": True}
         page.click("#retry-people")
+        expect(page.locator("#doing")).to_contain_text("2번" if ko else "Person 2")
         assert fake.calls[-1] == ("retry", {})
-        expect(page.locator("#title")).to_have_text("3명 중 2번째를 변환하고 있어요" if ko else "Converting person 2 of 3")
         fake.override = {**crowd_view(crowd(("done", "done", "done"), step="done", current=None, warnings=WARNINGS),
                                       state="done"), "confirmed": True, "kind": "self_shot"}
-        wait(page, "#group-table")
+        results(page)
         expect(page.locator("#title")).to_have_text("3명 변환이 끝났어요" if ko else "Converted 3 people")
         expect(page.locator("#retry-people")).to_be_hidden()
         expect(page.locator("#download-all")).to_be_enabled()
@@ -1159,6 +1350,581 @@ def check_people(browser, url, movie, width):
         context.close()
 
 
+def drag(page, hand, seconds, total):
+    """Move a handle by some seconds of the line, as the pointer does."""
+    line, box = page.locator("#track").bounding_box(), page.locator(hand).bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + seconds / total * line["width"], y, steps=6)
+
+
+def check_range(browser, url, movie, backend):
+    """The part is chosen with two handles, and going back to it keeps what was picked as long as it stays the same."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    sent = []
+    page.on("request", lambda req: sent.append(req.post_data_json) if req.url.endswith("/range") else None)
+    about, frame = page.locator("#range-about"), 1 / 30
+    steps.speed_file().unlink(missing_ok=True)
+    try:
+        page.set_input_files("#file", str(movie))
+        wait(page, "#range")
+        expect(about).to_have_text("5초 · 150장 · 이 PC에서는 처음이라 변환하면서 시간을 재요")
+        expect(page.locator("#whole")).to_be_visible()                 # the small copy plays the chosen part
+        page.wait_for_function("() => !document.getElementById('whole').paused")
+        page.click("#home")
+
+        # What the last conversion took says how long this one will take, while a handle is still held as well.
+        atomic_json(steps.speed_file(), {"schema": "speed/1", "runs": [{"people": 1, "steps": {
+            key: {"still": 60, "each": 2 if steps.KINDS[key].counted else 0} for key in steps.ONE}}]})
+
+        def minutes(frames, people=1):
+            found = steps.estimate(frames, steps.runs())
+            seconds = found["one"] if people < 2 else [a + people * b for a, b in zip(found["group"], found["person"])]
+            assert seconds[1] - seconds[0] <= .2 * seconds[1]
+            whole = round(sum(seconds) / 2 / 60)
+            return f"이 PC에서 약 {whole}분" if whole < 60 else f"이 PC에서 약 {whole // 60}시간 {whole % 60}분"
+
+        page.set_input_files("#file", str(movie))
+        wait(page, "#range")
+        expect(about).to_have_text("5초 · 150장 · " + minutes(150))
+        drag(page, "#range-end", -2, 6)
+        start, end = part(page)
+        assert start == 0 and abs(end - 3) <= frame, end
+        assert minutes(round(end * 30)) != minutes(150)
+        expect(about).to_have_text(f"3초 · {round(end * 30)}장 · {minutes(round(end * 30))}")
+        page.mouse.up()
+        drag(page, "#range-start", 1, 6)
+        page.mouse.up()
+        start, end = part(page)
+        assert abs(start - 1) <= frame and abs(end - 3) <= frame, (start, end)
+        assert abs(start * 30 - round(start * 30)) < .3                # on a frame
+        # The part between the handles moves as a whole, and a click beside it starts it there.
+        drag(page, "#range-part", 2, 6)
+        page.mouse.up()
+        moved = part(page)
+        assert abs(moved[0] - start - 2) <= 2 * frame and abs(moved[1] - moved[0] - (end - start)) <= frame, moved
+        box = page.locator("#track").bounding_box()
+        page.mouse.click(box["x"] + box["width"] / 6, box["y"] + box["height"] / 2)
+        assert abs(part(page)[0] - 1) <= frame
+        layout(page, "#range")
+
+        # Cut once, and not again for the same part.
+        page.click("#choose-people")
+        wait(page, "#target")
+        chosen = part(page)
+        assert len(sent) == 1 and abs(sent[0]["start"] - chosen[0]) < .01 and abs(sent[0]["end"] - chosen[1]) < .01
+        expect(page.locator("#chosen-range")).to_have_text(re.compile(r"^1(\.\d+)? ~ 3(\.\d+)?초 · (59|60|61)장$"))
+        frames = int(page.get_attribute("#seek", "max")) + 1
+        expect(page.locator("#estimate")).to_have_text(minutes(frames))
+        spot(page, .3, .5)
+        spot(page, .7, .5)
+        expect(page.locator("#estimate")).to_have_text(minutes(frames, 2))       # two take longer than one
+        page.click("#change-range")
+        wait(page, "#range")
+        page.click("#person-step")                                     # the same as its button
+        wait(page, "#target")
+        assert len(sent) == 1 and pins(page) == ["1", "2"]
+        page.click("#range-step")
+        page.press("#range-end", "ArrowLeft")
+        page.click("#person-step")
+        wait(page, "#target")
+        expect(page.locator("#pins .pin")).to_have_count(0)
+        assert len(sent) == 2
+
+        # After a reload the page is where it was.
+        page.reload()
+        wait(page, "#target")
+        page.click("#change-range")
+        page.reload()
+        wait(page, "#range")
+        assert not errors, errors
+        print("The part between two handles", flush=True)
+    finally:
+        steps.speed_file().unlink(missing_ok=True)
+        context.close()
+
+
+def check_long(browser, url, movie):
+    """Five minutes: 40 seconds of it under a line for all of it. A frame can still be chosen."""
+    long = movie.with_name("long.mp4")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=96x54:r=30:d=299", "-c:v", "libx264", "-preset", "ultrafast",
+           "-threads", "2", str(long))
+    context, page, errors, _ = open_page(browser, url, 1440, "en-US")
+    gate, overview = threading.Event(), sessions.overview
+
+    def slow(*args):
+        assert gate.wait(30)
+        return overview(*args)
+
+    def seconds(clock):
+        minutes, rest = clock.split(":")
+        return int(minutes) * 60 + float(rest)
+
+    try:
+        # Its scenes are found or not, depending on how busy the PC is. Here they never are.
+        with patch.object(sessions, "scan", None), patch.object(sessions, "overview", slow):
+            page.set_input_files("#file", str(long))
+            page.locator("#range").wait_for(state="visible", timeout=40000)
+            # The small copy of a long video takes a while. The line and its handles do not wait for it.
+            expect(page.locator("#whole-note")).to_have_text("Making a small copy to look through")
+            picture(page, "#whole-strip")
+            expect(page.locator("#range-times")).to_have_text("0:00.00 to 0:05.00")
+            page.press("#range-end", "ArrowRight")
+            expect(page.locator("#range-about")).to_contain_text("151 frames")
+            page.press("#range-end", "ArrowLeft")
+            layout(page, "#range")
+            gate.set()
+            page.locator("#whole").wait_for(state="visible", timeout=40000)
+            expect(page.locator("#whole-note")).to_be_hidden()
+
+        thin, line = (page.locator(name).bounding_box() for name in ("#thin", "#track"))
+        page.mouse.click(thin["x"] + thin["width"] / 2, thin["y"] + thin["height"] / 2)
+        expect(page.locator("#range-start")).to_be_hidden()            # the part is outside of what the line shows now
+        ruler = [seconds(text) for text in page.locator("#ruler span").all_inner_texts()]
+        assert ruler and 129 <= ruler[0] and ruler[-1] <= 170, ruler
+        page.mouse.click(line["x"] + line["width"] / 2, line["y"] + line["height"] / 2)
+        start, end = part(page)
+        assert abs(start - 149.5) < .1 and abs(end - start - 5) < .01, (start, end)
+        for keys, by in (("ArrowRight", 1), ("ArrowLeft", -1), ("Shift+ArrowRight", 10)):
+            before = part(page)[1]
+            page.press("#range-end", keys)
+            assert round((part(page)[1] - before) * 30) == by
+        # Held at the end of the line, the video moves on under the handle. After 20 seconds the other one comes along.
+        box = page.locator("#range-end").bounding_box()
+        page.mouse.move(box["x"] + 4, box["y"] + 20)
+        page.mouse.down()
+        page.mouse.move(line["x"] + line["width"] - 2, box["y"] + 20, steps=8)
+        page.wait_for_function("() => Number(document.getElementById('range-end').getAttribute('aria-valuenow')) > 172")
+        expect(page.locator("#range-about")).to_have_text("Up to 20 seconds at a time")
+        page.mouse.up()
+        start, end = part(page)
+        assert abs(end - start - 20) < .04, (start, end)
+        expect(page.locator("#range-about")).to_contain_text("600 frames")
+        layout(page, "#range")
+        page.set_viewport_size({"width": 390, "height": 844})
+        layout(page, "#range")
+        page.click("#choose-people")
+        page.locator("#target").wait_for(state="visible", timeout=40000)
+        expect(page.locator("#chosen-range")).to_contain_text("600 frames")
+        assert not errors, errors
+        print("One frame of a five minute video", flush=True)
+    finally:
+        gate.set()
+        context.close()
+
+
+# A real conversion of 69 frames of 1080x1920 on a PC with a GTX 1660 SUPER: the step, its seconds and its frames.
+REAL = (("look", 6.7, 69), ("open_track", 99.5, 0), ("follow", 85.8, 69), ("recheck", 90.1, 69), ("joints", 10.8, 69),
+        ("open_body", 110.3, 0), ("pose", 89.7, 69), ("smooth", 11.6, 0), ("export", 10.4, 0), ("preview", 13.5, 138))
+JOINTS = [(0, .24), *[(.01 * side, .22) for side in (1, -1, 2, -2)],
+          *[(side * x, y) for x, y in ((.04, .32), (.06, .42), (.07, .5), (.03, .5), (.03, .66), (.03, .8))
+            for side in (1, -1)],
+          *[(.03 * side, .84) for side in (1, 1, 1, -1, -1, -1)]]
+
+
+def joints(x):
+    """The joints of the person in `body`."""
+    return [[round(.15 + .7 * x + dx, 4), y] for dx, y in JOINTS]
+
+
+def real_rows(second, without=()):
+    """The steps of that conversion up to a second, from the words the worker said then."""
+    rows, now = steps.plan(69), 0
+    for key, seconds, frames in REAL:
+        if key in without:
+            continue
+        for done in range(frames + 1):
+            at = now + seconds * done / max(1, frames)
+            if at <= second:
+                steps.note(rows, key, at, done=done, total=frames)
+        now += seconds
+        if now > second:
+            break
+    return rows
+
+
+def real_view(second, film=True, without=()):
+    """The job at that second as the server shows it, and what it has for the film by then."""
+    shown = steps.show({"state": "running", "steps": real_rows(second, without), "began": 0}, second)
+    row = next(step for step in shown["steps"] if step["state"] == "running")
+    done = {step["key"]: step.get("done", 0) for step in shown["steps"] if step["state"] in ("running", "done")}
+    places, now = shapes.places(69), None
+    if film and row["key"] in ("follow", "recheck", "joints", "pose") and row.get("done"):
+        at = 69 - row["done"] if row["key"] == "recheck" else row["done"] - 1
+        found = {"joints": "marks", "pose": "joints"}.get(row["key"])
+        person = {"n": 1, "outline": body(at / 69), **({found: joints(at / 69)} if found else {})}
+        now = {"frame": at, "people": [person]}
+    kinds = ("outline", "follow", body), ("marks", "joints", joints), ("joints", "pose", joints)
+    seen = {kind: {str(at): points(at / 69) for at in places if film and at < done.get(key, 0)}
+            for kind, key, points in kinds}
+    shown.update(now=now, film=dict(zip(("followed", "marked", "posed"), map(len, seen.values()))))
+    view = {"state": "running", "stage": "track", "phase": "track", "frames": 69, "error": None, "issue": None,
+            "picked": {"frame": 0, "points": [[.2, .5]]}, "progress": shown}
+    return view, {"frames": places, "people": [{"n": 1, **seen}]}
+
+
+def check_states(browser, url, movie):
+    """The screen of a conversion at every kind of moment, with the seconds and counts of a real one."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    pick_file(page, movie)
+    address = page.url
+    fake = FakePeople(address.split("#job=")[1], url)
+    page.route(re.compile(rf".*/api/jobs/{fake.id}(/.*)?$"), fake.handle)
+    percents = []
+
+    def text(name):
+        return page.locator("#" + name)
+
+    def show(second, changes=None, **options):
+        view, seen = real_view(second, **options)
+        fake.film, fake.override = seen, {**view, **(changes or {})}
+        expect(text("percent-number")).to_have_text(str(view["progress"]["percent"]))
+        percents.append(view["progress"]["percent"])
+
+    def says(**words):
+        for name, value in words.items():
+            expect(text(name.replace("_", "-"))).to_have_text(value)
+
+    def film(left, right, colour):
+        page.wait_for_function(COLOURFUL if colour else GREY, arg=[0, .9, left, right])
+
+    def reopen():
+        page.goto("about:blank")
+        page.goto(address)
+        wait(page, "#waiting")
+
+    try:
+        # Opened again, a job that runs is shown at once. Nothing was timed on this PC yet.
+        view, fake.film = real_view(3)
+        fake.override = view
+        reopen()
+        show(3)
+        says(time_left="남은 시간을 재고 있어요", doing="영상과 고른 사람을 살펴보고 있어요", spent="지금까지 3초",
+             ends="이 창을 닫아도 프로그램을 켜 두면 계속돼요")
+        expect(text("stop")).to_be_enabled()
+        picture(page)
+        film(0, 1, False)
+
+        # It is followed: the left of the film has its colours, and the rest is still grey.
+        for second in (60, 130, 150):
+            show(second)
+        says(doing="고른 사람을 따라가고 있어요", frame_count="35 / 69장", spent="지금까지 2분 30초", now_tag="사람 따라가기",
+             time_left=re.compile(r"^약 \d+분 남음$"), ends=re.compile(r"^오[전후] \d+시 \d+분쯤 끝나요$"))
+        expect(page).to_have_title(re.compile(r"^\d+% · 약 \d+분 남음$"))
+        expect(text("convert-label")).to_have_text(f"동작 변환 {percents[-1]}%")
+        film(0, .45, True)
+        film(.6, 1, False)
+        all_languages(page, "#waiting")
+        page.reload()                                                  # a reload changes nothing
+        show(150)
+        film(0, .45, True)
+
+        # Back from the end, the line under the film fills from the right.
+        show(250)
+        says(doing="거꾸로 한 번 더 따라가며 확인하고 있어요", frame_count=re.compile(r"^\d+ / 69장$"))
+        film(0, 1, True)
+        line = """x => { const c = document.getElementById('film');
+            return [...c.getContext('2d').getImageData(Math.floor(c.width * x),c.height - 2,1,1).data].join(); }"""
+        page.wait_for_function(f"() => ({line})(.9) === '228,237,107,255'")
+        assert page.evaluate(line, .02) == "54,56,61,255"
+
+        # A slow graphics card is said below, and the free memory is left to the log.
+        show(400, {"slow": True, "memory": {"stage": "body", "free": 3601, "total": 6144}})
+        expect(text("slow")).to_be_visible()
+        says(doing="3D로 바꿀 준비를 하고 있어요", frame_count="")
+        assert "3601" not in page.locator("main").inner_text()
+        layout(page, "#waiting")
+        for second in (440, 490, 497, 505, 520):
+            show(second)
+        expect(text("slow")).to_be_hidden()
+        assert percents == sorted(percents) and percents[-1] >= 90, percents
+        says(doing="원본과 견줘 볼 영상을 그리고 있어요")
+        expect(page.locator("#tail .done")).to_have_count(2)
+        expect(page.locator("#tail .running")).to_have_count(1)
+
+        # Stopping: nothing can be pressed until it has.
+        view, fake.film = real_view(440)
+        fake.override = {**view, "state": "canceling"}
+        says(time_left="작업을 멈추고 있어요", doing="", frame_count="")
+        expect(text("stop")).to_be_disabled()
+        expect(text("bell")).to_be_disabled()
+
+        # Another one has the graphics card. There is no percentage yet, and it can be taken out of the line.
+        fake.override = {**view, "state": "queued", "progress": None}
+        says(time_left="앞 작업이 끝나면 시작해요", doing="")
+        expect(text("percent")).to_be_hidden()
+        expect(text("stop")).to_be_enabled()
+        layout(page, "#waiting")
+
+        # Without a second look its line is left out, and its share of the whole counts as done.
+        view, fake.film = real_view(200, without=("recheck",))
+        fake.override = view
+        reopen()
+        show(200, without=("recheck",))
+        assert percents[-1] > real_view(200)[0]["progress"]["percent"]
+        page.wait_for_function(f"() => ({line})(.5) === '0,0,0,0'")
+
+        # It goes on after a stop: what was done stays done, from the first moment.
+        stopped = real_rows(330)
+        steps.finish(stopped, 330, ok=False)
+        before = steps.show({"state": "canceled", "steps": stopped, "began": 0, "ended": 330}, 330)["percent"]
+        rows = steps.plan(69, before=stopped)
+        steps.note(rows, "open_body", 1)
+        shown = steps.show({"state": "running", "steps": rows, "began": 0}, 2)
+        assert 40 < shown["percent"] <= before, (shown["percent"], before)
+        view, fake.film = real_view(330)
+        fake.override = {**view, "progress": {**view["progress"], **shown}}
+        reopen()
+        says(percent_number=str(shown["percent"]), spent="지금까지 2초", doing="3D로 바꿀 준비를 하고 있어요")
+        film(0, 1, True)
+        picture(page)
+
+        # Without anything for the film, as from an older version, it is a row of grey pictures and no error.
+        view, fake.film = real_view(440, film=False)
+        fake.override = view
+        reopen()
+        show(440, film=False)
+        picture(page)
+        film(0, 1, False)
+        assert page.evaluate("""() => { const c = document.getElementById('film'); let most = 0;
+            for (const n of c.getContext('2d').getImageData(0,0,c.width,c.height >> 1).data.filter((_,i) => i % 4 < 3))
+                most = Math.max(most,n);
+            return most; }""") > 40
+        expect(text("error")).to_be_hidden()
+
+        # It ends while it is looked at. The result waits behind a button, and then the title is the old one again.
+        fake.override = {**view, "state": "done", "stage": "convert", "views": ["compare"], "preview": "rendered",
+                         "progress": {**view["progress"], "percent": 100, "remaining": 0, "elapsed": 528, "now": None},
+                         "warnings": [{"kind": "limb", "start": 0, "end": 68, "whole": True},
+                                      {"kind": "contact", "start": 5, "end": 8}]}
+        says(percent_number="100", time_left="다 됐어요", doing="원본과 마네킹을 나란히 볼 수 있어요", ends="8분 48초 걸렸어요")
+        expect(page).to_have_title("다 됐어요 · pattern")
+        expect(text("outcome")).to_be_visible()
+        layout(page, "#waiting")
+        results(page)
+        expect(page).to_have_title("모션 따오기")
+        expect(page.locator("#review-list button")).to_have_text(
+            [re.compile("^영상 전체 · "), re.compile("^6~9번째 장 · ")])
+        assert not errors, errors
+        print("Every moment of a conversion", flush=True)
+    finally:
+        context.close()
+
+
+def check_older(browser, url, movie):
+    """A job of an older version has no small copy and no pictures for the line. A part can be chosen all the same."""
+    context, page, errors, _ = open_page(browser, url, 390, "ko-KR")
+    page.route(re.compile(r".*/files/(strip|overview)$"),
+               lambda route: route.fulfill(status=404, json={"error": "missing"}))
+    try:
+        page.set_input_files("#file", str(movie))
+        wait(page, "#range")
+        expect(page.locator("#whole-note")).to_be_hidden()
+        grey = page.evaluate("""() => { const c = document.getElementById('strip');
+            return [...c.getContext('2d').getImageData(c.width >> 1,c.height >> 1,1,1).data]; }""")
+        assert grey == [37, 40, 46, 255], grey
+        page.press("#range-end", "Shift+ArrowLeft")
+        drag(page, "#range-start", 1, 6)
+        page.mouse.up()
+        start, end = part(page)
+        assert abs(start - 1) <= .034 and abs(end - 4.67) < .01, (start, end)
+        expect(page.locator("#error")).to_be_hidden()
+        layout(page, "#range")
+        page.click("#choose-people")
+        wait(page, "#target")
+        # The clip says that its frames came in pairs.
+        fake = FakePeople(page.url.split("#job=")[1], url)
+        page.route(re.compile(rf".*/api/jobs/{fake.id}(/.*)?$"), fake.handle)
+        fake.override = {"halved": True}
+        page.reload()
+        expect(page.locator("#halved")).to_have_text("똑같은 장이 두 번씩 들어 있어서 초당 30장으로 줄였어요.")
+        layout(page, "#selection")
+        assert not errors, errors
+        print("A range without pictures", flush=True)
+    finally:
+        context.close()
+
+
+def check_next(browser, url, movie, backend, width):
+    """While one video is converted, the next one is opened and gets in line behind it."""
+    context, page, errors, _ = open_page(browser, url, width, "ko-KR")
+    running = page.locator("#running")
+    second = movie.with_name("second.mp4")
+    second.write_bytes(movie.read_bytes())
+    short = width < 700
+
+    def convert(file):
+        pick_file(page, file)
+        page.click("#target")
+        page.click("#convert")
+        wait(page, "#waiting")
+        return page.url.split("#job=")[1]
+
+    try:
+        backend.hold.set()
+        first = convert(movie)
+        expect(page.locator("#percent")).to_be_visible()
+        expect(running).to_be_hidden()
+        page.click("#home")
+        expect(running).to_have_text(re.compile(r"\d+%"))
+        expect(running).to_have_attribute("aria-label", re.compile(r"^변환 중 \d+%$"))
+        expect(page).to_have_title(re.compile(r"^\d+%"))
+        layout(page, "#opening")
+        other = convert(second)
+        expect(page.locator("#time-left")).to_have_text("앞 작업이 끝나면 시작해요")
+        expect(page.locator("#percent")).to_be_hidden()
+        expect(page.locator("#stop")).to_be_enabled()
+        layout(page, "#waiting")
+        running.click()                                                # to the one that runs
+        expect(page.locator("#percent")).to_be_visible()
+        assert page.url.endswith(first) and first != other
+        expect(running).to_be_hidden()
+
+        # Both end while the first one is on the screen. The top of the page leads to the other result.
+        backend.hold.clear()
+        results(page)
+        expect(running.locator("#running-short" if short else "#running-words")).to_have_text("✓" if short else "다 됐어요")
+        expect(page).to_have_title("다 됐어요 · second")
+        running.click()
+        wait(page, "#kind:enabled")
+        assert page.url.endswith(other)
+        expect(running).to_be_hidden()
+        expect(page).to_have_title("모션 따오기")
+        page.click("#recent")
+        rows = page.locator("#jobs .row button:first-child")
+        expect(rows.nth(0)).to_contain_text(re.compile(r"^second5초 · .+ 걸렸어요 · "))
+        layout(page, "#history")
+        assert not errors, errors
+        print("The next video in line", width, flush=True)
+    finally:
+        backend.hold.clear()
+        context.close()
+
+
+# The notes of the system. A test cannot see the real ones, nor leave the tab.
+NOTES = """() => {
+    window.notes = [];
+    window.away = false;
+    window.answer = "granted";
+    window.Notification = class {
+        static permission = "default";
+        static async requestPermission() { return this.permission = window.answer; }
+        constructor(title, options) { Object.assign(this,options,{title}); window.notes.push(this); }
+        close() { this.closed = true; }
+    };
+    Object.defineProperty(document,"hidden",{get:() => window.away});
+    document.hasFocus = () => !window.away;
+}"""
+
+
+def check_notes(browser, url, movie, backend):
+    """A note of the system says that it is over, once that was asked for and only while the page is not looked at."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    context.add_init_script(f"({NOTES})()")
+    page.goto(url)
+    bell, notes = page.locator("#bell"), "window.notes.map(note => note.title + ' | ' + note.body)"
+
+    def convert():
+        backend.hold.set()
+        page.click("#target")
+        page.click("#convert")
+        wait(page, "#stop:enabled")
+
+    def away(is_away):
+        page.evaluate("is => {window.away = is; document.dispatchEvent(new Event('visibilitychange'))}", is_away)
+
+    try:
+        pick_file(page, movie)
+        convert()
+        expect(bell).to_have_text("끝나면 알려 주기")
+        assert page.evaluate("Notification.permission") == "default"   # nothing is asked before the button is pressed
+        bell.click()
+        expect(bell).to_have_text("끝나면 알려 드려요")
+        expect(bell).to_have_attribute("aria-pressed", "true")
+        away(True)
+        backend.hold.clear()
+        page.wait_for_function("() => window.notes.length === 1")
+        (said,) = page.evaluate(notes)
+        assert re.fullmatch(r"모션 따오기 \| 변환이 끝났어요 · pattern · \d+초 걸렸어요", said), said
+        page.evaluate("window.notes[0].onclick()")                     # back to this tab, with the result
+        away(False)
+        wait(page, "#kind:enabled")
+        assert page.evaluate("window.notes[0].closed")
+
+        # Nothing pops up over a page that is being looked at.
+        page.click("#person-step")
+        wait(page, "#target")
+        convert()
+        backend.hold.clear()
+        results(page)
+        assert page.evaluate("window.notes.length") == 1
+
+        # One that stops says so as well.
+        page.click("#person-step")
+        wait(page, "#target")
+        convert()
+        away(True)
+        backend.error = True
+        backend.hold.clear()
+        page.wait_for_function("() => window.notes.length === 2")
+        assert page.evaluate(notes)[1] == "모션 따오기 | 변환이 멈췄어요 · pattern"
+        away(False)
+        backend.error = False
+
+        # The browser was told to never ask here.
+        page.reload()
+        page.evaluate("window.answer = 'denied'")
+        wait(page, "#reselect:enabled")
+        page.click("#reselect")
+        wait(page, "#target")
+        convert()
+        bell.click()
+        expect(page.locator("#bell-blocked")).to_have_text("브라우저 설정에서 이 주소의 알림을 켜 주세요")
+        expect(bell).to_have_attribute("aria-pressed", "false")
+        layout(page, "#waiting")
+        assert not errors, errors
+        print("A note when it is over", flush=True)
+    finally:
+        backend.error = False
+        backend.hold.clear()
+        context.close()
+
+
+def check_still(browser, url, movie):
+    """With less motion asked for, nothing plays by itself and the pictures stay. The values go on."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    page.emulate_media(reduced_motion="reduce")
+    look = "document.getElementById('now-picture').toDataURL()"
+    try:
+        page.set_input_files("#file", str(movie))
+        wait(page, "#range")
+        wait(page, "#whole")
+        page.press("#range-end", "ArrowLeft")
+        page.wait_for_timeout(500)
+        assert page.evaluate("document.getElementById('whole').paused")
+        page.click("#range-play")                                      # but when it is asked to
+        page.wait_for_function("() => !document.getElementById('whole').paused")
+        page.click("#choose-people")
+        wait(page, "#target")
+        fake = FakePeople(page.url.split("#job=")[1], url)
+        page.route(re.compile(rf".*/api/jobs/{fake.id}(/.*)?$"), fake.handle)
+        fake.override, fake.film = real_view(130)
+        page.reload()
+        picture(page)
+        seen = []
+        for second in (150, 180):
+            fake.override, fake.film = real_view(second)
+            expect(page.locator("#percent-number")).to_have_text(str(fake.override["progress"]["percent"]))
+            page.wait_for_timeout(400)
+            seen.append(page.evaluate(look))
+        assert seen[0] == seen[1]
+        assert not errors, errors
+        print("Less motion", flush=True)
+    finally:
+        context.close()
+
+
 def check_unreachable(browser, url):
     """An address whose site cannot be reached is not told to use HTTPS."""
     context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
@@ -1191,7 +1957,7 @@ def check_ask(browser, url, movie, backend, width):
         spot(page, x, y)
 
     def converted():
-        page.locator("#kind:enabled").wait_for(state="visible", timeout=35000)
+        results(page, timeout=35000)
 
     def asked(button="#convert"):
         page.click(button)
@@ -1242,7 +2008,7 @@ def check_ask(browser, url, movie, backend, width):
         expect(page.locator("#unfound")).to_have_text(warning)
         all_languages(page, "#results")
         page.reload()
-        converted()
+        wait(page, "#kind:enabled")
         expect(page.locator("#unfound")).to_have_text(warning)
 
         # People taken from the search are not asked about, and the search is not run again for them.
@@ -1347,12 +2113,23 @@ def main():
                 with local_server(root / "waiting", movie, backend, apps=apps) as url:
                     check_waiting(browser, url, movie, backend, apps[-1])
                     check_status_reads(browser, url, movie, backend, apps[-1])
+                    check_hang(browser, url, movie, backend, apps[-1])
                     check_running(browser, url, movie, backend)
                     check_failure(browser, url, movie, backend)
                 backend = ScreenBackend()
                 with local_server(root / "opened", movie, backend) as url:
                     check_late(browser, url, movie)
                     check_tabs(browser, url, movie, backend)
+                    check_range(browser, url, movie, backend)
+                    check_long(browser, url, movie)
+                    check_older(browser, url, movie)
+                backend = ScreenBackend()
+                with local_server(root / "running", movie, backend) as url:
+                    check_states(browser, url, movie)
+                    check_still(browser, url, movie)
+                    for width in (1440, 390):
+                        check_next(browser, url, movie, backend, width)
+                    check_notes(browser, url, movie, backend)
                 backend = ScreenBackend()
                 with local_server(root / "jobs", movie, backend) as url:
                     for width in (1440, 390):

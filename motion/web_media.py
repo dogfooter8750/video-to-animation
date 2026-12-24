@@ -214,7 +214,7 @@ def clip_rate(rate: str) -> Fraction:
 
 
 def frame_count(duration: float, rate: Fraction) -> int:
-    """Clip frames for a range. web/stage.mjs rangeInfo uses the same expression.
+    """Clip frames for a range. web/part.mjs framesIn uses the same expression.
 
     The length times the exact rate, rounded half up. The extra thousandth of a
     frame absorbs ffprobe durations being rounded to microseconds. prepare()

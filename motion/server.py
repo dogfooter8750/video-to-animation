@@ -32,13 +32,9 @@ ASSETS = {
     "/": ("web/index.html", "text/html; charset=utf-8"),
     "/mark.svg": ("web/mark.svg", "image/svg+xml"),
     "/app.css": ("web/app.css", "text/css; charset=utf-8"),
-    "/app.js": ("web/app.js", "text/javascript; charset=utf-8"),
-    "/intake.js": ("web/intake.js", "text/javascript; charset=utf-8"),
-    "/player.js": ("web/player.js", "text/javascript; charset=utf-8"),
-    "/stage.mjs": ("web/stage.mjs", "text/javascript; charset=utf-8"),
-    "/sample.js": ("web/sample.js", "text/javascript; charset=utf-8"),
     **{"/" + name: ("web/" + name, "text/javascript; charset=utf-8")
-       for name in ("draw.js", "film.js", "part.mjs", "steps.mjs", "times.mjs")},
+       for name in ("app.js", "draw.js", "film.js", "follow.js", "intake.js", "part.mjs", "player.js", "range.js",
+                    "sample.js", "stage.mjs", "steps.mjs", "times.mjs", "waiting.js")},
     **{f"/locales/{lang}.json": (f"web/locales/{lang}.json", "application/json; charset=utf-8")
        for lang in ("ko", "en", "ja", "zh-Hant")},
     "/copy.json": ("web/copy.json", "application/json; charset=utf-8"),
