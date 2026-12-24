@@ -32,7 +32,7 @@ from ..m0_input import detect_cuts_info
 from ..m2 import kp2d, person_prompt
 from ..m5 import export
 from ..paths import PINS, model_root
-from . import FrameIssue, sam2_frames
+from . import FrameIssue, counting, sam2_frames
 from .worker import check_file, checked_sources
 
 PREVIEW_LONG_SIDE = 960
@@ -80,13 +80,13 @@ def prompts(request, progress):
     info, w, h, n = web_clip(root)
     selection = request["selection"]
     frame, points = int(selection["frame"]), selection["points"]
-    progress(0, n, "people")
     chosen, seen = [], []
 
     def images():
         for i, image in enumerate(video.frames(root / "clip.mp4", w, h, n)):
             if i == frame:
                 chosen.append(image)
+            progress(i + 1, n, "people", step="people_look")
             yield image
 
     cuts = detect_cuts_info(images())
@@ -110,7 +110,6 @@ def prompts(request, progress):
         runner.close()
     layout.group_dir(root).mkdir(parents=True, exist_ok=True)
     write_json(layout.group_dir(root) / "prompts.json", {"frame": frame, "people": rows})
-    progress(n, n, "people")
     return {"people": len(rows)}
 
 
@@ -179,7 +178,7 @@ def track(request, progress, torch, dtype):
                             if tracks.record(facts, int(oid) - 1, fi, image, mask, minimum):
                                 store.put(int(oid) - 1, fi, mask)
                         done[fi] = True
-                        progress(int(done.sum()), n, "people")
+                        progress(int(done.sum()), n, "people", step="people_follow")
 
                 sweep()
                 if frame > 0:
@@ -209,9 +208,13 @@ def scene(request, progress):
     anchor, count = plan["frame"], facts.people
     ok = [k for k in range(count) if facts.seen[anchor, k]]
     follower = camera.Follower()
+
+    def advance(done, before):                        # the clip is read twice: for the camera, then for the people
+        progress(done, n, "people", step="people_crop", count=[before + done, 2 * n])
+
     for i, image in enumerate(video.frames(root / "clip.mp4", w, h, n)):
         follower.add(image, [facts.box[i, k] for k in range(count) if facts.seen[i, k]])
-        progress(i + 1, n, "people")
+        advance(i + 1, 0)
     S, points = follower.result()
     np.savez_compressed(out / "camera.npz", S=S, points=points)
     top = TOP_HEIGHT_M
@@ -223,7 +226,7 @@ def scene(request, progress):
         layout.person_dir(root, k).mkdir(parents=True, exist_ok=True)
         targets[k] = layout.person_dir(root, k) / "clip.mp4"
     specs = crops.build(root / "clip.mp4", info, facts, store, ok, targets, anchor,
-                        advance=lambda done, total: progress(done, total, "people"))
+                        advance=lambda done, _: advance(done, n))
     result = {}
     for k in range(count):
         if k not in specs or specs[k]["click"] is None:
@@ -267,7 +270,7 @@ def stage_step(request, progress):
     S = np.load(out / "camera.npz")["S"].astype(np.float64)
     geometry = read_json(out / "scene.json")["stage"]
     T = sk.load_target("mannequin26")
-    progress(0, n, "stage")
+    progress(0, 0, "stage", step="stage")             # frames cannot be counted here
     placed, report = [], {}
     for k in done:
         folder = layout.person_dir(root, k)
@@ -310,32 +313,39 @@ def stage_step(request, progress):
         export.run_blender(script, ["--input", path, "--result", result], timeout=3000.)
         return read_json(result)["item"]
 
-    progress(0, n, "export")
+    progress(0, 0, "export", step="stage_export")
     baked = blender("bake")
     checked = blender("verify")
     if not checked.get("ok"):
         raise ValueError("verify")
-    progress(n, n, "export")
     preview = "missing"
     size = preview_size(w, h)
     frames_dir = out / "render"
+
+    def drawn(count):                                 # every frame is drawn, then put beside the clip
+        progress(count // 2, n, "export", step="stage_preview", count=[count, 2 * n])
+
+    progress(0, 0, "export", step="stage_preview")
     try:
         extent = np.concatenate([p["root"][:, :2] for p in placed]) if placed else np.zeros((1, 2))
-        blender("render", size=list(size), camera={"sensor_width": 36.0, "lens": float(geometry["f"] * 36.0 / w),
-                                                    "shift_x": 0.0, "shift_y": 0.0, "matrix": camera_matrix(geometry).tolist()},
-                floor={"half_x": float(max(np.abs(extent[:, 0]).max() + 6, 8)), "y0": 0.0,
-                       "y1": float(extent[:, 1].max() + 14), "step": 1.0},
-                style={"world": (0.86, 0.89, 0.93), "floor": (0.97, 0.97, 0.98), "grid": (0.72, 0.75, 0.80),
-                       "outline": True, "studio_light": "outdoor.sl"},
-                frame_list=list(range(n)), out_dir=frames_dir.as_posix())
+        with counting(frames_dir, "*.png", n, drawn):
+            blender("render", size=list(size),
+                    camera={"sensor_width": 36.0, "lens": float(geometry["f"] * 36.0 / w),
+                            "shift_x": 0.0, "shift_y": 0.0, "matrix": camera_matrix(geometry).tolist()},
+                    floor={"half_x": float(max(np.abs(extent[:, 0]).max() + 6, 8)), "y0": 0.0,
+                           "y1": float(extent[:, 1].max() + 14), "step": 1.0},
+                    style={"world": (0.86, 0.89, 0.93), "floor": (0.97, 0.97, 0.98), "grid": (0.72, 0.75, 0.80),
+                           "outline": True, "studio_light": "outdoor.sl"},
+                    frame_list=list(range(n)), out_dir=frames_dir.as_posix())
         writer = video.Writer(root / "compare.mp4", (size[0] * 2, size[1]), rate, crf=20)
         try:
             for i, image in enumerate(video.frames(root / "clip.mp4", w, h, n)):
-                drawn = read_image(frames_dir / f"{i:05d}.png")
-                if drawn is None:
+                picture = read_image(frames_dir / f"{i:05d}.png")
+                if picture is None:
                     raise ValueError("render")
                 writer.write(np.hstack([cv2.resize(image, size, interpolation=cv2.INTER_AREA),
-                                        cv2.resize(drawn, size, interpolation=cv2.INTER_AREA)]))
+                                        cv2.resize(picture, size, interpolation=cv2.INTER_AREA)]))
+                drawn(n + i + 1)
             writer.close()
         except BaseException:
             writer.abort()

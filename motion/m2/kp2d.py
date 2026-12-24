@@ -396,7 +396,7 @@ def write_overlay(job: Job, kp2d: dict, out=None, long_side: int = 960) -> Path:
 # ---------------------------------------------------------------------------
 # 단계 `m2.kp2d`
 # ---------------------------------------------------------------------------
-def run_kp2d(job: Job, runner: MediaPipeRunner | None = None, overlay: bool = True) -> dict:
+def run_kp2d(job: Job, runner: MediaPipeRunner | None = None, overlay: bool = True, progress=None) -> dict:
     """단계 `m2.kp2d`(8.2절). 입력(클립 · 있으면 `track.json` · 모델 해시 · 자르기 값)이 같고 산출물이 있으면 건너뛴다. 돌려주는 값 = `kp2d.json` 내용."""
     clip_path = job.path("clip.mp4")
     track = job.path(TRACK_JSON)
@@ -412,6 +412,8 @@ def run_kp2d(job: Job, runner: MediaPipeRunner | None = None, overlay: bool = Tr
         def prog(done, total):
             if done == total or done % 10 == 0:
                 job.stage_progress("m2.kp2d", done, total)
+            if progress is not None:
+                progress(done, total)
 
         doc = compute_kp2d(job, runner=runner, progress=prog)
         write_json(out_json, doc)

@@ -22,6 +22,10 @@ from ..transfer import Problem
 
 GROUPS = {"prompt": "ui", "track": "track", "keypoints": "ui", "body": "body", "finish": "ui", "preview": "ui",
           "find": "ui", "gprompt": "ui", "gtrack": "track", "gscene": "ui", "gstage": "ui"}
+# The small step a program is on from the moment it starts: loading it can take minutes on a cold PC.
+OPENING = {"prompt": "look", "track": "open_track", "keypoints": "joints", "body": "open_body", "finish": "smooth",
+           "preview": "preview", "gprompt": "people_look", "gtrack": "people_open", "gscene": "people_crop",
+           "gstage": "stage"}
 # Budgets include initial imports, model verification, and cold CUDA startup.
 TIMEOUTS = {"prompt": 240, "track": 2400, "keypoints": 900, "body": 3600, "finish": 2400, "preview": 2100,
             "find": 300, "gprompt": 600, "gtrack": 3600, "gscene": 1800, "gstage": 7200}
@@ -69,20 +73,22 @@ def execute(request, progress, cancel, timeout):
             try:
                 child.stdin.write(json.dumps(request, allow_nan=False).encode())
                 child.stdin.close()
-                last = None
-                while child.poll() is None:
-                    if cancel.wait(.12):
+                last, running = None, True
+                while running:
+                    running = child.poll() is None        # and once more after it ended, for its last word
+                    if running and cancel.wait(.12):
                         return {"error": "cancelled"}
-                    if time.monotonic() - start >= timeout:
+                    if running and time.monotonic() - start >= timeout:
                         return {"error": "timeout"}
                     event = read_status(path / "progress.json")
-                    if event and event != last:
+                    if event and event != last and progress is not None:
+                        details = {key: event[key] for key in ("step", "count", "reused", "now") if key in event}
                         if monitor is not None:
-                            # On Windows the venv launcher may own a separate Python process.
-                            monitor.observe(event["done"], time.monotonic(), shared_mib(event["pid"]))
-                            progress(event["done"], event["total"], event.get("phase"), slow=monitor.warn)
-                        else:
-                            progress(event["done"], event["total"], event.get("phase"))
+                            if running and event.get("step") != "recheck":     # it counts from one again
+                                # On Windows the venv launcher may own a separate Python process.
+                                monitor.observe(event["done"], time.monotonic(), shared_mib(event["pid"]))
+                            details["slow"] = monitor.warn
+                        progress(event["done"], event["total"], event.get("phase"), **details)
                         last = event
             finally:
                 stop_tree(child)
@@ -109,6 +115,8 @@ class LocalBackend:
                 return
             request = {"folder": str(folder), "stage": name, "run": run, "selection": selection}
             begin = time.monotonic()
+            if progress is not None and name in OPENING:
+                progress(0, 0, step=OPENING[name])
             if name in ("track", "body", "gtrack"):
                 # Launchers sharing a data directory cannot run the two models concurrently.
                 try:

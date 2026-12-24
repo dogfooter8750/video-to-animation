@@ -239,8 +239,9 @@ def run(job, request, progress, torch, dtype):
             if missing:
                 store_part(path, key, data)
             blocks.append(data)
-        if missing or last:
-            progress(index + 1, n)
+        # Until the model has done its first frame there is nothing to count, only a program that is loading.
+        if (missing or last) and (bundle is not None or index == n - 1):
+            progress(index + 1, n, step="pose", **({"reused": True} if reused else {}))
     merged = {k: np.concatenate([b[k] for b in blocks]) for k in (*SHAPES, "valid")}
     write_npz(job.path("m2/raw-sam3dbody.npz"), **merged)
     return {"frames": n, "valid": int(merged["valid"].sum()), "reused": reused, "key": key,

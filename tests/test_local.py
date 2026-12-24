@@ -312,7 +312,7 @@ def test_retry_worker_only_renders_and_checks_refined_files(tmp_path, monkeypatc
 
     monkeypatch.setattr(preview, "make_previews", render)
     info = {}
-    worker.run(request, lambda *args: None, info)
+    worker.run(request, lambda *args, **details: None, info)
     assert info["preview"] == "rendered"
     published = sessions.read(tmp_path, "verified.json")
     assert published["files"]["motion"] == "preserved"
@@ -320,7 +320,7 @@ def test_retry_worker_only_renders_and_checks_refined_files(tmp_path, monkeypatc
     write_json(tmp_path / "verified.json", report)
     job.path("m3", "refined.npz").write_bytes(b"stale")
     with pytest.raises(ValueError, match="stale"):
-        worker.run(request, lambda *args: None, {})
+        worker.run(request, lambda *args, **details: None, {})
     assert sessions.read(tmp_path, "verified.json") == report
 
 

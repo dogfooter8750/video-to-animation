@@ -20,6 +20,7 @@ import threading
 import time
 from typing import Protocol
 
+from . import steps
 from .doctor import gpu_info
 from .models import atomic_json, digest
 from .group import MAX_PEOPLE
@@ -400,7 +401,7 @@ class Sessions:
             safe.update(seconds=meta["seconds"], source_fps=meta["fps"], source_rate=meta["rate"],
                         phase=data.get("phase"),
                         scenes=meta.get("scenes", []), memory=data.get("memory"), slow=data.get("slow", False),
-                        trial=data.get("trial"),
+                        trial=data.get("trial"), progress=steps.show(data, time.time()),
                         issue=data.get("issue"), unfound=data.get("unfound") or [], kind=None, views=[])
             safe["confirmed"] = rights_ok(root)
             if safe["confirmed"]:
@@ -488,6 +489,9 @@ class Sessions:
         if key in self.finding:
             self.finding[key].set()               # the page waits a few seconds for a search, then starts without it
         run = doc["run"] if stage == "preview" else secrets.token_hex(16)
+        if stage != "preview":
+            for field in ("steps", "began", "ended"):
+                doc.pop(field, None)
         self.save(key, doc, state="queued", stage=stage, run=run,
                   error=None, done=0, total=0, phase=stage, issue=None, memory=None, slow=False)
         self.active[key] = threading.Event()
@@ -703,11 +707,32 @@ class Sessions:
                     result = {"state": "interrupted" if self.stop.is_set() else "canceled", "error": None}
                 try:
                     current = self.get(key)
+                    self.settle(current, result.get("state") == "done")
                     if result.get("state") != "done" and verified_export(folder(self.jobs, key), current):
                         result["state"] = "done"
                     self.save(key, current, **result)
                 except (ValueError, OSError, Problem, TypeError, KeyError):
                     pass
+
+    def turn(self, key, doc, rows):
+        """The job has its turn on the GPU: the clock starts now. The time it stood in the queue is not counted."""
+        doc.pop("ended", None)
+        self.save(key, doc, steps=rows, began=time.time())
+
+    def report_step(self, doc, step, count, person=None, reused=False):
+        """What the worker says about its small step. It can never stop a conversion, so odd values are left out."""
+        if step not in steps.KINDS or not doc.get("steps"):
+            return
+        fine = isinstance(count, (list, tuple)) and len(count) == 2 and all(type(v) is int for v in count) and (
+            0 <= count[0] <= count[1] <= 4 * doc["frames"])
+        done, total = count if fine else (0, 0)
+        steps.note(doc["steps"], step, time.time(), person=person, done=done, total=total, reused=reused is True)
+
+    def settle(self, doc, ok):
+        """The turn is over."""
+        if doc.get("steps") and not doc.get("ended"):
+            doc["ended"] = time.time()
+            steps.finish(doc["steps"], doc["ended"], ok=ok)
 
     def _run(self, key, doc, cancel):
         root = folder(self.jobs, key)
@@ -733,7 +758,7 @@ class Sessions:
         if digest(regular(root, "clip.mp4")) != doc["clip_hash"]:
             raise Problem("clip_changed", 409)
 
-        def progress(done, total, phase=None, *, memory=None, slow=False):
+        def progress(done, total, phase=None, *, memory=None, slow=False, step=None, count=None, reused=False):
             with self.lock:
                 if cancel.is_set():
                     raise Problem("cancelled", 409)
@@ -744,18 +769,23 @@ class Sessions:
                     raise Problem("progress")
                 if memory is not None:
                     doc["memory"] = memory
+                self.report_step(doc, step, count or (done, total), reused=reused)
                 self.save(key, doc, phase=phase or stage, done=done, total=total, slow=doc.get("slow", False) or slow)
 
         if doc.get("group") and doc["stage"] != "preview":
             from .group.flow import Flow
             Flow(self, key, doc, cancel).run()
         else:
-            stages = ("preview",) if doc["stage"] == "preview" else ("track", "convert")
-            for stage in stages:
+            again = doc["stage"] == "preview"
+            rows = steps.again(doc.get("steps")) if again else steps.plan()
+            for stage in ("preview",) if again else ("track", "convert"):
                 with self.lock:
                     if cancel.is_set():
                         return {}
-                    self.save(key, doc, stage=stage, phase=stage, done=0, total=doc["frames"])
+                    if rows:
+                        self.turn(key, doc, rows)
+                        rows = None
+                    self.save(key, doc, stage=stage, phase=stage, done=0, total=0)
                 self.backend.process(stage, root, doc["run"], doc["selection"], progress, cancel)
         if cancel.is_set():
             return {}

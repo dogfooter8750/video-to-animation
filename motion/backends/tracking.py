@@ -184,10 +184,11 @@ def _propagate(predictor, state, masks, seen, advance=None, watch=None, **kw) ->
     return k
 
 
-def roundtrip(predictor, state, masks, valid, f0: int, device) -> list:
+def roundtrip(predictor, state, masks, valid, f0: int, device, advance=None) -> list:
     """마지막 유효 마스크에서 시작해 선택한 프레임까지 거꾸로 추적한다. 첫 유효 마스크에서도 선택한 프레임까지 앞으로 추적한다.
 
     `rt[i]` = 처음 추적의 마스크와 다시 추적한 마스크의 IoU. 심은 프레임 자신은 `None`(IoU 1 이 뻔하다).
+    `advance(done, total)` 은 두 번을 더한 장 수를 받는다(심은 프레임도 센다).
     """
     import torch
 
@@ -197,13 +198,17 @@ def roundtrip(predictor, state, masks, valid, f0: int, device) -> list:
     if len(idx) < 2:
         return rt
     first, last = int(idx[0]), int(idx[-1])
+    total = (last - f0 + 1 if last > f0 else 0) + (f0 - first + 1 if first < f0 else 0)
+    passed = 0
 
     def replant(frame: int, **prop):
+        nonlocal passed
         predictor.reset_state(state)
         predictor.add_new_mask(state, frame_idx=frame, obj_id=OBJ_ID, mask=torch.from_numpy(masks[frame]).to(device))
         again = np.zeros((n, h, w), dtype=bool)
         seen = np.zeros(n, dtype=bool)
-        _propagate(predictor, state, again, seen, start_frame_idx=frame, **prop)
+        count = advance and (lambda done, _: advance(passed + done, total))
+        passed += _propagate(predictor, state, again, seen, count, start_frame_idx=frame, **prop)
         for i in np.flatnonzero(seen):
             if i != frame and rt[int(i)] is None:
                 rt[int(i)] = iou(masks[int(i)], again[int(i)])
@@ -329,7 +334,7 @@ def run(job, request, progress, torch, dtype):
     cached = cached_tracking(job, request["selection"], dtype)
     if cached is not None:
         n = len(cached["frames"])
-        progress(n, n)
+        progress(n, n, step="follow", reused=True)
         return {"frames": n, "roundtrip": cached["verify"], "lost": cached["lost"], "reused": n}
     sys.path.insert(0, str(models.source_dir("sam2")))
     from sam2.build_sam import build_sam2_video_predictor
@@ -342,6 +347,13 @@ def run(job, request, progress, torch, dtype):
     predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml",
                                            str(model_root() / checkpoint), device="cuda")
     masks = np.zeros((n, h, w), dtype=bool)
+
+    def follow(done, total):
+        progress(done, total, step="follow")
+
+    def recheck(done, total):                         # the picked frame is counted twice when it is in the middle
+        progress(min(done, n), min(total, n), step="recheck", count=[done, total])
+
     with tempfile.TemporaryDirectory(dir=request["control"], prefix="frames-") as tmp:
         folder = Path(tmp)
         for i, image in enumerate(iter_frames(job)):
@@ -350,7 +362,7 @@ def run(job, request, progress, torch, dtype):
                 raise ValueError("decode")
             data.tofile(folder / f"{i:05d}.jpg")
         with torch.inference_mode(), torch.autocast("cuda", dtype=dtype, enabled=dtype != torch.float32):
-            state, scores = segment(predictor, folder, masks, prompt, progress, LossWatch(n, w, h, fps, frame))
+            state, scores = segment(predictor, folder, masks, prompt, follow, LossWatch(n, w, h, fps, frame))
             hists = [quality.mask_hist(image, mask) for image, mask in zip(iter_frames(job), masks)]
             result = {"prompt_frame": frame, "width": w, "height": h, "frames": frame_stats(masks, scores, None)}
             analysis = quality.analyze(result, hists, fps)
@@ -358,7 +370,7 @@ def run(job, request, progress, torch, dtype):
             verify = bool(analysis["lost"] or quality.identity_signals(analysis["frames"]))
             if verify:
                 valid = masks.any(axis=(1, 2)) & np.array([s is None or s > 0 for s in scores])
-                ious = roundtrip(predictor, state, masks, valid, frame, torch.device("cuda"))
+                ious = roundtrip(predictor, state, masks, valid, frame, torch.device("cuda"), recheck)
                 result["frames"] = frame_stats(masks, scores, ious)
                 analysis = quality.analyze(result, hists, fps)
             predictor.reset_state(state)

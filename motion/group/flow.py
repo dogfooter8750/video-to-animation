@@ -15,8 +15,10 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import time
 import zipfile
 
+from .. import steps
 from ..io import write_bytes_atomic
 from ..models import atomic_json, digest
 from ..paths import group_job_bytes
@@ -113,10 +115,11 @@ class Flow:
                     or missed_at_once(getattr(exc, "near", None), frame, self.selection["frame"])):
                 code = "nobody"
         p.update(state="failed", error=code, frame=frame)
+        steps.drop(self.doc.get("steps") or [], k + 1, time.time())
         self.save()
 
-    def progress(self, default):
-        def report(done, total, phase=None, *, memory=None, slow=False):
+    def progress(self, default, person=None):
+        def report(done, total, phase=None, *, memory=None, slow=False, step=None, count=None, reused=False):
             with self.s.lock:
                 if self.cancel.is_set():
                     raise Problem("cancelled", 409)
@@ -124,14 +127,22 @@ class Flow:
                     raise Problem("progress")
                 if memory is not None:
                     self.doc["memory"] = memory
+                self.s.report_step(self.doc, step, count or (done, total), person, reused)
                 self.s.save(self.key, self.doc, phase=phase if phase in PHASES else default, done=done, total=total,
                             slow=self.doc.get("slow", False) or slow)
         return report
 
+    def start(self, numbered):
+        """The list of steps for this run: only the people who are still to be converted are in it."""
+        left = [p["n"] for k, p in enumerate(self.g["people"])
+                if p["state"] != "failed" and not (p["state"] == "done" and self.finished(k))]
+        with self.s.lock:
+            self.s.turn(self.key, self.doc, steps.plan(people=left, number=not numbered))
+
     def step(self, name, current=None):
         self.g["step"], self.g["current"] = name, current
         phase = {"people": "people", "persons": "track", "stage": "stage"}[name]
-        self.save(done=0, total=self.frames, phase=phase, stage="track" if name == "people" else "convert")
+        self.save(done=0, total=0, phase=phase, stage="track" if name == "people" else "convert")
 
     # ---- steps ---------------------------------------------------------------------------------------------------
     def numbered(self):
@@ -155,6 +166,7 @@ class Flow:
             if row.get("state") != "ok":
                 p.update(state="failed", error="nobody" if self.nobody(k) else "lost",
                          frame=row.get("frame", self.selection["frame"]))
+                steps.drop(self.doc.get("steps") or [], k + 1, time.time())
         track = read(layout.group_dir(self.root), "track.json")
         self.g["warnings"] = [w for w in track.get("warnings", []) if w.get("kind") in ("swap", "cross", "lost")][:LIMIT]
         atomic_json(layout.group_dir(self.root) / "selection.json",
@@ -185,7 +197,7 @@ class Flow:
         for stage in ("track", "convert"):
             if self.cancel.is_set():
                 return False
-            self.s.backend.process(stage, folder, run, selection, self.progress(stage), self.cancel)
+            self.s.backend.process(stage, folder, run, selection, self.progress(stage, k + 1), self.cancel)
         if self.cancel.is_set():
             return False
         files = self.verify_child(k)
@@ -244,7 +256,7 @@ class Flow:
 
     def publish(self, done):
         self.g["step"] = "export"
-        self.save(phase="export", done=0, total=self.frames)
+        self.save(phase="export", done=0, total=0)
         first = layout.person_dir(self.root, done[0])
         for name in ("terms.txt", "draft.json"):
             write_bytes_atomic(self.root / name, regular(first, name).read_bytes())
@@ -273,7 +285,9 @@ class Flow:
         from .. import sessions as host   # looked up now so the free space is measured the same way for every job
         if host.remaining(self.root) < group_job_bytes(self.frames, self.g["count"]):
             raise Problem("disk", 507)
-        if not self.numbered():
+        numbered = self.numbered()
+        self.start(numbered)
+        if not numbered:
             reset_numbers = self.root / "group"
             for name in ("tracks.npz", "masks.npz", "scene.json", "selection.json"):
                 (reset_numbers / name).unlink(missing_ok=True)

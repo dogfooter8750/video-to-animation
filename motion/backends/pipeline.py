@@ -20,7 +20,7 @@ from ..m2.engine import export_gate
 from ..m3.solve import solve
 from ..m5 import export, mapping
 from ..paths import PINS, model_root
-from . import FrameIssue
+from . import FrameIssue, counting
 from .tracking import unpack_masks
 from .worker import check_file
 
@@ -48,6 +48,7 @@ def prompt(job, request, progress):
         for i, image in enumerate(iter_frames(job)):
             if i == index:
                 chosen.append(image)
+            progress(i + 1, n, step="look")
             yield image
 
     cuts = detect_cuts_info(images())
@@ -72,8 +73,16 @@ def prompt(job, request, progress):
 def keypoints(job, request, progress):
     for name in (kp2d.POSE_MODEL, kp2d.HAND_MODEL):
         check_file("mediapipe/" + name)
-    kp2d.run_kp2d(job, overlay=False)
-    return {"frames": read_clip(job)["frames"]}
+    n, counted = read_clip(job)["frames"], []
+
+    def advance(done, total):
+        counted.append(done)
+        progress(done, total, step="joints")
+
+    kp2d.run_kp2d(job, overlay=False, progress=advance)
+    if not counted:                                   # read back from an earlier run
+        progress(n, n, step="joints", reused=True)
+    return {"frames": n}
 
 
 MASK_GROW = 0.03
@@ -150,10 +159,16 @@ def preview_inputs(job):
 def publish_preview(job, request, progress, report, n, *, retry=False):
     from .preview import make_previews
 
-    root = Path(request["folder"])
-    progress(0, n, "preview")
+    root, control = Path(request["folder"]), Path(request["control"])
+    pictures = 2 * n                                  # Blender draws two views and says nothing meanwhile
+
+    def drawn(count):
+        progress(count // 2, n, "preview", step="preview", count=[count, pictures])
+
+    progress(0, 0, "preview", step="preview")
     start = time.monotonic()
-    mode = make_previews(job, root, request["control"], retry=retry)
+    with counting(control, "render-*/*/*.png", pictures, drawn):
+        mode = make_previews(job, root, request["control"], retry=retry)
     if retry and mode != "rendered":
         raise ValueError("render")
     report["preview"] = mode
@@ -163,7 +178,7 @@ def publish_preview(job, request, progress, report, n, *, retry=False):
         name = "sticks.mp4" if mode == "sticks" else "compare.mp4"
         report["files"]["compare"] = models.digest(root / name)
     models.atomic_json(root / "verified.json", report)
-    progress(n, n, "preview")
+    drawn(pictures)
     return {"preview": mode, "preview_s": round(time.monotonic() - start, 3),
             "compare": mode != "missing", "side": mode == "rendered"}
 
@@ -183,12 +198,12 @@ def finish(job, request, progress):
     root = Path(request["folder"])
     clip = read_clip(job)
     n = clip["frames"]
-    progress(0, n, "smooth")
+    progress(0, 0, "smooth", step="smooth")           # frames cannot be counted here
     start = time.monotonic()
     info = draft(job)
     refined = solve(job)
     info["solve_s"] = round(time.monotonic() - start, 3)
-    progress(0, n, "verify")
+    progress(0, 0, "verify", step="export")
     start = time.monotonic()
     baked = export.bake(job, name="motion")
     files = baked["files"]
