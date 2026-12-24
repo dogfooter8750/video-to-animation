@@ -29,14 +29,12 @@ export class Follower {
   start() {
     let asking = false;                      // one question at a time, however long the answer takes
     setInterval(async () => {
-      if (asking || !this.job || performance.now() - this.read < EVERY * .75) return;      // the page has just read it
+      const {job} = this;
+      if (asking || !job || performance.now() - this.read < EVERY * .75) return;      // the page has just read it
       asking = true;
-      try {this.see(await json(jobPath(this.job)))}
-      catch (err) {
-        if (err.message !== "missing") return;
-        this.job = null;                     // it was deleted
-        this.find();
-      } finally {asking = false}
+      try {this.see(await json(jobPath(job)))}
+      catch (err) {if (err.message === "missing") this.gone(job.id)}
+      finally {asking = false}
     },EVERY);
     return this.find();
   }
@@ -64,6 +62,16 @@ export class Follower {
       if (this.over?.id === job.id) this.over = null;
     }
     if (this.job?.id === job.id) this.read = performance.now();
+    this.changed();
+  }
+
+  // It was deleted, so nothing is said about it any more.
+  gone(id) {
+    if (this.over?.id === id) this.over = null;
+    if (this.job?.id === id) {
+      this.job = null;
+      this.find();
+    }
     this.changed();
   }
 

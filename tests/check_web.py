@@ -1928,6 +1928,39 @@ def check_notes(browser, url, movie, backend):
         context.close()
 
 
+def elsewhere(page, url, key, name, data):
+    """Another tab does something with a job. It asks again while the server is not done with that job."""
+    headers, end = {"Origin": url.rstrip("/"), "X-VTA-Request": "1"}, time.monotonic() + 9
+    while (answer := page.context.request.post(f"{url}api/jobs/{key}/{name}", data=data, headers=headers)).status == 409:
+        assert time.monotonic() < end
+        page.wait_for_timeout(20)
+    assert answer.ok, answer.status
+
+
+def check_deleted_elsewhere(browser, url, movie, backend):
+    """Another tab stops and deletes the conversion that this one keeps an eye on. Its percentage stayed for good."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    running = page.locator("#running")
+    try:
+        backend.hold.set()
+        pick_file(page, movie)
+        page.click("#target")
+        page.click("#convert")
+        wait(page, "#stop:enabled")
+        key = page.url.split("#job=")[1]
+        page.click("#home")
+        expect(running).to_be_visible()
+        elsewhere(page, url, key, "cancel", {})
+        elsewhere(page, url, key, "delete", {"confirm": True})
+        expect(running).to_be_hidden()
+        expect(page).to_have_title("모션 따오기")
+        assert not errors, errors
+        print("A conversion deleted in another tab", flush=True)
+    finally:
+        backend.hold.clear()
+        context.close()
+
+
 def check_still(browser, url, movie):
     """With less motion asked for, nothing plays by itself and the pictures stay. The values go on."""
     context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
@@ -2168,6 +2201,7 @@ def main():
                     for width in (1440, 390):
                         check_next(browser, url, movie, backend, width)
                     check_notes(browser, url, movie, backend)
+                    check_deleted_elsewhere(browser, url, movie, backend)
                 backend = ScreenBackend()
                 with local_server(root / "jobs", movie, backend) as url:
                     for width in (1440, 390):
