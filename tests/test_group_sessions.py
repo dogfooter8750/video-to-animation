@@ -15,7 +15,7 @@ from motion import paths, sessions
 from motion.group import MAX_PEOPLE, layout
 from motion.models import atomic_json, digest
 from motion.paths import group_job_bytes
-from test_sessions import RIGHTS, movie, running  # noqa: F401  (movie is a fixture)
+from test_sessions import PATIENCE, RIGHTS, long_job, movie, running, three_seconds  # noqa: F401  (movie is a fixture)
 
 POINTS = [[.2, .4], [.5, .4], [.8, .4]]
 GROUP = {"frame": 0, "points": POINTS}
@@ -330,6 +330,38 @@ def test_a_new_selection_starts_over_and_a_single_person_selection_leaves_the_gr
         api.wait(key, "done")
         assert not (root / "motion.fbx").exists() and not (root / "contacts.json").exists()
         assert "p1-motion" in api.call("jobs/" + key)["files"]
+
+
+def test_a_refused_pick_of_one_person_costs_no_files(tmp_path, movie, monkeypatch):
+    """Picking one person deletes the result of several. It was gone as well when the pick was then refused."""
+    one, asked, go_on, make = {"frame": 0, "point": [.5, .5]}, threading.Event(), threading.Event(), sessions.preview_video
+
+    def slow(*args):
+        asked.set()
+        assert go_on.wait(PATIENCE)
+        return make(*args)
+
+    monkeypatch.setattr(sessions, "preview_video", slow)
+    with running(tmp_path, FakeGroup()) as api:
+        key = long_job(api, three_seconds(tmp_path, movie))
+        prefix = "jobs/" + key + "/"
+        api.call(prefix + "rights", RIGHTS)
+        api.call(prefix + "select", GROUP)
+        done = api.wait(key, "done")
+        assert {"stage", "all", "p1-motion"} <= set(done["files"])
+        watching = threading.Thread(target=api.call, args=(prefix + "preview", {"view": "compare"}))
+        watching.start()
+        try:
+            assert asked.wait(PATIENCE)
+            for refused, status in ((one | {"trial": True}, 409), (one, 409), (one | {"point": [.5, 2]}, 400)):
+                api.call(prefix + "select", refused, status)
+                assert api.call("jobs/" + key) == done
+        finally:
+            go_on.set()
+            watching.join(PATIENCE)
+    with running(tmp_path) as api:                # and where nothing can be converted
+        api.call(prefix + "select", one, 503)
+        assert api.call("jobs/" + key)["files"] == done["files"]
 
 
 def test_picked_points_are_checked(tmp_path, movie):

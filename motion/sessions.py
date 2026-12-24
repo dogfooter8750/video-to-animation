@@ -595,18 +595,23 @@ class Sessions:
                 if type(n) is not int or not 0 <= n < doc["frames"] or not isinstance(excluded, list) or len(excluded) > 8:
                     raise Problem("point")
                 unfound = unfound_numbers(payload.get("unfound", []), 1)
+                selection = {"point": coordinates(payload["point"]), "frame": n,
+                             "exclude": [coordinates(x) for x in excluded]}
+                trial = payload.get("trial") and doc["range"]["end"] - doc["range"]["start"] > 2
+                # Refuse before anything of the last result is deleted.
+                if self.backend is None:
+                    raise Problem("backend_unavailable", 503)
+                if key in self.previewing and (trial or doc.get("group")):
+                    raise Problem("busy", 409)
                 if doc.pop("group", None) is not None:
                     from .group import flow
                     flow.reset(root)          # the people folders, the stage file and the ZIP are no longer this job's result
-                doc["selection"] = {"point": coordinates(payload["point"]), "frame": n,
-                                    "exclude": [coordinates(x) for x in excluded]}
+                doc["selection"] = selection
                 doc["unfound"] = unfound          # kept beside the selection: it is only for the result's warning
                 doc.pop("film", None)
                 (root / shapes.FILE).unlink(missing_ok=True)
                 stage = "track"
-                if payload.get("trial") and doc["range"]["end"] - doc["range"]["start"] > 2:
-                    if self.backend is None or key in self.previewing:
-                        raise Problem("busy", 409)
+                if trial:
                     # Align to source time, keeping the picked frame inside the test clip.
                     rate = doc["fps"]
                     offset = min(max(0, n - round(rate)), max(0, doc["frames"] - round(2 * rate)))
