@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from motion import paths, server, sessions, transfer, web_media
+from motion import paths, scenes, server, sessions, transfer, web_media
 from motion.models import atomic_json, digest
 from motion.tool_paths import find_media_tool
 from motion.web_media import interval, inspect_video
@@ -401,6 +401,26 @@ def test_expiry_and_orphans(tmp_path, movie):
         (orphan / "stream.part").write_bytes(b"part")
     with running(tmp_path):
         assert not orphan.exists()
+
+
+def test_a_scan_cut_off_with_the_program_leaves_no_copy(tmp_path, movie, monkeypatch):
+    """Its small video can be watched like the original, so the next start has to take that away as well."""
+    incoming, kept, media = tmp_path / "data/incoming", tmp_path / "kept", scenes.media
+
+    def seen(*args):
+        media(*args)
+        shutil.copytree(incoming, kept)           # what is there when the program is closed at this moment
+
+    monkeypatch.setattr(scenes, "media", seen)
+    with running(tmp_path) as api:
+        api.call("uploads", movie, 201)
+    upload, = kept.iterdir()
+    assert {path.name for path in upload.glob("scene-*/*")} == {"frames.gray", "strip.jpg", "overview.mp4"}
+    (upload / "strip.part").write_bytes(b"part")  # the pictures are made after a scan that ran out of time
+    shutil.rmtree(incoming)
+    kept.rename(incoming)
+    with running(tmp_path):
+        assert not list(incoming.iterdir())
 
 
 def test_a_disk_that_hangs_does_not_stop_the_answers(tmp_path):

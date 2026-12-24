@@ -213,8 +213,12 @@ def acquire(root):
 
 def erase_upload(path):
     # Dedicated staging names only. No traversal through user-supplied paths.
-    for name in ("stream.part", "source.bin", "upload.json", "session.json", STRIP, OVERVIEW):
+    for name in ("stream.part", "source.bin", "upload.json", "session.json", STRIP, OVERVIEW, "strip.part"):
         (path / name).unlink(missing_ok=True)
+    for scene in path.glob("scene-*"):            # of a scan that ended with the program, before it could tidy up
+        for name in ("frames.gray", STRIP, OVERVIEW):
+            (scene / name).unlink(missing_ok=True)
+        scene.rmdir()
     path.rmdir()
 
 
