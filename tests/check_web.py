@@ -1882,6 +1882,7 @@ def check_notes(browser, url, movie, backend):
     context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
     context.add_init_script(f"({NOTES})()")
     page.goto(url)
+    wait(page, "#opening")
     bell, notes = page.locator("#bell"), "window.notes.map(note => note.title + ' | ' + note.body)"
 
     def convert():

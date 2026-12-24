@@ -140,7 +140,7 @@
   "run.sh": "b7e44dd8098078cf667a4d94cbf67a16dabe7dcd6317730a6e734abca395ec4a",
   "targets/mannequin26.json": "3c8d96c2ff0e11a89639aa47b46817101725c7bf621ad99264bf3a7d20a3b0bb",
   "tests/check_gpu_web.py": "a0b56c9c1a6d2f20b71f50d7de3b8b02e0c3e29a78bf175a273b178512c4d0b0",
-  "tests/check_web.py": "eaa22972a050ad2dde5a62cb1de65048b6e95d04c3373e26b87b9d41cde3b977",
+  "tests/check_web.py": "768320161172a2fee49b747eb6145e6dc4e47f8d948efd75f8db186e9ec9fe2d",
   "tests/stage.test.mjs": "dbaff156d7dcbffbd2a7ee62810c66d89bb8fd1a98381aab09a646a6e1302456",
   "tests/test_awake.py": "a539ed2c553d1a4a475684efd8657248c65c12ef79b4135d4bb8deabb2902084",
   "tests/test_camera.py": "50ee77566d7dca58692f22f9437a1f8422c87bbd5a08436e94035c411669c015",
