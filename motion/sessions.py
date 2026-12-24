@@ -279,6 +279,7 @@ class Sessions:
         self.finding = {}                         # job -> what ends its search
         self.surveying = {}                       # job -> what ends the making of its overview, and what says it is over
         self.showing = {}                         # job -> its step and what is seen in the frame being worked on
+        self.unwritten = {}                       # job -> how it ended, while the disk has no room for that
         self.digests = {}
         self.thumbing = threading.Lock()          # one small picture at a time, and none while a job is deleted
         self.stop = threading.Event()
@@ -407,11 +408,12 @@ class Sessions:
         data = read(folder(self.jobs, key), "session.json")
         if data.get("id") != key:
             raise Problem("missing", 404)
-        return data
+        return data | self.unwritten.get(key, {})
 
     def save(self, key, data, **changes):
         data.update(changes)
         atomic_json(folder(self.jobs, key) / "session.json", data)
+        self.unwritten.pop(key, None)
 
     def view(self, key):
         with self.lock:
@@ -763,7 +765,7 @@ class Sessions:
                         result["state"] = "done"
                     self.save(key, current, **result)
                 except (ValueError, OSError, Problem, TypeError, KeyError):
-                    pass
+                    self.unwritten[key] = result     # it would read as running, which nobody can stop or delete
 
     def turn(self, key, doc, rows, known):
         """The job has its turn on the GPU: the clock starts now. The time it stood in the queue is not counted."""

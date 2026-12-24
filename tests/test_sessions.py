@@ -4,6 +4,7 @@
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Run the real HTTP, FFmpeg and queue path with deterministic test output."""
 from contextlib import closing, contextmanager, suppress
+import errno
 import http.client
 import json
 import os
@@ -421,6 +422,36 @@ def test_a_scan_cut_off_with_the_program_leaves_no_copy(tmp_path, movie, monkeyp
     kept.rename(incoming)
     with running(tmp_path):
         assert not list(incoming.iterdir())
+
+
+@pytest.mark.parametrize("state", ["done", "failed"])
+def test_a_full_disk_at_the_end_does_not_lock_the_job(tmp_path, movie, monkeypatch, state):
+    """How it ended cannot be written down. The job then read as running until the next start, and nobody could delete
+    it to make room."""
+    fake, full, write = FakeBackend(), [True], sessions.atomic_json
+    fake.error = state == "failed"
+
+    def atomic(path, data):
+        if full and data.get("state") == state:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(path, data)
+
+    monkeypatch.setattr(sessions, "atomic_json", atomic)
+    with running(tmp_path, fake) as api:
+        key = api.create(movie)
+        route = "jobs/" + key + "/"
+        api.call(route + "rights", RIGHTS)
+        api.call(route + "select", PICK)
+        data = api.wait(key, state)
+        assert data["error"] == ("processing" if fake.error else None) and bool(data["files"]) != fake.error
+        assert api.call("jobs")["jobs"][0]["state"] == state
+        if fake.error:
+            full.clear()
+            fake.error = False
+            api.call(route + "resume", {})
+            assert api.wait(key, "done")["files"]
+        api.call(route + "delete", {"confirm": True})
+        assert api.call("jobs") == {"jobs": []}
 
 
 def test_a_disk_that_hangs_does_not_stop_the_answers(tmp_path):
