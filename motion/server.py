@@ -154,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response(service.ingest(url=data["url"]), 201)
         if self.path == "/api/jobs":
             return self.json_response(service.create(data), 202)
-        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/(select|cancel|resume|retry|rights|range|delete|preview|render|find)", self.path)
+        match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/(select|cancel|resume|retry|range|delete|preview|render|find)", self.path)
         if not match:
             raise Problem("missing", 404)
         if match[2] == "preview":

@@ -29,7 +29,6 @@ LIMIT_FRAMES = 600
 LONG_SIDE = 1920
 CLIP_MAX_MB = 20.0
 CRF_START, CRF_STEP, CRF_MAX = 14, 2, 22
-RIGHTS_KINDS = ("self_shot", "live_action", "game_capture", "other")
 WEAPONS = ("auto", "none", "straight")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -148,19 +147,15 @@ def _encode(src: str, dst: Path, start_s: float, dur_s: float, fps: Fraction, sc
     _run(cmd, "클립 인코딩", timeout=1800, job=job)
 
 
-def make_clip(job: Job, start_s: float, end_s: float, rights: dict | None = None, weapon: str = "auto",
-              max_mb: float = CLIP_MAX_MB) -> dict:
+def make_clip(job: Job, start_s: float, end_s: float, weapon: str = "auto", max_mb: float = CLIP_MAX_MB) -> dict:
     """`[start_s, end_s]` 를 잘라 정본 클립 `clip.mp4` · `clip.json`(2.1절)을 만든다. 돌려주는 값 = `clip.json` 내용.
 
-    `rights` = `{kind: self_shot|live_action|game_capture|other, note}`(없으면 비움 — 내보내기 전에 화면이 묻는다).
     길이 · 프레임 수가 상한을 넘으면 `JobError("clip_too_long")`, 권장 10초를 넘으면 경고를 남긴다.
     """
     if not (start_s >= 0 and end_s > start_s):
         raise JobError("range_invalid", f"구간이 맞지 않는다: {start_s} ~ {end_s}")
     if weapon not in WEAPONS:
         raise ValueError(f"weapon 은 {WEAPONS} 중 하나: {weapon}")
-    if rights is not None and rights.get("kind") not in RIGHTS_KINDS:
-        raise ValueError(f"rights.kind 는 {RIGHTS_KINDS} 중 하나: {rights.get('kind')}")
     src = read_source(job)
     if not Path(src["path"]).is_file():
         raise JobError("source_missing", "원본 파일을 찾을 수 없어요.")
@@ -201,7 +196,6 @@ def make_clip(job: Job, start_s: float, end_s: float, rights: dict | None = None
     clip = {
         "schema": CLIP_SCHEMA,
         "source": {"kind": src["kind"], "ref": src["ref"], "sha256": src["sha256"]},
-        "rights": {"kind": (rights or {}).get("kind"), "note": (rights or {}).get("note", ""), "confirmed": (rights or {}).get("confirmed") is True},
         "range": {"start_s": float(start_s), "end_s": float(end_s)},
         "fps": {"num": fps.numerator, "den": fps.denominator},
         "frames": frames, "width": out["width"], "height": out["height"], "scaled_from": scaled_from,
@@ -415,9 +409,9 @@ def cut_clip_to(job: Job, a: int, b: int, why: str, extra: dict | None = None) -
     return clip
 
 
-def run_input(job: Job, video, start_s: float, end_s: float, rights: dict | None = None, weapon: str = "auto") -> dict:
+def run_input(job: Job, video, start_s: float, end_s: float, weapon: str = "auto") -> dict:
     """세 단계를 상태 파일(8.3절)에 맞춰 돌린다. 입력이 같고 산출물이 있으면 건너뛴다. 돌려주는 값 = `clip.json` 내용."""
-    opts = {"start_s": float(start_s), "end_s": float(end_s), "rights": rights, "weapon": weapon}
+    opts = {"start_s": float(start_s), "end_s": float(end_s), "weapon": weapon}
     if "://" in str(video) or not Path(video).is_file():
         raise JobError("source_missing", "로컬 파일을 선택해 주세요.")
     if job.options.get("clip_request") != opts:

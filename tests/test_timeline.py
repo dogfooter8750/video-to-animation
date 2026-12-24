@@ -83,7 +83,7 @@ def test_the_pictures_and_the_small_video_are_on_the_clock_of_the_file(tmp_path,
         root = api.app.sessions.jobs / key
         assert (root / "strip.jpg").is_file()                                 # there when the page opens
         assert job["overview"] is (root / "overview.mp4").is_file() is bool(short)
-        status, mime, strip = fetch(api, key, "strip")                        # no rights yet: it is their own video
+        status, mime, strip = fetch(api, key, "strip")
         assert (status, mime) == (200, "image/jpeg")
         for k, value in enumerate(brightness(strip, shape)):
             assert (value - 20) / 3 == pytest.approx(frame((k + .5) * seconds / 40), abs=2), k

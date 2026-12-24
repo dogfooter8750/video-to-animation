@@ -257,6 +257,21 @@ def test_a_click_on_nobody_is_told_apart_from_a_lost_person(tmp_path, monkeypatc
     assert failed.value.code == expected and failed.value.frame == tracked["frame"]
 
 
+def test_the_library_export_needs_the_terms_and_asks_nothing(tmp_path):
+    job = Job.create("terms", root=tmp_path)
+    engine = {"name": "body", "license": "test", "commercial_ok": True, "license_snapshot": "m2/terms.txt"}
+    write_json(job.path("m2/draft.json"), {"engine": engine})
+    with pytest.raises(export.ExportBlocked, match="license_snapshot_missing"):
+        export.check_export_gate(job)
+    job.path("m2/terms.txt").write_bytes(b"Test data only")
+    export.check_export_gate(job)
+    write_json(job.path("clip.json"), {"rights": {"kind": None, "confirmed": False}})        # of an older version
+    export.check_export_gate(job)
+    write_json(job.path("m2/draft.json"), {"engine": engine | {"commercial_ok": False}})
+    with pytest.raises(export.ExportBlocked, match="commercial_ok_false"):
+        export.check_export_gate(job)
+
+
 def test_resume_rejects_changed_fbx_and_verification(tmp_path):
     files = {"root": tmp_path / "motion.fbx", "verify": tmp_path / "verify.json"}
     for p in files.values():

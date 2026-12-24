@@ -64,7 +64,7 @@ function fail(err) {
   showError(({range:"shorter",expired:"again",disk:"space",too_large:"limits",duration:"limits",
     tools:"tools",url:"direct",address:"direct",playlist:"direct",timeout:"again",network:"direct",
     rate:"rate",busy:"busy",state:"busy",preview:"previewError",unverified:"unverified",missing:"missing",connect:"connect",
-    backend_unavailable:"unavailable",fullscreen:"fullError",rights:"rightsHelp",
+    backend_unavailable:"unavailable",fullscreen:"fullError",
     unavailable:"unverified",format:"format",video:"format",codec:"codec",dimensions:"dimensions",
     fps:"fps",still:"still",page:"page",offline:"offline",
     find:"findError"
@@ -444,18 +444,15 @@ function results() {
   visible("warning",!sample);
   $("warning").disabled = !job?.issue;
   text("warning",job?.issue ? issueText(job.issue)+" · "+t(job.issue.kind) : t("warn"));
-  visible("rights",!sample);
   visible("downloads",!sample && !group);
   visible("group-table",!sample && !!group);
   visible("group-downloads",!sample && !!group);
   visible("save-help",!sample);
   visible("mannequin",sample);
   if (sample) return;
-  $("kind").disabled = busy;
-  $("confirmed").disabled = busy || !$("kind").value;
   const everything = group ? job.files.some(name => /^p\d+-/.test(name)) && job.files.includes("all") :
     keys.every(k => canSave(job,k));
-  text("save-help", !job.confirmed ? t("rightsHelp") : everything ? t("ready") : t("unverified"));
+  text("save-help",t(everything ? "permission" : "unverified"));
   for (const name of keys) $(name).disabled = busy || !canSave(job,name);
   if (group) crowdResults(group,made);
 }
@@ -673,11 +670,7 @@ async function accept(data) {
   follower.see(job);
   if (screen === "range") picker.open(job,job.trial || job.range);
   if (screen === "selection" && job.available && status.gpu?.name) await measure();
-  if (screen === "results") {
-    $("kind").value = job.kind || "";
-    $("confirmed").checked = job.confirmed;
-    visible("frames",false);
-  }
+  if (screen === "results") visible("frames",false);
   if (waits() && player.loaded) {            // its video is shown by the waiting screen
     player.reset();
     view = "";
@@ -917,21 +910,6 @@ async function recheck() {
   else if (screen === "recover") (short() ? $("recheck") : $("resume")).focus();
 }
 
-async function rights() {
-  await perform(async () => {
-    const kind = $("kind").value;
-    const confirmed = !!kind && $("confirmed").checked;
-    try {
-      if (kind || job.confirmed) job = await json(jobPath(job,"rights"),{kind:kind || job.kind,confirmed});
-      $("confirmed").checked = job.confirmed;
-    } catch (err) {
-      job.confirmed = false;
-      $("confirmed").checked = false;
-      throw err;
-    }
-  });
-}
-
 function openJob(id) {
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   // It ended on this screen. Its video may still be in the making, and the server does not make it twice at a time.
@@ -1099,8 +1077,6 @@ function bind() {
     player.pause();
     await media(view === "side" ? "compare" : "side",player.frame);
   });
-  $("kind").onchange = () => {$("confirmed").checked = false; rights()};
-  $("confirmed").onchange = rights;
   for (const name of keys) {
     $(name).onclick = () => {
       if (!canSave(job,name)) return;

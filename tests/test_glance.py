@@ -19,7 +19,7 @@ from motion.group import layout
 from motion.io import read_json, write_json
 from motion.rig import KP70
 from test_group_sessions import GROUP, FakeGroup
-from test_sessions import PICK, RIGHTS, FakeBackend, movie, running  # noqa: F401  (movie is a fixture)
+from test_sessions import PICK, FakeBackend, movie, running  # noqa: F401  (movie is a fixture)
 from test_steps import Predictor, Said, small_job
 
 
@@ -333,7 +333,6 @@ def test_the_film_of_several_people_has_each_of_them(tmp_path, movie):
 
         service.report_step = report_step
         key = api.create(movie)
-        api.call(f"jobs/{key}/rights", RIGHTS)
         api.call(f"jobs/{key}/select", GROUP)
         done = api.wait(key, "done")
         assert done["progress"]["film"] == {"followed": 2, "marked": 3, "posed": 6}

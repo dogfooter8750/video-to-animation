@@ -15,7 +15,7 @@ from motion import paths, sessions
 from motion.group import MAX_PEOPLE, layout
 from motion.models import atomic_json, digest
 from motion.paths import group_job_bytes
-from test_sessions import PATIENCE, RIGHTS, long_job, movie, running, three_seconds  # noqa: F401  (movie is a fixture)
+from test_sessions import PATIENCE, long_job, movie, running, three_seconds  # noqa: F401  (movie is a fixture)
 
 POINTS = [[.2, .4], [.5, .4], [.8, .4]]
 GROUP = {"frame": 0, "points": POINTS}
@@ -128,12 +128,9 @@ class FakeGroup:
         progress(2, 2, "export")
 
 
-def start(api, movie, rights=True):
+def start(api, movie):
     key = api.create(movie)
-    prefix = "jobs/" + key + "/"
-    if rights:
-        api.call(prefix + "rights", RIGHTS)
-    return key, prefix, api.app.sessions.jobs / key
+    return key, "jobs/" + key + "/", api.app.sessions.jobs / key
 
 
 def test_people_are_converted_one_after_another_and_published_with_one_stage(tmp_path, movie):
@@ -345,7 +342,6 @@ def test_a_refused_pick_of_one_person_costs_no_files(tmp_path, movie, monkeypatc
     with running(tmp_path, FakeGroup()) as api:
         key = long_job(api, three_seconds(tmp_path, movie))
         prefix = "jobs/" + key + "/"
-        api.call(prefix + "rights", RIGHTS)
         api.call(prefix + "select", GROUP)
         done = api.wait(key, "done")
         assert {"stage", "all", "p1-motion"} <= set(done["files"])
@@ -438,14 +434,22 @@ def test_a_job_that_is_still_running_cannot_be_reselected_or_deleted(tmp_path, m
         api.wait(key, "done")
 
 
-def test_downloads_follow_the_rights_gate_and_reject_changed_files(tmp_path, movie):
-    with running(tmp_path, FakeGroup()) as api:
-        key, prefix, root = start(api, movie, rights=False)
+def test_downloads_wait_for_the_conversion_and_reject_changed_files(tmp_path, movie):
+    fake, gate = FakeGroup(), threading.Event()
+    fake.hold = (2, gate)
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
         api.call(prefix + "select", GROUP)
+        assert fake.entered.wait(PATIENCE)
+        view = api.call("jobs/" + key)
+        assert view["files"] == [] and all(p["files"] == [] for p in view["group"]["people"])
+        for name in ("all", "stage", "p1-motion"):               # person 1 is ready, the others are not
+            api.call(prefix + "files/" + name, status=403)
+        gate.set()
         done = api.wait(key, "done")
-        assert done["files"] == []
-        api.call(prefix + "files/all", status=403)
-        api.call(prefix + "rights", RIGHTS)
+        assert {"all", "stage", "p1-motion"} <= set(done["files"]) and not {"confirmed", "kind"} & done.keys()
+        assert api.call(prefix + "files/stage").startswith(b"Kaydara")
+        assert zipfile.is_zipfile(io.BytesIO(api.call(prefix + "files/all")))
         assert api.call(prefix + "files/p1-motion").startswith(b"Kaydara")
         path = layout.person_dir(root, 0) / "motion.fbx"
         previous = path.read_bytes()

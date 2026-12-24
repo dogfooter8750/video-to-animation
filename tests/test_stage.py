@@ -18,7 +18,7 @@ from motion import paths, sessions, web_media
 from motion.models import atomic_json
 from motion.tool_paths import find_media_tool
 from motion.transfer import Limits, Problem
-from test_sessions import FakeBackend, PICK, RIGHTS, movie, running
+from test_sessions import FakeBackend, PICK, movie, running
 
 
 @pytest.fixture(autouse=True)
@@ -69,7 +69,6 @@ def test_preview_is_a_separate_bounded_proxy(tmp_path, movie):
         data = api.call(route + "preview", {"view": "clip"})
         assert data[4:8] == b"ftyp" and data != movie and data != (root / "clip.mp4").read_bytes()
         assert len(data) <= 12 * 1024**2 and not list(root.glob("preview-*"))
-        api.call(route + "files/clip", status=403)
         api.call(route + "preview", {"view": "../source.bin"}, 404)
         api.call(route + "preview", {"view": "compare"}, 409)
         api.call(route + "preview", {"view": "clip", "path": "source.bin"}, 400)
@@ -85,16 +84,14 @@ def test_recut_invalidates_selection_and_export(tmp_path, movie):
         api.call(route + "select", PICK)
         api.wait(key, "done")
         assert api.call(route + "preview", {"view": "compare"})[4:8] == b"ftyp"
-        api.call(route + "files/compare", status=403)
-        assert api.call(route + "rights", RIGHTS)["files"]
+        assert api.call(route + "files/motion").startswith(b"Kaydara")
         api.call(route + "range", {"start": 0, "end": 100}, 422)
         api.call(route + "range", {"start": 0, "end": .5})
         second = api.wait(key, "needs_user")
         assert second["frames"] == 15 and second["seconds"] == 1 and second["source_fps"] == 30
         assert second["source_rate"] == "30"
-        assert not second["files"] and not second["confirmed"] and not second["views"]
+        assert not second["files"] and not second["views"]
         assert "selection" not in api.app.sessions.get(key)
-        api.call(route + "rights", RIGHTS)
         api.call(route + "files/motion", status=403)
         api.call(route + "preview", {"view": "compare"}, 409)
 
@@ -209,7 +206,7 @@ def test_render_failure_cancel_and_restart_preserve_outputs(tmp_path, movie):
             {"code": "local", "range": [4, 5]}])
         (root / "compare.mp4").replace(root / "sticks.mp4")
         atomic_json(root / "verified.json", report)
-        row = api.call(route + "rights", RIGHTS)
+        row = api.call("jobs/" + key)
         assert row["warnings"] == [{"kind": "contact", "start": 3, "end": 19},
                                    {"kind": "pose", "start": 4, "end": 5}]
         assert api.call(route + "files/compare") == (root / "sticks.mp4").read_bytes()

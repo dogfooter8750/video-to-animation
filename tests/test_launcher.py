@@ -232,6 +232,7 @@ def test_a_missing_uv_is_named_in_one_line(tmp_path, script, lang):
 
 
 def test_local_input_only(tmp_path):
+    from motion.io import inputs_hash, write_json
     from motion.jobs import Job, JobError
     from motion.m0_input import run_input
     from motion.tool_paths import find_media_tool
@@ -249,8 +250,13 @@ def test_local_input_only(tmp_path):
                     "color=c=blue:s=160x120:r=30:d=1", "-c:v", "libx264", str(source)],
                    check=True, env=paths.child_env(), timeout=20)
     clip = run_input(job, source, 0, 1)
-    assert clip["frames"] == 30
+    assert clip["frames"] == 30 and "rights" not in clip
     assert run_input(job, source, 0, 1)["frames"] == 30
+    # Older versions also wrote where the video came from. The steps after this one take both files for the same input.
+    path = job.path("clip.json")
+    same = inputs_hash([path])
+    write_json(path, clip | {"rights": {"kind": "self_shot", "note": "", "confirmed": True}})
+    assert inputs_hash([path]) == same
 
 
 def test_a_second_start_shows_the_running_address(monkeypatch, capsys):

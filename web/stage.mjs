@@ -44,7 +44,7 @@ export function sampleFrames(count, slots) {
 }
 
 export function canSave(job, name) {
-  return job?.state === "done" && job.confirmed === true && job.files.includes(name);
+  return job?.state === "done" && job.files.includes(name);
 }
 
 // Several people. A single pick keeps the original request, so older servers and tests see no change.

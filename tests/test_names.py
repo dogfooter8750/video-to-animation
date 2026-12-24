@@ -15,7 +15,7 @@ import pytest
 
 from motion import names, paths, sessions
 from test_group_sessions import GROUP, FakeGroup
-from test_sessions import PICK, RIGHTS, FakeBackend, movie, running  # noqa: F401  (movie is a fixture)
+from test_sessions import PICK, FakeBackend, movie, running  # noqa: F401  (movie is a fixture)
 
 KOREAN = "공원 트릭킹 (2회차)"
 
@@ -104,7 +104,6 @@ def test_the_chosen_name_follows_the_video_to_its_files(tmp_path, movie):
         api.wait(key, "done")
         row = api.call("jobs")["jobs"][0]
         assert (row["state"], row["percent"], row["people"]) == ("done", None, 1) and 1 <= row["took"] <= 5
-        api.call(f"jobs/{key}/rights", RIGHTS)
         for file, saved in (("motion", "motion.fbx"), ("inplace", "inplace.fbx"), ("contacts", "contacts.json"),
                             ("compare", "compare.mp4"), ("clip", "clip.mp4")):
             assert headers(api, f"jobs/{key}/files/{file}")[0] == f"{KOREAN}_{saved}"
@@ -124,7 +123,6 @@ def test_a_video_without_a_usable_name_saves_plain_files(tmp_path, movie):
             assert upload["name"] is None and api.call("jobs/" + key)["name"] is None
             api.call(f"jobs/{key}/select", PICK)
             api.wait(key, "done")
-            api.call(f"jobs/{key}/rights", RIGHTS)
             assert headers(api, f"jobs/{key}/files/motion")[0] == "motion.fbx"
         # A job from before names were kept.
         doc = sessions.read(api.app.sessions.jobs / key, "session.json")
@@ -150,7 +148,6 @@ def test_a_link_gives_the_job_its_name(tmp_path, movie, monkeypatch):
 def test_every_file_of_several_people_has_the_name_in_front(tmp_path, movie):
     with running(tmp_path, FakeGroup()) as api:
         key = start(api, movie, "duo.mp4")[1]
-        api.call(f"jobs/{key}/rights", RIGHTS)
         api.call(f"jobs/{key}/select", GROUP)
         view = api.wait(key, "done")
         assert api.call("jobs")["jobs"][0]["people"] == view["group"]["count"] == 3

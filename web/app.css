@@ -22,7 +22,7 @@ button,input,select { color:inherit; font:inherit; min-width:0 }
 button,select,input[type=url],input[type=number] {
   background:var(--paper); border:1px solid var(--line); border-radius:5px; padding:10px 14px; font-size:14px;
 }
-button,.tools,.top,.row,.deck,.deck button,.rule,.tag,.alert,#rights label,dialog form {
+button,.tools,.top,.row,.deck,.deck button,.rule,.tag,.alert,dialog form {
   display:flex; align-items:center; gap:9px;
 }
 button { cursor:pointer; font-weight:600; justify-content:center; min-height:42px; line-height:1.35 }
@@ -141,8 +141,6 @@ details button { display:inline-flex }
 #error { margin:0 0 9px }
 .status { flex:1 }
 #meter { flex:1; min-width:60px; max-width:265px }
-#rights { font-size:14px }
-#confirmed { width:17px; height:17px; margin:0 }
 #warning { text-align:left }
 #warning:disabled { opacity:1 }
 footer { padding:17px 26px; display:flex; gap:8px 18px; flex-wrap:wrap; font-size:12px }
@@ -214,8 +212,6 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   #estimate { flex-basis:100% }
   #downloads button:last-child { flex-basis:100% }
   #picked { flex-basis:100% }
-  #rights { font-size:12px }
-  #rights label { gap:5px }
   .alert { font-size:13px; padding:9px 11px }
   footer { padding:15px }
   dialog { padding-inline:14px }

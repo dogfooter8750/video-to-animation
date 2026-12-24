@@ -213,8 +213,9 @@ def test_tree_size(tmp_path):
 
 
 # --- 구현 10차(E3 실측): clip.json 의 출처 메모(rights)는 단계 입력 지문에 넣지 않는다 ----------------------------------------------------------
-def _clip(path, rights, frames=40):
-    mio.write_json(path, {"schema": "clip/1", "frames": frames, "fps": {"num": 25, "den": 1}, "width": 320, "height": 240, "rights": rights, "cuts": []}, indent=1)
+def _clip(path, rights=None, frames=40):
+    memo = {} if rights is None else {"rights": rights}                      # 새로 쓰는 clip.json 에는 그 칸이 없다
+    mio.write_json(path, {"schema": "clip/1", "frames": frames, "fps": {"num": 25, "den": 1}, "width": 320, "height": 240, **memo, "cuts": []}, indent=1)
     return path
 
 
@@ -226,6 +227,9 @@ def test_inputs_hash_ignores_the_rights_memo_in_clip_json_but_not_other_fields(t
     _clip(a, {"kind": "self_shot", "note": "내가 찍음"})
     h1 = mio.inputs_hash([a, mp4], {"k": 1})
     assert str(h0) == str(h1) and h0.startswith("sha256:")                   # 메모를 고쳐도 같은 입력이다
+    _clip(a)
+    assert "rights" not in mio.read_json(a)
+    assert str(mio.inputs_hash([a, mp4], {"k": 1})) == str(h0)               # 그 칸이 없는 새 clip.json 도 같은 입력이다
     _clip(a, {"kind": "other", "note": "x"}, frames=41)
     assert str(mio.inputs_hash([a, mp4], {"k": 1})) != str(h0)               # 다른 칸이 바뀌면 달라진다
     other = tmp_path / "other.json"                                          # 이름이 clip.json 이 아닌 파일은 바이트 그대로

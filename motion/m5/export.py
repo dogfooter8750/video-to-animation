@@ -60,7 +60,7 @@ class BlenderError(Exception):
 
 
 class ExportBlocked(Exception):
-    """내보내기 문에 걸렸다(라이선스 · 권리 표시). `code` 는 `commercial_ok_false` · `license_snapshot_missing` · `rights_missing` 등."""
+    """내보내기 문에 걸렸다(라이선스). `code` 는 `commercial_ok_false` · `license_snapshot_missing` 등."""
 
     def __init__(self, code: str, message: str = ""):
         super().__init__(f"{code}: {message}" if message else code)
@@ -636,7 +636,7 @@ def _bake_files(job, name: str) -> dict:
 
 
 def check_export_gate(job) -> None:
-    """내보내기 문(4.1절) + 권리 표시(2.1절 `rights`). 막히면 `ExportBlocked`."""
+    """내보내기 문(4.1절). 막히면 `ExportBlocked`."""
     draft = job.path("m2", "draft.json")
     ok, reason = export_gate(draft)
     if not ok and reason.startswith("license_snapshot_missing"):
@@ -644,10 +644,6 @@ def check_export_gate(job) -> None:
     if not ok:
         code, _, msg = reason.partition(":")
         raise ExportBlocked(code.strip(), msg.strip())
-    clip_p = job.path("clip.json")
-    rights = (read_json(clip_p).get("rights") or {}) if clip_p.is_file() else {}
-    if rights.get("kind") not in {"self_shot", "live_action", "game_capture", "other"} or rights.get("confirmed") is not True:
-        raise ExportBlocked("rights_missing", "영상의 출처와 이용 허가를 확인해 주세요.")
 
 
 def export(job, out_dir, inplace: bool | None = None, heading_norm: bool | None = None) -> dict:

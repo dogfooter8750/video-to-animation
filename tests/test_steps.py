@@ -18,7 +18,7 @@ from motion.io import read_json, write_json
 from motion.jobs import Job
 from motion.m2 import kp2d
 from test_group_sessions import GROUP, FakeGroup
-from test_sessions import PICK, RIGHTS, FakeBackend, movie, running  # noqa: F401  (movie is a fixture)
+from test_sessions import PICK, FakeBackend, movie, running  # noqa: F401  (movie is a fixture)
 
 
 @pytest.fixture(autouse=True)
@@ -685,7 +685,6 @@ def test_several_people_are_counted_one_after_another(tmp_path, movie):
     fake.hold = (2, gate)
     with running(tmp_path, fake) as api:
         key = api.create(movie)
-        api.call(f"jobs/{key}/rights", RIGHTS)
         api.call(f"jobs/{key}/select", GROUP)
         assert fake.entered.wait(8)
         shown = api.call("jobs/" + key)["progress"]

@@ -302,10 +302,9 @@ test("timeline includes the true first and last frames", () => {
 });
 
 test("download eligibility is specific to a verified file", () => {
-  const job = {state:"done",confirmed:true,files:["motion"]};
+  const job = {state:"done",files:["motion"]};
   assert(canSave(job,"motion"));
   assert(!canSave(job,"inplace"));
-  assert(!canSave({...job,confirmed:false},"motion"));
   assert(!canSave({...job,state:"running"},"motion"));
 });
 
@@ -417,7 +416,7 @@ test("warnings and download names of several people", () => {
 test("a group job with some failed people still opens the results, and none done opens recovery", () => {
   assert.equal(screenFor({state:"done", group:{count:3, failed:[2]}}), "results");
   assert.equal(screenFor({state:"failed", group:{count:3, failed:[1,2,3]}}), "recover");
-  const job = {state:"done", confirmed:true, files:["all", "stage", "p1-motion"]};
+  const job = {state:"done", files:["all", "stage", "p1-motion"]};
   assert(canSave(job, "all") && canSave(job, "p1-motion") && !canSave(job, "p2-motion"));
 });
 

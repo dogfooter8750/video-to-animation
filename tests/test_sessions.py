@@ -23,7 +23,6 @@ from motion.tool_paths import find_media_tool
 from motion.web_media import interval, inspect_video
 
 PICK = {"frame": 0, "point": [.5, .35], "exclude": [[.9, .8]]}
-RIGHTS = {"kind": "self_shot", "confirmed": True}
 
 
 class FakeBackend:
@@ -152,7 +151,8 @@ class Client:
         return key
 
 
-def test_upload_to_download_rights_and_revocation(tmp_path, movie):
+def test_upload_to_download(tmp_path, movie):
+    """The files of a finished conversion can be saved at once. Every other check stays."""
     fake = FakeBackend()
     with running(tmp_path, fake) as api:
         key = api.create(movie)
@@ -160,17 +160,14 @@ def test_upload_to_download_rights_and_revocation(tmp_path, movie):
         root = api.app.sessions.jobs / key
         assert not (tmp_path / "other.x").exists()
         assert api.call("jobs")["jobs"][0]["id"] == key
-        api.call(prefix + "files/clip", status=403)
+        assert api.call("jobs/" + key)["files"] == []
+        for path in ("motion", "inplace", "contacts", "compare"):
+            api.call(prefix + "files/" + path, status=403)
+        assert api.call(prefix + "files/clip") == (root / "clip.mp4").read_bytes()       # their own video, already cut
         for bad in ({"frame": 24}, {"point": [2, 1]}, {"point": [True, .3]}, {"exclude": [[-.01, .7]]}):
             api.call(prefix + "select", PICK | bad, 400)
         api.call(prefix + "select", PICK)
-        assert api.wait(key, "done")["files"] == []
-        for path in ("motion", "inplace", "contacts", "compare", "clip"):
-            api.call(prefix + "files/" + path, status=403)
-        api.call(prefix + "rights", {"kind": "other", "confirmed": 1}, 400)
-        view = api.call(prefix + "rights", RIGHTS | {"note": "private diagnostic"})
-        assert set(view["files"]) == {"motion", "inplace", "contacts", "compare"}
-        assert "private diagnostic" not in str(view)
+        assert set(api.wait(key, "done")["files"]) == {"motion", "inplace", "contacts", "compare"}
         assert api.call(prefix + "files/motion") == (root / "motion.fbx").read_bytes()
         assert api.call(prefix + "files/inplace") == (root / "inplace.fbx").read_bytes()
         assert api.call(prefix + "files/contacts") == b"[]"
@@ -178,9 +175,6 @@ def test_upload_to_download_rights_and_revocation(tmp_path, movie):
         assert api.call(prefix + "files/clip") == (root / "clip.mp4").read_bytes()
         for path in ("../source.bin", "draft.json", "session.json", "%2e%2e/clip.mp4", "motion?path=x"):
             api.call(prefix + "files/" + path, status=404)
-        api.call(prefix + "rights", RIGHTS | {"confirmed": False})
-        api.call(prefix + "files/motion", status=403)
-        api.call(prefix + "rights", RIGHTS)
         assert fake.calls == ["track", "convert"]
         for name in ("clip.mp4", "clip.json", "draft.json", "terms.txt", "verified.json", "motion.fbx"):
             path = root / name
@@ -191,13 +185,57 @@ def test_upload_to_download_rights_and_revocation(tmp_path, movie):
                 api.call(prefix + "files/clip", status=403)
             path.write_bytes(previous)
         assert api.call(prefix + "files/motion").startswith(b"Kaydara")
+        # A new conversion takes the files back until it is finished.
+        fake.entered.clear()
+        fake.hold.set()
+        api.call(prefix + "select", PICK)
+        assert fake.entered.wait(PATIENCE) and api.call("jobs/" + key)["files"] == []
+        for path in ("motion", "inplace", "contacts", "compare"):
+            api.call(prefix + "files/" + path, status=403)
+        fake.hold.clear()
+        assert "motion" in api.wait(key, "done")["files"]
+
+
+def test_nothing_is_confirmed_before_saving(tmp_path, movie):
+    """Older versions asked where the video came from. That address now answers as any unknown one does."""
+    with running(tmp_path, FakeBackend()) as api:
+        key = api.create(movie)
+        route = "jobs/" + key + "/"
+        for body in ({"kind": "self_shot", "confirmed": True}, {"confirmed": False}):
+            assert api.call(route + "rights", body, 404) == api.call(route + "unknown", body, 404) == {"error": "missing"}
+        api.call(route + "select", PICK)
+        view = api.wait(key, "done")
+        assert view["files"] and not {"confirmed", "kind"} & view.keys()
+        assert not (api.app.sessions.jobs / key / "rights.json").exists()
+
+
+@pytest.mark.parametrize("old", [b'{"kind": "self_shot", "confirmed": true}', b'{"kind": "other", "confirmed": false}',
+                                 b"not JSON"])
+def test_a_job_of_an_older_version_opens_and_saves(tmp_path, movie, old):
+    """Its folder still holds the answer to that question. It is not read, and it is not deleted either."""
+    backend = Busy()
+    with running(tmp_path, backend) as api:
+        key = long_job(api, three_seconds(tmp_path, movie))
+        file = api.app.sessions.jobs / key / "rights.json"
+        file.write_bytes(old)
+        api.call(f"jobs/{key}/select", PICK)
+        files = api.wait(key, "done")["files"]
+        assert set(files) == sessions.OUTPUTS.keys()
+    with running(tmp_path, backend) as api:                     # opened again later
+        view = api.call("jobs/" + key)
+        assert (view["state"], view["files"]) == ("done", files) and not {"confirmed", "kind"} & view.keys()
+        for name in files:
+            assert api.call(f"jobs/{key}/files/{name}")
+        api.call(f"jobs/{key}/select", TRIAL)
+        assert set(api.wait(key, "done")["files"]) == set(files)
+        api.call(f"jobs/{key}/range", {"start": 0, "end": 1})
+        assert api.wait(key, "needs_user")["files"] == [] and file.read_bytes() == old
 
 
 def test_engine_terms_are_required_even_with_matching_hashes(tmp_path, movie):
     with running(tmp_path, FakeBackend()) as api:
         key = api.create(movie)
         prefix = "jobs/" + key + "/"
-        api.call(prefix + "rights", RIGHTS)
         api.call(prefix + "select", PICK)
         assert api.wait(key, "done")["files"]
         root = api.app.sessions.jobs / key
@@ -285,20 +323,30 @@ def test_dispatch_cancel_then_immediate_resume(tmp_path, movie, monkeypatch):
         assert key not in service.active
 
 
-def test_revoked_during_file_check(tmp_path, movie, monkeypatch):
-    with running(tmp_path) as api:
+@pytest.mark.parametrize("name", ["motion", "clip"])
+def test_a_conversion_started_during_the_file_check_stops_the_download(tmp_path, movie, monkeypatch, name):
+    """Hashing a large file takes a while, and other requests go on meanwhile."""
+    fake = FakeBackend()
+    with running(tmp_path, fake) as api:
         key = api.create(movie)
-        service = api.app.sessions
-        service.action(key, "rights", RIGHTS)
-        digest_file = sessions.hashlib.file_digest
+        route = "jobs/" + key + "/"
+        api.call(route + "select", PICK)
+        api.wait(key, "done")
+        before = api.call(route + "files/" + name)
+        service, digest_file, starts = api.app.sessions, sessions.hashlib.file_digest, []
 
-        def revoke(*args):
-            result = digest_file(*args)
-            service.action(key, "rights", RIGHTS | {"confirmed": False})
+        def start_again(stream, method):
+            result = digest_file(stream, method)
+            if not starts and os.path.splitext(os.path.basename(stream.name))[0] == name:
+                starts.append(service.action(key, "select", PICK)["state"])
             return result
 
-        monkeypatch.setattr(sessions.hashlib, "file_digest", revoke)
-        api.call("jobs/" + key + "/files/clip", status=403)
+        fake.hold.set()
+        monkeypatch.setattr(sessions.hashlib, "file_digest", start_again)
+        assert api.call(route + "files/" + name, status=403)["error"] == "unavailable" and starts == ["queued"]
+        fake.hold.clear()
+        api.wait(key, "done")
+        assert api.call(route + "files/" + name) == before
 
 
 def test_links_go_through_identical_intake(tmp_path, movie, monkeypatch):
@@ -440,7 +488,6 @@ def test_a_full_disk_at_the_end_does_not_lock_the_job(tmp_path, movie, monkeypat
     with running(tmp_path, fake) as api:
         key = api.create(movie)
         route = "jobs/" + key + "/"
-        api.call(route + "rights", RIGHTS)
         api.call(route + "select", PICK)
         data = api.wait(key, state)
         assert data["error"] == ("processing" if fake.error else None) and bool(data["files"]) != fake.error
@@ -662,7 +709,7 @@ def test_the_check_gets_time_in_proportion_to_the_video(monkeypatch):
     assert limits[0] > 1000
 
 
-def test_the_failure_log_needs_no_rights_and_carries_no_paths(tmp_path, movie):
+def test_the_failure_log_carries_no_paths(tmp_path, movie):
     fake = FakeBackend()
     fake.error = True
     with running(tmp_path, backend=fake) as api:
@@ -695,7 +742,7 @@ def test_recent_jobs_come_with_a_small_picture(tmp_path, movie):
 
         key = api.create(movie)
         assert api.call("jobs")["jobs"][0]["thumb"] is True
-        status, mime, body = picture(key)                        # no rights confirmation: it is their own video
+        status, mime, body = picture(key)
         assert (status, mime) == (200, "image/jpeg") and body[:2] == b"\xff\xd8" and len(body) < 20000
         assert picture(key)[2] == body and len(list((api.app.sessions.jobs / key).glob("thumb-*.jpg"))) == 1
         api.call("jobs/" + key + "/delete", {"confirm": True})

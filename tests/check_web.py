@@ -163,7 +163,7 @@ def layout(page, panel):
       const errors = controls.filter(el=>el.clientWidth && (el.scrollWidth>el.clientWidth+2 ||
         el.scrollHeight>el.clientHeight+2 || el.getBoundingClientRect().right>innerWidth+1));
       const visible = document.body.innerText;
-      if (tooWide || /undefined|\\{\\w+\\}|\\bneeds_user\\b|\\bself_shot\\b/.test(visible)) errors.push(document.body);
+      if (tooWide || /undefined|\\{\\w+\\}|\\bneeds_user\\b/.test(visible)) errors.push(document.body);
       return errors.map(el=>[el.id || el.className,el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight]);
     }""")
     assert not problems, (panel, page.viewport_size, page.locator("html").get_attribute("lang"), problems)
@@ -215,7 +215,8 @@ def check_locales(browser, url, width):
         page.click("#sample")
         layout(page, "#results")
         assert page.locator("#demo svg").count() == 2
-        assert page.locator("#downloads").is_hidden()
+        assert page.locator("#mannequin").is_visible()
+        assert page.locator("#downloads").is_hidden() and page.locator("#save-help").is_hidden()
         page.click("#sync")
         expect(page.locator("#seek")).not_to_have_value("0")
         page.click("#sync")
@@ -225,11 +226,18 @@ def check_locales(browser, url, width):
     print("Four languages, diagnostics and sample", width, round(elapsed), "ms", flush=True)
 
 
+SAVE = "#results .primary:enabled:visible"       # the first save button. Nothing has to be confirmed before it
+PERMISSION = {"ko": "사용할 권한이 있는 영상만 써 주세요.", "en": "Only use videos you have permission to use.",
+              "ja": "利用許可のある動画だけを使ってください。", "zh-Hant": "請只使用有使用權限的影片。"}
+
+
 def all_languages(page, panel):
     before = page.input_value("#lang")
     for code in ["ja", "zh-Hant", "ko", "en", before]:
         page.select_option("#lang", code)
         layout(page, panel)
+        if panel == "#results":
+            expect(page.locator("#save-help")).to_have_text(PERMISSION[code])
 
 
 def workflow(browser, url, movie, backend, width):
@@ -315,10 +323,11 @@ def workflow(browser, url, movie, backend, width):
         expect(page.locator("#look")).to_be_focused()
         all_languages(page, "#waiting")
         press(page, "#look")
-        wait(page, "#kind:enabled")
+        wait(page, SAVE)
         assert page.locator("#right-tag").is_visible()
         assert page.locator("#warning").is_enabled()
-        assert page.locator("#downloads button:disabled").count() == 3
+        assert page.locator("#downloads button:enabled").count() == 3
+        assert page.locator("#rights,#kind,#confirmed,#results :is(select,input)").count() == 0
         wait(page, "#render:enabled")
         assert page.locator("#side").is_hidden()
         press(page, "#review-count")
@@ -334,7 +343,7 @@ def workflow(browser, url, movie, backend, width):
         press(page, "#render")
         wait(page, "#side")
         # The view can appear while the preview is still loading and input is busy.
-        wait(page, "#kind:enabled")
+        wait(page, SAVE)
         assert backend.calls[calls:] == ["preview"]
         assert page.locator("#render").is_hidden()
         all_languages(page, "#results")
@@ -342,10 +351,10 @@ def workflow(browser, url, movie, backend, width):
         wait(page, "#side[aria-pressed=true]")
         assert page.locator("#right-tag").is_hidden()
         all_languages(page, "#results")
-        wait(page, "#kind:enabled")
+        wait(page, SAVE)
         press(page, "#side")
         wait(page, "#side[aria-pressed=false]")
-        wait(page, "#kind:enabled")
+        wait(page, SAVE)
         press(page, "#keys")
         wait(page, "#frames button")
         press(page, "#frames button")
@@ -353,9 +362,6 @@ def workflow(browser, url, movie, backend, width):
         assert page.input_value("#seek") == "3"
         press(page, "#sync")
         expect(page.locator("#seek")).not_to_have_value("3")
-        press(page, "#kind", "ArrowDown")
-        wait(page, "#confirmed:enabled")
-        press(page, "#confirmed", "Space")
         for key in ("motion", "inplace", "contacts"):
             wait(page, "#" + key + ":enabled")
             with page.expect_download() as event:
@@ -373,10 +379,8 @@ def workflow(browser, url, movie, backend, width):
         press(page, "#recent")
         wait(page, "#jobs .row button")
         press(page, "#jobs .row button:first-child")
-        wait(page, "#motion:enabled")
-        press(page, "#confirmed", "Space")
-        wait(page, "#confirmed:enabled")
-        assert page.locator("#downloads button:disabled").count() == 3
+        wait(page, SAVE)
+        assert page.locator("#downloads button:enabled").count() == 3
         press(page, "#recent")
         wait(page, "#jobs .danger")
         press(page, "#jobs .danger")
@@ -416,7 +420,7 @@ def results(page, timeout=None):
     """A conversion that ends in front of someone says so first, and its button leads to the results."""
     page.locator("#look:enabled").wait_for(state="visible", timeout=timeout)
     page.click("#look")
-    wait(page, "#kind:enabled")
+    wait(page, SAVE)
 
 
 def picture(page, canvas="#now-picture", timeout=None):
@@ -555,9 +559,9 @@ def check_waiting(browser, url, movie, backend, app):
                 # The comparison is on its way. Until it was there, the words said that it cannot be opened.
                 wait(page, "#results")
                 expect(page.locator("#hint")).to_have_text("원본과 추정한 뼈대 동작을 함께 재생해 보세요.")
-                expect(page.locator("#kind")).to_be_disabled()
+                expect(page.locator("#motion")).to_be_disabled()
                 gate.set()
-                wait(page, "#kind:enabled")
+                wait(page, SAVE)
                 expect(page.locator("#hint")).to_have_text("원본과 추정한 뼈대 동작을 함께 재생해 보세요.")
             # It is not made for two pages at a time. The one that is refused has none to show, and says so.
             app.sessions.previewing.add(page.url.split("#job=")[1])
@@ -1028,8 +1032,6 @@ class FakePeople:
             self.override = self.after_select
         elif tail == "retry":
             self.override = self.after_retry
-        elif tail == "rights":
-            self.override = {**(self.override or {}), "confirmed": body["confirmed"], "kind": body["kind"]}
         elif tail == "find":
             return route.fulfill(json={"frame": body["frame"], "people": self.found})
         return route.fulfill(json=self.merged(route))
@@ -1318,7 +1320,7 @@ def check_people(browser, url, movie, width):
             "실패 · 누른 자리에서 사람을 찾지 못했어요. 사람 몸 가운데를 다시 눌러 주세요." if ko else
             "Failed · No person was found where you clicked. Click the middle of the person's body again.")
 
-        # Done with one failure: table, review list, stage tag, downloads behind the rights check.
+        # Done with one failure: table, review list, stage tag, downloads.
         group = crowd(("done", "failed", "done"), step="done", current=None, warnings=WARNINGS)
         fake.override = crowd_view(group, state="done")
         results(page)
@@ -1328,16 +1330,12 @@ def check_people(browser, url, movie, width):
         expect(page.locator("#title")).to_have_text("3명 중 2명을 변환했어요" if ko else "Converted 2 of 3 people")
         expect(page.locator("#right-tag")).to_have_text("무대 · 마네킹 2명" if ko else "Stage · 2 mannequins")
         expect(page.locator("#retry-people")).to_be_visible()
-        expect(page.locator("#download-all")).to_be_disabled()
+        expect(page.locator("#download-all")).to_be_enabled()
         assert page.locator("#downloads").is_hidden()
         assert page.locator("#review-list button").count() == 2
         page.locator("#review-list button").first.dispatch_event("click")
         assert page.input_value("#seek") == "1"
         all_languages(page, "#results")
-        page.select_option("#kind", "self_shot")
-        wait(page, "#confirmed:enabled")
-        page.check("#confirmed")
-        wait(page, "#download-all:enabled")
         for name, shown in (("all", "people.zip"), ("stage", "stage.fbx")):
             with page.expect_download() as event:
                 page.click(f"#download-{name}")
@@ -1357,12 +1355,11 @@ def check_people(browser, url, movie, width):
                                                               ("file", "p3-contacts")]
 
         # Only the failed person runs again, and the screen comes back to a finished set.
-        fake.after_retry = {**crowd_view(crowd(("done", "running", "done"), current=2)), "confirmed": True}
+        fake.after_retry = crowd_view(crowd(("done", "running", "done"), current=2))
         page.click("#retry-people")
         expect(page.locator("#doing")).to_contain_text("2번" if ko else "Person 2")
         assert fake.calls[-1] == ("retry", {})
-        fake.override = {**crowd_view(crowd(("done", "done", "done"), step="done", current=None, warnings=WARNINGS),
-                                      state="done"), "confirmed": True, "kind": "self_shot"}
+        fake.override = crowd_view(crowd(("done", "done", "done"), step="done", current=None, warnings=WARNINGS), state="done")
         results(page)
         expect(page.locator("#title")).to_have_text("3명 변환이 끝났어요" if ko else "Converted 3 people")
         expect(page.locator("#retry-people")).to_be_hidden()
@@ -1754,6 +1751,7 @@ def check_states(browser, url, movie):
 
         # It ends while it is looked at. The result waits behind a button, and then the title is the old one again.
         fake.override = {**view, "state": "done", "stage": "convert", "views": ["compare"], "preview": "rendered",
+                         "files": ["motion", "inplace", "contacts", "compare"],
                          "progress": {**view["progress"], "percent": 100, "remaining": 0, "elapsed": 528, "now": None},
                          "warnings": [{"kind": "limb", "start": 0, "end": 68, "whole": True},
                                       {"kind": "contact", "start": 5, "end": 8}]}
@@ -1765,6 +1763,15 @@ def check_states(browser, url, movie):
         expect(page).to_have_title("모션 따오기")
         expect(page.locator("#review-list button")).to_have_text(
             [re.compile("^영상 전체 · "), re.compile("^6~9번째 장 · ")])
+
+        # A file that is not the one that was checked cannot be saved. The line over the buttons says so, and only that.
+        expect(text("save-help")).to_have_text(PERMISSION["ko"])
+        fake.override = {**fake.override, "files": ["inplace", "contacts", "compare"]}
+        page.reload()
+        expect(text("inplace")).to_be_enabled()
+        expect(text("motion")).to_be_disabled()
+        expect(text("save-help")).to_have_text("확인을 마치지 못한 파일은 저장할 수 없어요. 작업을 다시 실행해 주세요.")
+        layout(page, "#results")
         assert not errors, errors
         print("Every moment of a conversion", flush=True)
     finally:
@@ -1846,7 +1853,7 @@ def check_next(browser, url, movie, backend, width):
         expect(running.locator("#running-short" if short else "#running-words")).to_have_text("✓" if short else "다 됐어요")
         expect(page).to_have_title("다 됐어요 · second")
         running.click()
-        wait(page, "#kind:enabled")
+        wait(page, SAVE)
         assert page.url.endswith(other)
         expect(running).to_be_hidden()
         expect(page).to_have_title("모션 따오기")
@@ -1909,7 +1916,7 @@ def check_notes(browser, url, movie, backend):
         assert re.fullmatch(r"모션 따오기 \| 변환이 끝났어요 · pattern · \d+초 걸렸어요", said), said
         page.evaluate("window.notes[0].onclick()")                     # back to this tab, with the result
         away(False)
-        wait(page, "#kind:enabled")
+        wait(page, SAVE)
         assert page.evaluate("window.notes[0].closed")
 
         # Nothing pops up over a page that is being looked at.
@@ -2144,7 +2151,7 @@ def check_ask(browser, url, movie, backend, width):
         expect(page.locator("#unfound")).to_have_text(warning)
         all_languages(page, "#results")
         page.reload()
-        wait(page, "#kind:enabled")
+        wait(page, SAVE)
         expect(page.locator("#unfound")).to_have_text(warning)
 
         # People taken from the search are not asked about, and the search is not run again for them.

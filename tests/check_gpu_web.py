@@ -65,16 +65,14 @@ def workflow(browser, app, movie, root):
     print(read(folder, "timings.json")["stages"], flush=True)
     assert session["state"] == "done", session.get("error")
     page.click("#look")
-    page.wait_for_selector("#kind:enabled:visible")
+    page.wait_for_selector("#motion:enabled:visible")
     report = read(folder, "verified.json")
     assert len(report["error_mm"]) == 2 and max(report["error_mm"]) <= 1
     assert page.locator("#right-tag").is_visible()
-    assert page.locator("#downloads button:disabled").count() == 3
+    assert page.locator("#downloads button:enabled").count() == 3
     page.click("#side")
     page.wait_for_selector("#side[aria-pressed=true]")
-    page.wait_for_selector("#kind:enabled")
-    page.select_option("#kind", "other")
-    page.check("#confirmed")
+    page.wait_for_selector("#motion:enabled")
     for key in ("motion", "inplace", "contacts"):
         with page.expect_download() as event:
             page.click("#" + key)

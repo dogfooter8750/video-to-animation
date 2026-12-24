@@ -37,7 +37,6 @@ except (ImportError, OSError):
     scan = None
 
 ID = re.compile(r"[0-9a-f]{32}")
-KINDS = {"self_shot", "live_action", "game_capture", "other"}
 OUTPUTS = {
     "motion": ("motion.fbx", "application/octet-stream"),
     "inplace": ("inplace.fbx", "application/octet-stream"),
@@ -220,14 +219,6 @@ def erase_upload(path):
             (scene / name).unlink(missing_ok=True)
         scene.rmdir()
     path.rmdir()
-
-
-def rights_ok(root):
-    try:
-        data = read(root, "rights.json")
-        return data["kind"] in KINDS and data["confirmed"] is True
-    except (OSError, ValueError, KeyError, TypeError, Problem):
-        return False
 
 
 def verified(root, doc):
@@ -427,7 +418,7 @@ class Sessions:
                         scenes=meta.get("scenes", []), strip=strip_shape(meta), overview=(root / OVERVIEW).is_file(),
                         memory=data.get("memory"), slow=data.get("slow", False),
                         trial=data.get("trial"), progress=steps.show(data, awake.now()),
-                        issue=data.get("issue"), unfound=data.get("unfound") or [], kind=None, views=[])
+                        issue=data.get("issue"), unfound=data.get("unfound") or [], views=[])
             picked = data.get("selection")
             safe["picked"] = picked and {"frame": picked["frame"], "points": picked.get("points") or [picked["point"]]}
             if safe["progress"]:
@@ -435,9 +426,6 @@ class Sessions:
                 film = data.get("film") or {}
                 safe["progress"].update(now=now if step == safe["progress"]["step"] else None, film={
                     "followed": film.get("followed", 0), **{k: sum(film.get(k, {}).values()) for k in FILMED.values()}})
-            safe["confirmed"] = rights_ok(root)
-            if safe["confirmed"]:
-                safe["kind"] = read(root, "rights.json")["kind"]
             safe["available"] = self.backend is not None
             known = [] if data["state"] in ACTIVE else steps.runs()
             safe.update(rate=steps.rate(known), estimate=None)
@@ -462,14 +450,13 @@ class Sessions:
                     warning = report.get("warning")
                     if isinstance(warning, dict):
                         safe["issue"] = issue(warning.get("kind"), warning.get("frame"), data["frames"])
-                    if safe["confirmed"]:
-                        safe["files"] = [name for name, sha in files.items()
-                                         if self.hashed(regular(root, output_name(root, name))) == sha]
-                        if group and isinstance(report.get("group"), dict):
-                            names = self.person_files(root, report["group"])
-                            safe["files"] += [f"p{n}-{key}" for n, key in names]
-                            for row in safe["group"]["people"]:
-                                row["files"] = [key for n, key in names if n == row["n"]]
+                    safe["files"] = [name for name, sha in files.items()
+                                     if self.hashed(regular(root, output_name(root, name))) == sha]
+                    if group and isinstance(report.get("group"), dict):
+                        names = self.person_files(root, report["group"])
+                        safe["files"] += [f"p{n}-{key}" for n, key in names]
+                        for row in safe["group"]["people"]:
+                            row["files"] = [key for n, key in names if n == row["n"]]
                 except (OSError, ValueError, TypeError, KeyError, Problem):
                     pass
             return safe
@@ -573,15 +560,7 @@ class Sessions:
                     doc.pop(field, None)
                 (root / shapes.FILE).unlink(missing_ok=True)
                 doc["range"] = span
-                (root / "rights.json").unlink(missing_ok=True)
                 self.enqueue(key, doc, "prepare")
-            elif name == "rights":
-                fields(payload, ("kind", "confirmed"), ("note",))
-                note = payload.get("note", "")
-                if (not isinstance(payload["kind"], str) or payload["kind"] not in KINDS
-                        or type(payload["confirmed"]) is not bool or not isinstance(note, str) or len(note) > 500):
-                    raise Problem("rights")
-                atomic_json(root / "rights.json", payload)
             elif name == "select":
                 if isinstance(payload, dict) and "points" in payload:
                     self.select_group(key, doc, root, state, payload)
@@ -622,7 +601,6 @@ class Sessions:
                     doc["selection"]["frame"] -= offset
                     for field in ("frames", "clip_hash"):
                         doc.pop(field, None)
-                    (root / "rights.json").unlink(missing_ok=True)
                     stage = "prepare"
                 self.enqueue(key, doc, stage)
             elif name == "render":
@@ -984,7 +962,7 @@ class Sessions:
 
     @contextmanager
     def download(self, key, name):
-        if name == "log":              # a failed job has no confirmed rights, and the log holds nothing of the video
+        if name == "log":              # a failed job has one too, and it holds nothing of the video
             body = self.report(key)
             yield io.BytesIO(body), len(body), "application/json", "vta-log.json"
             return
@@ -995,8 +973,6 @@ class Sessions:
         # Verify on each request and send from the same file handle that was hashed.
         with self.lock:
             root, doc = folder(self.jobs, key), self.get(key)
-            if not rights_ok(root):
-                raise Problem("rights", 403)
             shown = base = None
             try:
                 if name == "clip" and "clip_hash" in doc:
@@ -1024,10 +1000,9 @@ class Sessions:
         with stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != wanted:
                 raise Problem("unverified", 403)
-            # Hashing a large file allows other requests to revoke rights or start another run.
+            # Hashing a large file allows other requests to start another run.
             with self.lock:
-                current = self.get(key)
-                if not rights_ok(root) or current.get("run") != doc["run"]:
+                if self.get(key).get("run") != doc["run"]:
                     raise Problem("unavailable", 403)
             size = stream.seek(0, 2)
             stream.seek(0)
