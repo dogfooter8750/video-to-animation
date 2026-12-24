@@ -403,6 +403,33 @@ def test_expiry_and_orphans(tmp_path, movie):
         assert not orphan.exists()
 
 
+def test_a_disk_that_hangs_does_not_stop_the_answers(tmp_path):
+    """Windows tidied the disk during a conversion, and a small answer took 17 seconds. When it is time to look for old
+    uploads meanwhile, that must not keep the thread that takes the next request."""
+    with running(tmp_path) as api:
+        with api.app.sessions.lock:                    # held by a request that waits for the disk
+            api.app.next_cleanup = 0
+            time.sleep(.3)
+            conn = http.client.HTTPConnection(api.app.address, timeout=5)
+            conn.request("GET", "/status.json")
+            assert conn.getresponse().status == 200
+            conn.close()
+        assert api.call("jobs") == {"jobs": []}
+
+
+def test_requests_wait_for_their_turn(tmp_path):
+    """A refused request looks like an app that has stopped. Nobody takes these yet, as while the PC hangs."""
+    peers = []
+    with server.create_server({}, root=tmp_path / "data") as app:
+        try:
+            for _ in range(20):
+                peers.append(socket.create_connection(app.server_address, timeout=5))
+        finally:
+            for peer in peers:
+                peer.close()
+    assert len(peers) == 20
+
+
 @pytest.mark.parametrize("frames,timestamp,expected", [
     (90, 3_000_000, 3.0), (90, 2_966_667, 3.0),
     (89, 2_966_667, 2.966667), (90, 2_900_000, 2.9),

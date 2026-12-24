@@ -224,7 +224,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = False
-    sessions = None
+    request_queue_size = 64         # a request may wait for its turn. A refused one looks like an app that has stopped
+    sessions = cleaner = None
 
     def __init__(self, status, **options):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -256,14 +257,18 @@ class LocalServer(ThreadingHTTPServer):
             self.capacity.release()
 
     def service_actions(self):
-        if time.monotonic() >= self.next_cleanup:
-            self.sessions.clean()
+        # Not in this thread, which takes the next request: the disk can hang for many seconds.
+        if time.monotonic() >= self.next_cleanup and not (self.cleaner and self.cleaner.is_alive()):
             self.next_cleanup = time.monotonic() + 30
+            self.cleaner = threading.Thread(target=self.sessions.clean, daemon=True)
+            self.cleaner.start()
 
     def server_close(self):
         if self.sessions:
             self.sessions.halt()          # first: closing waits for every open request
         super().server_close()
+        if self.cleaner:
+            self.cleaner.join()
         if self.sessions:
             self.sessions.close()
             self.sessions = None

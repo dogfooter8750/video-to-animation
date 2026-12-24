@@ -450,6 +450,24 @@ def test_time_left_is_right_within_a_third_after_half_way():
     assert max(abs(b - a) for (_, a), (now, b) in zip(shown, shown[1:]) if end - now > 60) <= .1 * end
 
 
+def test_no_time_is_given_while_a_step_takes_far_longer_than_ever():
+    """Windows tidied the disk during a conversion, and opening the second model took 377 seconds instead of 110. For
+    five minutes the page said that about two were left."""
+    calm = real(69, (4.7, 1.9, .9), 410, 10.7, (10.6, 3.2, .3), 110, 11.6, 10.4, (13.7, 3, 2))
+    held = real(69, (4.2, 1.9, .9), 292.5, 17.3, (32.5, 23, .3), 377, 10, 6, (13.7, 3, 2))
+    seen, end, _ = play(held, [steps.measured(play(calm)[2]["steps"], 1)])
+    left = {}
+    for now, shown in seen:
+        step = next(s for s in shown["steps"] if s["key"] == shown["step"])
+        left.setdefault(step["key"], []).append((step["seconds"], shown["remaining"]))
+    # At about twice the usual time the step has run over by more than all that is left. Then the number says nothing.
+    opening = left.pop("open_body")
+    assert all(value is not None for seconds, value in opening if seconds < 200)
+    assert all(value is None for seconds, value in opening if seconds > 260)
+    assert all(value is not None for rows in left.values() for _, value in rows)
+    assert left["pose"][0][1] == pytest.approx(118, abs=20)
+
+
 def test_time_left_is_not_guessed_before_anything_was_timed():
     seen, _, _ = play(SHORT)
     first = next(now for now, shown in seen if shown["remaining"] is not None)

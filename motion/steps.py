@@ -68,6 +68,7 @@ FRAMES, SECONDS = 5, 10  # what a step must have done before its own pace is use
 WINDOW = 60              # and its pace is that of the last minute: another program can start or end meanwhile
 CALM = 60                # seconds of "as usual" mixed into the pace of the opening steps, which say little when short
 SLOW = 1.5               # and one that took far longer makes the next at most this much longer: its files were not cached
+LATE = 60                # seconds a step may run over before the time left can be unknown (see `remaining`)
 
 
 def weight(key, people=1):
@@ -365,11 +366,12 @@ def paces(rows, now, known):
 
 
 def remaining(rows, now, known):
-    """Seconds left, or None while this PC has no record and no frame has been timed yet."""
+    """Seconds left. None while this PC has no record and no frame has been timed yet, and while a step without a count
+    has run over by more than all that would be left, as when another program keeps the disk busy."""
     scales = paces(rows, now, known)
     if scales[MODEL] is None:
         return None
-    left = 0
+    left = late = 0
     for row in rows:
         if over(row):
             continue
@@ -389,8 +391,10 @@ def remaining(rows, now, known):
         elif row.get("done"):
             left += want * (1 - .95 * row["done"] / row["total"])
         else:
-            left += max(want - max(0, now - row["start"]), .05 * want)
-    return left
+            spent = max(0, now - row["start"])
+            late = spent - row["expected"]
+            left += max(want - spent, .05 * want)
+    return left if late <= max(LATE, left) else None
 
 
 def item(row, now=0, working=False):
