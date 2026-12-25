@@ -65,8 +65,8 @@ h2 { font-size:17px; line-height:1.42 }
 .copy h1 { word-break:keep-all }                 /* 動画を入れると、| アニメーションに… */
 .copy p { margin-top:5px; font-size:15.5px }
 #not-ready { align-self:center; max-width:560px; text-align:start; border-color:var(--sun) }
-/* 40 pictures and 448 holes make one turn, at 46 pixels a second. Two pixels at a time, 23 times a second like a film in a
-   cinema, take a third of the processor time that every frame of the display would, and the pictures stay sharp. */
+/* 40 pictures and 448 holes make one turn, at 46 pixels a second. They move two pixels at a time, 23 times a second like a
+   film in a cinema. That is less than half of the drawing that every frame of the display would take. */
 .rail { position:relative; height:238px; margin:22px -28px 6px; --picture:250.6px; --high:188px; --edge:25px; --turn:-10304px; --time:224s steps(5152) }
 .rail::before,.rail::after { content:""; position:absolute; z-index:1; top:0; bottom:0; width:7%; pointer-events:none }
 .rail::before { left:0; background:linear-gradient(90deg,var(--bg),transparent) }
