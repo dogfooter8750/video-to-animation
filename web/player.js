@@ -2,7 +2,6 @@
 // Copyright 2026 dogfooter and contributors
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
-import {example} from "./sample.js";
 import {clamp, fit, move, palette, sampleFrames} from "./stage.mjs";
 
 const $ = id => document.getElementById(id);
@@ -72,7 +71,7 @@ export class Player {
     };
     $("expand").hidden = !document.fullscreenEnabled;
     this.video.onended = () => this.pause();
-    this.video.onpause = () => {if (this.playing && !this.demo) this.pause()};
+    this.video.onpause = () => {if (this.playing) this.pause()};
     $("target").onkeydown = e => {
       if (["Backspace","Delete"].includes(e.key) && this.dropped) {
         e.preventDefault();
@@ -120,7 +119,6 @@ export class Player {
   reset() {
     ++this.generation;
     this.pause();
-    this.demo = null;
     this.frame = this.time = 0;
     this.pointer = [.5,.5];
     position($("cursor"), this.pointer);
@@ -133,33 +131,29 @@ export class Player {
       media.removeAttribute("src");
       media.load();
     }
-    $("demo").replaceChildren();
     $("frames").replaceChildren();
-    for (const id of ["frames","video","demo","transport","target"]) $(id).hidden = true;
+    for (const id of ["frames","video","transport","target"]) $(id).hidden = true;
     $("buffer").hidden = false;
     this.loaded = false;
   }
 
-  async load(blob, job, strip = false) {
+  // `again`: it starts over at its end.
+  async load(blob, {fps, frames}, strip = false, again = false) {
     this.reset();
     const generation = this.generation;
-    this.fps = job?.fps || 30;
-    this.frames = job?.frames || 150;
-    if (blob) {
-      this.url = URL.createObjectURL(blob);
-      this.video.src = this.url;
-      this.video.playbackRate = Number($("speed").value);
-      await ready(this.video, "loadeddata");
-      if (generation !== this.generation) return;
-      this.video.hidden = false;
-      this.fit();
-      this.thumbnails(generation).catch(() => {
-        // Keep time-based buttons if this browser cannot decode a second stream.
-      });
-    } else {
-      $("demo").hidden = false;
-      this.demo = example($("demo"));
-    }
+    this.fps = fps;
+    this.frames = frames;
+    this.url = URL.createObjectURL(blob);
+    this.video.loop = again;
+    this.video.src = this.url;
+    this.video.playbackRate = Number($("speed").value);
+    await ready(this.video, "loadeddata");
+    if (generation !== this.generation) return;
+    this.video.hidden = false;
+    this.fit();
+    this.thumbnails(generation).catch(() => {
+      // Keep time-based buttons if this browser cannot decode a second stream.
+    });
     this.loaded = true;
     $("buffer").hidden = true;
     $("transport").hidden = false;
@@ -263,7 +257,6 @@ export class Player {
   draw(seconds) {
     this.time = seconds;
     this.frame = Math.min(this.frames-1,Math.floor(seconds*this.fps + 1e-6));
-    if (this.demo) this.demo(seconds);
     $("seek").value = this.frame;
     $("seek").setAttribute("aria-valuetext",this.t("frame",{n:this.frame+1}));
     $("now").textContent = clock(seconds);
@@ -282,7 +275,7 @@ export class Player {
     if (!this.loaded) return;
     this.pause();
     const index = Math.min(this.frames-1, Math.max(0, Math.round(n)));
-    if (!this.demo) this.video.currentTime = (index + .25) / this.fps;
+    this.video.currentTime = (index + .25) / this.fps;
     this.draw(index / this.fps);
   }
 
@@ -291,9 +284,8 @@ export class Player {
     if (this.playing) return this.pause();
     if (this.frame === this.frames-1) this.seek(0);
     const generation = this.generation;
-    const start = performance.now() - 1000 * this.time;
     try {
-      if (!this.demo) await this.video.play();
+      await this.video.play();
     } catch {
       if (generation === this.generation) this.fail(Error("preview"));
       return;
@@ -301,11 +293,11 @@ export class Player {
     if (generation !== this.generation) return;
     this.playing = true;
     this.labels();
-    const tick = now => {
+    const tick = () => {
       if (!this.playing || generation !== this.generation) return;
-      const seconds = this.demo ? Math.max(0,(now-start)/1000) : this.video.currentTime;
+      const seconds = this.video.currentTime;
       this.draw(Math.min(this.frames / this.fps,seconds));
-      if (seconds >= this.frames/this.fps) this.pause();
+      if (seconds >= this.frames/this.fps && !this.video.loop) this.pause();
       else this.animation = requestAnimationFrame(tick);
     };
     this.animation = requestAnimationFrame(tick);

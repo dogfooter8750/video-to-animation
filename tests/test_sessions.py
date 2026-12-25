@@ -768,6 +768,68 @@ def test_recent_jobs_come_with_a_small_picture(tmp_path, movie):
         assert picture(key)[0] == 404
 
 
+@pytest.mark.parametrize("preview", ["rendered", "sticks"])
+def test_a_finished_job_has_a_small_picture_of_the_mannequin(tmp_path, movie, preview):
+    """The right half of its comparison video. A preview of stick figures has no mannequin on it."""
+    ffmpeg = [find_media_tool("ffmpeg"), "-nostdin", "-v", "error"]
+    run = dict(env=paths.child_env(), check=True, timeout=20, stdout=subprocess.PIPE)
+
+    class Beside(FakeBackend):
+        right = "white"
+
+        def process(self, stage, folder, *rest):
+            super().process(stage, folder, *rest)
+            if stage == "convert":
+                subprocess.run([*ffmpeg, "-y", "-f", "lavfi", "-i", "color=black:s=192x108:r=30:d=0.1", "-f", "lavfi", "-i",
+                                f"color={self.right}:s=192x108:r=30:d=0.1", "-filter_complex", "hstack", "-c:v", "libx264",
+                                str(folder / "compare.mp4")], **run)
+                shutil.copyfile(folder / "compare.mp4", folder / "sticks.mp4")
+                report = sessions.read(folder, "verified.json")
+                report["files"]["compare"], report["preview"] = digest(folder / "compare.mp4"), preview
+                atomic_json(folder / "verified.json", report)
+
+    backend = Beside()
+    with running(tmp_path, backend) as api:
+        key = api.create(movie)
+        route, root = f"jobs/{key}/files/mannequin", api.app.sessions.jobs / key
+
+        def listed():
+            return api.call("jobs")["jobs"][0]["mannequin"]
+
+        def picture():
+            """Its size and how bright it is."""
+            (tmp_path / "small.jpg").write_bytes(api.app.sessions.picture(key, "mannequin"))
+            grey = subprocess.run([*ffmpeg, "-i", str(tmp_path / "small.jpg"), "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+                                  **run).stdout
+            return len(grey), min(grey), max(grey)
+
+        def convert():
+            api.call(f"jobs/{key}/select", PICK)
+            assert api.wait(key, "done")["files"]
+
+        assert listed() is False
+        api.call(route, status=404)
+        convert()
+        if preview == "sticks":
+            assert listed() is False
+            api.call(route, status=404)
+            return
+        assert listed() is True
+        size, darkest, _ = picture()
+        assert size == 160 * 90 and darkest > 200
+        (first,) = root.glob("mannequin-*.jpg")
+        made = first.stat().st_mtime_ns
+        assert picture()[0] == size and first.stat().st_mtime_ns == made       # made once
+        backend.right = "black"
+        convert()
+        assert picture()[2] < 50                                               # the next result has its own
+        (second,) = root.glob("mannequin-*.jpg")
+        assert second.name != first.name
+        second.unlink()
+        (root / "compare.mp4").write_bytes(b"something else")
+        assert api.call(route, status=403) == {"error": "unverified"}
+
+
 class Busy(FakeBackend):
     """Also answers the find button, which may be pressed for another job while this backend converts."""
 

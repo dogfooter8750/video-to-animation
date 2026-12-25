@@ -54,6 +54,7 @@ export const json = async (path, data) => (await response(path, data)).json();
 export const jobs = "/api/jobs";
 export const jobPath = (job, route) => jobs + "/" + job.id + (route ? "/" + route : "");
 export const jobFile = async (job, name) => (await response(jobPath(job, "files/" + name))).blob();
+export const example = async () => (await response("/example.mp4")).blob();
 
 // options: progress(sent, total) and an abort signal, both for the copy of a file.
 export async function createJob(input, options) {

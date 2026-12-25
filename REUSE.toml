@@ -54,3 +54,10 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = ["Mixkit contributors", "2026 dogfooter and contributors"]
 SPDX-License-Identifier = "LicenseRef-Mixkit-Stock-Video-Free"
+
+# The film on the first screen: ten frames of each of four of these videos, and the mannequin in them.
+[[annotations]]
+path = ["docs/media/film-source.webp", "docs/media/film-mannequin.webp"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Kixxx (Wikimedia Commons)", "Brave Entertainment", "Mixkit contributors", "2026 dogfooter and contributors"]
+SPDX-License-Identifier = "CC0-1.0 AND CC-BY-3.0 AND LicenseRef-Mixkit-Stock-Video-Free"

@@ -198,9 +198,25 @@ def test_each_video_keeps_its_source_license_and_a_credit():
     assert media and set(licenses) == media
     credits = (gate.ROOT / "CREDITS.md").read_text(encoding="utf-8")
     for name, license_id in licenses.items():
-        assert license_id in {"CC0-1.0", "CC-BY-3.0", "LicenseRef-Mixkit-Stock-Video-Free"}, name
-        assert (gate.ROOT / f"LICENSES/{license_id}.txt").is_file()
+        for one in license_id.split(" AND "):                 # the film of the first screen has frames of several videos
+            assert one in {"CC0-1.0", "CC-BY-3.0", "LicenseRef-Mixkit-Stock-Video-Free"}, name
+            assert (gate.ROOT / f"LICENSES/{one}.txt").is_file()
         assert name in credits, name
+
+
+def test_the_film_of_the_first_screen_is_small_and_credited():
+    """The app opens this page from the bottom of its screen. It names every video that the film has frames of."""
+    sheets = [f"docs/media/film-{kind}.webp" for kind in ("source", "mannequin")]
+    sections = {section.split("docs/media/")[1].split(".mp4")[0]: section
+                for section in (gate.ROOT / "CREDITS.md").read_text(encoding="utf-8").split("\n## ")[1:]}
+    assert {name for name, section in sections.items() if all(sheet in section for sheet in sheets)} == {
+        "tricking", "bigstar-group", "breaking-white", "breaking-pink"}
+    for words in ("Brave Entertainment", "https://www.youtube.com/watch?v=T4vr8mA4hoY", "CC BY 3.0",
+                  "https://creativecommons.org/licenses/by/3.0/"):
+        assert words in sections["bigstar-group"]
+    if not (gate.ROOT / "docs/media").exists():
+        pytest.skip("the source zip has no videos")
+    assert sum((gate.ROOT / sheet).stat().st_size for sheet in sheets) < 500_000
 
 
 @pytest.mark.parametrize("page", ["README.md", "README.ko.md"])

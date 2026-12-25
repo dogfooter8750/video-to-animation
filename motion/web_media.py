@@ -292,12 +292,13 @@ def prepare(root: Path, opts, limits, cancel, halve=None):
             path.unlink(missing_ok=True)
 
 
-def thumbnail(source: Path, path: Path, limits, cancel):
-    """The first frame as a small JPEG, so that a list of jobs can be told apart."""
+def thumbnail(source: Path, path: Path, limits, cancel, right=False):
+    """The first frame as a small JPEG, so that a list of jobs can be told apart. `right`: only its right half."""
     pending = path.with_suffix(".part")
+    vf = ("crop=iw/2:ih:iw/2:0," if right else "") + "scale=160:-2"
     try:
         media("ffmpeg", ["-nostdin", "-xerror", *source_args(source), "-map", "0:V:0", "-frames:v", "1",
-                         "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf", "scale=160:-2", "-threads", "1",
+                         "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf", vf, "-threads", "1",
                          "-q:v", "6", "-f", "mjpeg", "-y", str(pending)], time.monotonic() + limits.probe_timeout, cancel)
         pending.replace(path)
     finally:

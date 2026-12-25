@@ -508,12 +508,21 @@ class Sessions:
                 shown, done = steps.show(doc, awake.now()), doc["state"] == "done"
                 items.append({**{k: doc[k] for k in ("id", "stage", "created", "state", "range")},
                               "name": doc.get("name"), "thumb": "clip_hash" in doc,
+                              "mannequin": bool(self.rendered(folder(self.jobs, key), doc)),
                               "people": (doc.get("group") or {}).get("count", 1) if "selection" in doc else 0,
                               "percent": shown["percent"] if shown and doc["state"] in ACTIVE else None,
                               "took": shown["elapsed"] if shown and done else None})
             except (Problem, ValueError, KeyError, OSError):
                 continue
         return sorted(items, key=lambda item: item["created"], reverse=True)[:50]
+
+    def rendered(self, root, doc):
+        """The digest of the comparison video when the mannequin is on it. A preview of stick figures has none."""
+        try:
+            report = read(root, "verified.json") if doc["state"] == "done" else {}
+            return report["files"]["compare"] if report.get("preview") == "rendered" else None
+        except (Problem, ValueError, KeyError, TypeError, OSError):
+            return None
 
     def enqueue(self, key, doc, stage, goes_on=False):
         if self.stop.is_set() or key in self.active:
@@ -935,18 +944,24 @@ class Sessions:
         return json.dumps(data, indent=2).encode()
 
     def picture(self, key, name):
-        """The first frame of the prepared clip, or the pictures for the time line. Made when missing and kept."""
+        """The first frame of the prepared clip, the mannequin at the same moment, or the pictures for the time line.
+        Made when missing and kept."""
         with self.lock:
             root, doc = folder(self.jobs, key), self.get(key)
-        if name == "thumb" and "clip_hash" not in doc:
+        source, sha = "clip.mp4", doc.get("clip_hash")
+        if name == "mannequin":
+            source, sha = "compare.mp4", self.rendered(root, doc)
+        if name != "strip" and not sha:
             raise Problem("missing", 404)
-        path = root / (STRIP if name == "strip" else f"thumb-{doc['clip_hash'][:16]}.jpg")
+        path = root / (STRIP if name == "strip" else f"{name}-{sha[:16]}.jpg")
         with self.thumbing:                       # never take self.lock in here: delete holds it and waits
             if name == "strip" and not path.is_file():         # an older version made none
                 strip(regular(root, "source.bin"), path, read(root, "upload.json"), self.limits, self.stop)
             elif not path.is_file():
-                thumbnail(regular(root, "clip.mp4"), path, self.limits, self.stop)
-                for old in root.glob("thumb-*.jpg"):
+                if name == "mannequin" and self.hashed(regular(root, source)) != sha:
+                    raise Problem("unverified", 403)
+                thumbnail(regular(root, source), path, self.limits, self.stop, right=name == "mannequin")
+                for old in root.glob(name + "-*.jpg"):
                     if old != path:
                         old.unlink(missing_ok=True)
             return path.read_bytes()
@@ -978,7 +993,7 @@ class Sessions:
             body = self.report(key)
             yield io.BytesIO(body), len(body), "application/json", "vta-log.json"
             return
-        if name in ("thumb", "strip", "overview"):         # their own video shown back, not a result to save
+        if name in ("thumb", "mannequin", "strip", "overview"):         # shown on the screen, not a result to save
             body = self.survey(key) if name == "overview" else self.picture(key, name)
             yield io.BytesIO(body), len(body), "video/mp4" if name == "overview" else "image/jpeg", None
             return

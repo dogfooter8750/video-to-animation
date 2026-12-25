@@ -151,9 +151,11 @@ def test_loopback_status_legal_files_and_source(monkeypatch):
             assert b"https://github.com/dogfooter8750/video-to-animation" in body
             assert b"/source.zip" in body
             assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
-            assert json.loads(request("/status.json")[2]) == {"ready": False, "available": False}
+            videos = (paths.ROOT / "docs/media").is_dir()           # not in a copy from the source ZIP
+            assert json.loads(request("/status.json")[2]) == {"ready": False, "available": False, "example": videos}
             for route, (name, _) in server.ASSETS.items():
-                assert request(route)[2] == (paths.ROOT / name).read_bytes()
+                if videos or not gate.is_media(name):
+                    assert request(route)[2] == (paths.ROOT / name).read_bytes()
             assert request("/", Host="example.org")[0] == 403
             assert request("/", Origin="https://example.org")[0] == 403
             assert request("/../config.json")[0] == 404
@@ -172,9 +174,13 @@ def test_loopback_status_legal_files_and_source(monkeypatch):
 
             monkeypatch.setattr(server, "archive", stale)
             assert request("/source.zip")[0] == 409
+            monkeypatch.setitem(server.ASSETS, server.EXAMPLE, ("docs/media/none.mp4", "video/mp4"))
+            assert request(server.EXAMPLE)[0] == 404                # what the source ZIP leaves out
         finally:
             httpd.shutdown()
             thread.join(timeout=5)
+    with server.create_server({}) as httpd:                         # and then the screen is told not to offer it
+        assert json.loads(httpd.status)["example"] is False
 
 
 def test_the_terminal_speaks_the_systems_language(monkeypatch, capsys):

@@ -18,6 +18,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 RECORD = "tools/public-files.json"
 BINARY = {"assets/mannequin/mannequin.blend": b"BLENDER", "assets/mannequin/mannequin.fbx": b"Kaydara FBX Binary"}
+# Reviewed files that were deleted since. The Git history still holds them, and their contents are still scanned there.
+DELETED = {"web/sample.js"}
 # Result videos for the project page. They keep their source licenses and stay out of the source zip.
 MEDIA = re.compile(r"docs/media/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:mp4|webp)")
 PICTURE_LIMIT, MEDIA_LIMIT = 5_000_000, 25_000_000
@@ -251,7 +253,7 @@ def history(pins):
             meta, path = record.split(b"\t", 1)
             mode, kind, oid = meta.decode().split()
             name = path.decode("utf-8", "replace")
-            if kind != "blob" or mode not in ("100644", "100755") or (name not in pins and name != RECORD):
+            if kind != "blob" or mode not in ("100644", "100755") or name not in {*pins, *DELETED, RECORD}:
                 issues.append((name, "git-unlisted"))
                 continue
             if (name, oid) not in seen:

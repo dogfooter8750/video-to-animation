@@ -71,6 +71,16 @@ def test_allowlist_change_and_zip_boundary(tmp_path):
         gate.archive(tmp_path)
 
 
+def test_the_history_holds_only_reviewed_files(monkeypatch):
+    """A deleted file is still in it, so its name is written down when it goes."""
+    assert not gate.DELETED & gate.manifest().keys()
+    names = ("web/app.js", "web/gone.js", "notes.txt")
+    answers = {"rev-list": "c" * 40, "cat-file": "text", "ls-tree": "\0".join(f"100644 blob {'b' * 40}\t{n}" for n in names)}
+    monkeypatch.setattr(gate, "git_bytes", lambda command, *args: answers[command].encode())
+    monkeypatch.setattr(gate, "DELETED", {"web/gone.js"})
+    assert gate.history({"web/app.js": ""}) == [("notes.txt", "git-unlisted")]
+
+
 def test_project_license_coverage():
     names = set(gate.manifest()) | {gate.RECORD}
     names -= {"LICENSE", "LICENSES/GPL-3.0-or-later.txt", "LICENSES/Apache-2.0.txt", "NOTICE",

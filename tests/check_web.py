@@ -5,7 +5,8 @@
 """Run with Python, pytest, Playwright, Chromium and FFmpeg already available.
 
 Only loopback, an isolated temporary workspace, a generated test pattern and
-the HTTP tests' FakeBackend are used. No capture or model is needed.
+the HTTP tests' FakeBackend are used. No capture or model is needed. The first
+screen shows docs/media, so this needs a clone and not the source ZIP.
 """
 from contextlib import contextmanager
 import base64
@@ -20,6 +21,7 @@ import tempfile
 import threading
 import time
 from unittest.mock import patch
+from urllib.parse import quote
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -48,6 +50,10 @@ class ScreenBackend(FakeBackend):
         self.points = []
         self.people, self.looks = EVERYWHERE, []      # looks: the frames the finder was asked about
         self.find_fails = self.find_slow = False
+        self.begun = 0                                # how often it was told to read its models already
+
+    def ahead(self):
+        self.begun += 1
 
     def process(self, stage, folder, run, selection, progress, cancel):
         if stage == "find":
@@ -159,7 +165,8 @@ def layout(page, panel):
     problems = page.evaluate("""() => {
       const tooWide = document.documentElement.scrollWidth > innerWidth;
       const controls = [...document.querySelectorAll(
-        'button:not(.hand),.mix,.control,.top,.deck,.start-box,.tag,.alert,.sum,.d-say,.acts,.film,.why span')];
+        'button:not(.hand),.mix,.control,.top,.deck,.copy,.drop :is(b,small),.cap,.url,#note,.t small,.tag,.alert,' +
+        '.sum,.d-say,.acts,.film,.why span')];
       const errors = controls.filter(el=>el.clientWidth && (el.scrollWidth>el.clientWidth+2 ||
         el.scrollHeight>el.clientHeight+2 || el.getBoundingClientRect().right>innerWidth+1));
       const visible = document.body.innerText;
@@ -188,18 +195,26 @@ def open_page(browser, url, width, browser_lang):
     layout(page, "#opening")
     elapsed = page.evaluate("performance.now()")
     assert elapsed < 5000, elapsed
+    # What one starts with is in the window. A small one shows the example after a scroll when there is a notice as well.
     assert page.evaluate("""['pick','link','fetchLink','sample'].every(id=>{
         const r=document.getElementById(id).getBoundingClientRect();
-        return r.width>0 && r.height>0 && r.bottom<=innerHeight && r.top>=0;
+        return r.width>0 && r.height>0 && r.top>=0 && (r.bottom<=innerHeight || (id==='sample' && innerWidth<700));
     })""")
     assert page.locator("footer a[href='/source.zip']").is_visible()
     assert page.locator("footer a[href^='https://github.com/']").is_visible()
-    for name in ("NOTICE", "LICENSES/Apache-2.0.txt"):
+    for name in ("NOTICE", "LICENSES/Apache-2.0.txt", "CREDITS.md"):
         link = page.locator(f"footer a[href='/{name}']")
         assert link.is_visible()
         response = context.request.get(link.evaluate("a => a.href"))
         assert response.status == 200 and response.body() == (paths.ROOT / name).read_bytes()
     return context, page, errors, elapsed
+
+
+def leave(context):
+    """Close a page whose requests are answered here. One that is still on its way would fail the next check."""
+    for page in context.pages:
+        page.unroute_all(behavior="ignoreErrors")
+    context.close()
 
 
 def check_locales(browser, url, width):
@@ -214,11 +229,9 @@ def check_locales(browser, url, width):
         page.keyboard.press("Escape")
         page.click("#sample")
         layout(page, "#results")
-        assert page.locator("#demo svg").count() == 2
-        assert page.locator("#mannequin").is_visible()
+        assert page.locator("#video").is_visible() and page.locator("#mannequin").is_visible()
         assert page.locator("#downloads").is_hidden() and page.locator("#save-help").is_hidden()
-        page.click("#sync")
-        expect(page.locator("#seek")).not_to_have_value("0")
+        expect(page.locator("#seek")).not_to_have_value("0")           # it plays by itself
         page.click("#sync")
         page.click("#home")
     assert not errors, errors
@@ -244,6 +257,7 @@ def workflow(browser, url, movie, backend, width):
     context, page, errors, elapsed = open_page(browser, url, width, "ko-KR" if width > 700 else "en-US")
     backend.hold.set()
     backend.entered.clear()
+    begun = backend.begun
     try:
         if width > 700:
             with page.expect_file_chooser() as choice:
@@ -254,6 +268,7 @@ def workflow(browser, url, movie, backend, width):
             page.keyboard.insert_text("https://example.org/movie")
             press(page, "#fetchLink")
         wait(page, "#range")
+        assert backend.begun == begun + 1               # the models are read while the part is chosen
         expect(page.locator("#range-start")).to_be_focused()
         assert part(page) == (0, 5)
         all_languages(page, "#range")
@@ -404,6 +419,7 @@ def workflow(browser, url, movie, backend, width):
 
 def pick_file(page, movie):
     """Open a video and keep the part that is chosen at first."""
+    wait(page, "#pick:enabled")                      # a page that was opened just now does not listen before that
     page.set_input_files("#file", str(movie))
     wait(page, "#range")
     page.click("#choose-people")
@@ -703,7 +719,7 @@ def check_hang(browser, url, movie, backend, app):
         print("A disk that hangs for a while", flush=True)
     finally:
         backend.hold.clear()
-        context.close()
+        leave(context)
 
 
 def check_tabs(browser, url, movie, backend):
@@ -776,6 +792,13 @@ DROP = """([encoded, selector])=>{
     const over = send('dragover');
     return send('drop') && over;
 }"""
+# Drags a file, or a link, over the page and holds it there.
+HOLD = """kind => {
+    const data = new DataTransfer();
+    if (kind === 'Files') data.items.add(new File(['x'], 'movie.mp4', {type:'video/mp4'}));
+    else data.setData(kind,'https://example.org/movie');
+    document.body.dispatchEvent(new DragEvent('dragover',{dataTransfer:data,bubbles:true,cancelable:true}));
+}"""
 
 
 def check_drop(browser, url, movie):
@@ -788,8 +811,15 @@ def check_drop(browser, url, movie):
     expect(rows.first.locator("dd")).to_have_class("bad")
     expect(rows.last.locator("dd")).to_have_class("ok")
     page.keyboard.press("Escape")
+    # While a file is held over the page, the box says to let go. A link is not a file.
+    words = json.loads((paths.ROOT / "web/locales/ja.json").read_text(encoding="utf-8"))
+    box, gone = page.locator("#drop b"), "document.body.dispatchEvent(new DragEvent('dragleave',{bubbles:true}))"
+    for script, kind, said in ((HOLD, "Files", "dropHere"), (HOLD, "text/uri-list", "drop"),
+                               (HOLD, "Files", "dropHere"), (gone, None, "drop")):
+        page.evaluate(script, kind)
+        expect(box).to_have_text(words[said], use_inner_text=True)
     encoded = base64.b64encode(movie.read_bytes()).decode("ascii")
-    # Anywhere on the first screen takes the file, not only the dashed box.
+    # Anywhere on the first screen takes the file, not only the box.
     assert page.evaluate(DROP, [encoded, "footer"])
     wait(page, "#range")
     page.click("#choose-people")
@@ -932,6 +962,348 @@ def check_copy(browser, url, movie, app):
         refused("offline", movie)
         assert not errors, errors
         print("A long copy shows its progress and can be cancelled; refusals read as before", flush=True)
+    finally:
+        leave(context)
+
+
+# How far the two halves of the film on the first screen have moved.
+MOVED = """() => ['source','mannequin'].map(kind =>
+    new DOMMatrix(getComputedStyle(document.getElementById('film-' + kind)).transform).m41)"""
+# The same picture stands at the same place on both halves, so what goes into the box comes out as the mannequin. It stands
+# there again one turn further on, so that nothing jumps when the film starts over, and by then the screen is still full.
+SEAMLESS = """() => {
+    const [a, b] = ['source','mannequin'].map(kind => [...document.querySelectorAll('#film-' + kind + ' i')]);
+    const at = a.map(el => el.getBoundingClientRect().left), shown = a.map(el => el.style.backgroundPosition);
+    const turn = parseFloat(getComputedStyle(a[0]).getPropertyValue('--turn'));
+    return a.length === b.length && at.at(-1) - (""" + MOVED + """)()[0] + turn > 3840 && a.every((el, i) =>
+        shown[i] === b[i].style.backgroundPosition && Math.abs(at[i] - b[i].getBoundingClientRect().left) < 1 &&
+        (i < 40 || (shown[i] === shown[i - 40] && Math.abs(at[i] - at[i - 40] + turn) < 1)));
+}"""
+
+
+def check_film(browser, url, movie, backend):
+    """The film of the first screen goes by, and it stands still where nobody sees it, while this PC converts and for those
+    who asked for less motion."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    running = page.locator("#running")
+
+    def goes():
+        page.wait_for_function(f"from => ({MOVED})()[0] > from + 5", arg=page.evaluate(MOVED)[0])
+
+    def stands():
+        page.wait_for_timeout(200)
+        before = page.evaluate(MOVED)
+        page.wait_for_timeout(600)
+        assert page.evaluate(MOVED) == before
+
+    def away(is_away):
+        page.evaluate("""is => { Object.defineProperty(document,'hidden',{configurable:true, get:() => is});
+            document.dispatchEvent(new Event('visibilitychange')); }""", is_away)
+
+    try:
+        for name in ("source", "mannequin"):
+            assert page.evaluate("""async name => { const sheet = new Image(); sheet.src = '/film-' + name + '.webp';
+                await sheet.decode(); return [sheet.naturalWidth,sheet.naturalHeight]; }""", name) == [3600, 1080]
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 844})
+            goes()
+            assert page.evaluate(SEAMLESS), width
+        away(True)
+        stands()
+        away(False)
+        goes()
+        page.emulate_media(reduced_motion="reduce")
+        stands()
+        page.emulate_media(reduced_motion="no-preference")
+        goes()
+
+        # A conversion that another tab starts is told to this one, which has only the first screen.
+        backend.hold.set()
+        other = context.new_page()
+        other.goto(url)
+        pick_file(other, movie)
+        other.click("#target")
+        other.click("#convert")
+        wait(other, "#stop:enabled")
+        expect(running).to_be_visible()
+        stands()
+        backend.hold.clear()
+        expect(running).to_have_attribute("aria-label", "다 됐어요", timeout=9000)
+        goes()
+
+        # The bottom of the screen says where the videos on it come from. One of them asks for its maker and its terms.
+        page.click("footer a[href='/CREDITS.md']")
+        for said in ("TPowell tricking", "Man breakdancing", "Dancing break dance in an empty parking lot with a face mask",
+                     "Full moon shine Dance Practice - BIGSTAR", "Brave Entertainment (YouTube)", "CC BY 3.0"):
+            expect(page.locator("body")).to_contain_text(said)
+        page.go_back()
+        layout(page, "#opening")
+
+        # The source ZIP has no videos. There the box stands alone, and no example is offered.
+        told = context.request.get(url + "status.json").json()
+        assert told["example"] is True
+        page.route("**/status.json", lambda route: route.fulfill(json={**told, "example": False}))
+        page.reload()
+        layout(page, "#opening")
+        expect(page.locator("#drop")).to_be_visible()
+        for name in ("#film-source", "#film-mannequin", ".cap", "#sample"):
+            expect(page.locator(name).first).to_be_hidden()
+        assert not errors, errors
+        print("The film goes by, and stands still where it should", flush=True)
+    finally:
+        backend.hold.clear()
+        leave(context)
+
+
+def check_latest(browser, url, movie, backend):
+    """The first screen has the last four jobs and how far each of them is. Until there is one, the example stands there."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    tiles, sample, reads = page.locator("#tiles button"), page.locator("#sample small"), []
+    names_shown, words_shown = tiles.locator("b"), tiles.locator("small")
+    page.on("request", lambda request: reads.append(request.url.split("/api/")[1]) if "/api/" in request.url else None)
+
+    def send(path, data, **headers):
+        headers = {"Origin": url.rstrip("/"), "X-VTA-Request": "1", **headers}
+        answer = context.request.post(url + "api/" + path, data=data, headers=headers)
+        assert answer.ok, answer.status
+        return answer.json()
+
+    def opened(name):
+        """Another tab opens a video."""
+        upload = send("uploads", movie.read_bytes(), **{"Content-Type": "application/octet-stream", "X-VTA-Name": quote(name)})
+        return send("jobs", {"upload": upload["upload"], "start": 0, "end": 5})["id"]
+
+    def until(key, state):
+        end = time.monotonic() + 9
+        while (now := context.request.get(f"{url}api/jobs/{key}").json()["state"]) != state:
+            assert time.monotonic() < end, (now, state)
+            page.wait_for_timeout(50)
+
+    def made(name, state=None):
+        key = opened(name)
+        until(key, "needs_user")
+        if state:
+            elsewhere(page, url, key, "select", {"frame": 0, "point": [.5, .5]})
+            until(key, state)
+        return key
+
+    try:
+        for job in context.request.get(url + "api/jobs").json()["jobs"]:
+            elsewhere(page, url, job["id"], "delete", {"confirm": True})
+        page.reload()
+        expect(sample).to_have_text("트릭킹 영상에서 뽑은 동작 · 5초")
+        expect(sample).to_be_visible()
+        expect(tiles).to_have_count(0)
+        expect(page.locator("#latest-title")).to_be_hidden()
+
+        long = "연습실에서 여러 번 다시 찍은 아주 긴 이름의 영상 마지막 수정본 2"
+        made("first")
+        backend.error = True
+        made("second", "failed")
+        backend.error = False
+        finished = made(long, "done")
+        elsewhere(page, url, finished, "render", {})
+        until(finished, "done")
+        picked = made("fourth")
+        backend.hold.set()
+        running = made("fifth", "running")
+        page.reload()                                                  # to the one that runs, like a tab opened anew
+        wait(page, "#stop:enabled")
+        page.click("#home")
+        expect(names_shown).to_have_text(["fifth", "fourth", long, "second"])
+        expect(words_shown).to_have_text([re.compile(r"^변환 중 \d+%( · .+)?$"), "사람 고르기부터 · 5초",
+                                          re.compile(r"^완료 · 5초 · .+ 걸림$"), "끝내지 못했어요 · 5초"])
+        # The right half of the picture is the mannequin once it is on a video. The bar is as long as the percentage says.
+        for i in range(4):
+            pictures = tiles.nth(i).locator("img")
+            expect(pictures).to_have_count(2 if i == 2 else 1)
+            for picture in pictures.all():
+                expect(picture).to_have_js_property("naturalWidth", 160)
+        assert tiles.nth(0).evaluate("el => el.querySelector('small').textContent.includes(` ${el.querySelector('u').style.width}`)")
+        expect(page.locator("#tiles .run")).to_have_count(1)
+        expect(page.locator("#tiles .danger")).to_have_count(0)        # jobs are deleted in the window of the recent jobs
+        expect(sample).to_be_hidden()
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 844})
+            all_languages(page, "#opening")
+
+        # Nothing more is asked of the server for this: only the conversion is read, every two seconds as before.
+        page.wait_for_timeout(300)
+        reads.clear()
+        page.wait_for_timeout(4400)
+        assert 1 <= len(reads) <= 3 and set(reads) == {"jobs/" + running}, reads
+
+        tiles.nth(1).click()
+        wait(page, "#range")
+        assert page.url.endswith(picked)
+        page.click("#home")
+
+        # It ends in front of someone who has the keyboard on it.
+        tiles.nth(0).focus()
+        backend.hold.clear()
+        expect(words_shown.nth(0)).to_have_text(re.compile("^완료 · "), timeout=9000)
+        expect(tiles.nth(0)).to_be_focused()
+        expect(page.locator("#tiles .run")).to_have_count(0)
+        page.wait_for_timeout(500)
+        reads.clear()
+        page.wait_for_timeout(2500)
+        assert not reads, reads
+
+        # What was deleted makes room for an older one.
+        page.click("#recent")
+        page.locator("#jobs .danger").nth(1).click()
+        page.click("#remove")
+        expect(page.locator("#deletion")).to_be_hidden()
+        page.keyboard.press("Escape")
+        expect(names_shown).to_have_text(["fifth", long, "second", "first"])
+
+        # A video that is being cut is looked at again until that is over.
+        gate, prepare = threading.Event(), sessions.prepare
+        with patch.object(sessions, "prepare", lambda *args, **kept: gate.wait(20) and prepare(*args, **kept)):
+            opened("sixth")
+            page.click("#home")
+            expect(words_shown.nth(0)).to_have_text("진행 중")
+            gate.set()
+            expect(words_shown.nth(0)).to_have_text("사람 고르기부터 · 5초", timeout=9000)
+        assert not errors, errors
+        print("The last four jobs on the first screen", flush=True)
+    finally:
+        backend.error = False
+        backend.hold.clear()
+        context.close()
+
+
+def check_example(browser, url, movie):
+    """The example is a real result: one video with the original on its left half and the mannequin on its right."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    seek, video = page.locator("#seek"), "document.getElementById('video')"
+
+    def shows(frame):
+        """The line and the video are at that frame."""
+        expect(seek).to_have_value(str(frame))
+        page.wait_for_function(f"at => Math.abs({video}.currentTime - at) < .01", arg=(frame + .25) * 1001 / 60000)
+
+    def plays():
+        page.wait_for_function(f"from => {video}.paused === false && document.getElementById('seek').valueAsNumber > from",
+                               arg=int(seek.input_value()))
+
+    try:
+        page.click("#sample")
+        wait(page, "#results")
+        plays()                                                        # by itself
+        expect(page.locator("#summary")).to_have_text("트릭킹 예제")
+        expect(page.locator("#hint")).to_have_text(
+            "트릭킹 영상에서 이 프로그램으로 뽑은 동작이에요. 아래 FBX는 동작이 들어 있지 않은 기본 마네킹이에요.")
+        expect(page.locator("#left-tag")).to_have_text("원본")
+        expect(page.locator("#right-tag")).to_have_text("마네킹 · 추정")
+        assert page.evaluate(f"[{video}.videoWidth, {video}.videoHeight]") == [1280, 360] and seek.get_attribute("max") == "299"
+
+        # One frame at a time, along the line, and over the end back to the start.
+        page.click("#sync")
+        expect(page.locator("#sync")).to_have_text("함께 재생")
+        page.wait_for_function(f"() => {video}.paused")
+        at = int(seek.input_value())
+        for key, by in (("ArrowRight", 1), ("ArrowRight", 2), ("ArrowLeft", 1)):
+            page.press("#seek", key)
+            shows(at + by)
+        line = seek.bounding_box()
+        y = line["y"] + line["height"] / 2
+        page.mouse.move(line["x"] + line["width"] / 4, y)
+        page.mouse.down()
+        page.mouse.move(line["x"] + line["width"] * .75, y, steps=6)
+        page.mouse.up()
+        assert 215 < int(seek.input_value()) < 233
+        shows(int(seek.input_value()))
+        page.press("#seek", "End")
+        shows(299)
+        page.press("#seek", "PageDown")
+        page.click("#play")
+        page.wait_for_function(f"() => !{video}.paused && document.getElementById('seek').valueAsNumber < 100")
+
+        page.click("#keys")
+        expect(page.locator("#frames canvas")).to_have_count(14)
+        page.locator("#frames button").last.click()
+        shows(299)
+        with page.expect_download() as event:
+            page.click("#mannequin")
+        assert event.value.path().read_bytes() == (paths.ROOT / "assets/mannequin/mannequin.fbx").read_bytes()
+        event.value.delete()
+        page.set_viewport_size({"width": 390, "height": 844})
+        layout(page, "#results")
+
+        # Asked for less motion, it waits for the button.
+        page.click("#home")
+        expect(page.locator("#pick")).to_be_focused()
+        page.emulate_media(reduced_motion="reduce")
+        page.click("#sample")
+        wait(page, "#results")
+        page.wait_for_timeout(600)
+        assert seek.input_value() == "0" and page.evaluate(f"{video}.paused")
+        page.click("#sync")
+        plays()
+
+        # A video of one's own ends where it ends.
+        page.click("#home")
+        pick_file(page, movie)
+        assert not page.evaluate(f"{video}.loop")
+        assert not errors, errors
+        print("The example is a real result", flush=True)
+    finally:
+        context.close()
+
+
+# Pastes files, and words when there are any, into an element. True when the page took them and the browser does nothing.
+PASTE = """([files, words, selector]) => {
+    const data = new DataTransfer();
+    for (const [name, encoded] of files) {
+        data.items.add(new File([Uint8Array.from(atob(encoded), c=>c.charCodeAt(0))],name));
+    }
+    if (words) data.setData('text/plain',words);
+    return !document.querySelector(selector).dispatchEvent(
+        new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+}"""
+
+
+def check_paste(browser, url, movie, backend):
+    """A copied file comes in with Ctrl+V on the first screen, like one that is dropped there. Nothing else is taken."""
+    context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    words = json.loads((paths.ROOT / "web/locales/ko.json").read_text(encoding="utf-8"))
+    video = ["춤 연습.mp4", base64.b64encode(movie.read_bytes()).decode("ascii")]
+    note = ["메모.txt", base64.b64encode(b"plain text").decode("ascii")]
+    sent = []
+    page.on("request", lambda request: sent.append(request) if request.url.endswith("/api/uploads") else None)
+
+    def paste(files, text=None, at="body"):
+        return page.evaluate(PASTE, [files, text, at])
+
+    try:
+        expect(page.locator("#drop small")).to_contain_text("Ctrl+V")
+        # Words are left to the field, and so is what a document adds to them.
+        assert not paste([], "https://example.org/movie", "#link")
+        assert not paste([note], "words of a document", "#link")
+        assert not sent
+        for files, said in (([note], "format"), ([video, note], "oneFile")):
+            assert paste(files), said
+            expect(page.locator("#error")).to_have_text(words[said])
+            expect(page.locator("#opening")).to_be_visible()
+        page.click("#recent")
+        assert not paste([video])                                      # a window is open over the screen
+        page.keyboard.press("Escape")
+
+        begun = backend.begun
+        assert paste([video], at="#link")                              # a field cannot take a file
+        wait(page, "#range")
+        assert backend.begun == begun + 1 and len(sent) == 2           # the note before and this one
+        assert context.request.get(url + "api/jobs").json()["jobs"][0]["name"] == "춤 연습"
+        # It does nothing on the other screens.
+        assert not paste([video])
+        page.click("#choose-people")
+        wait(page, "#target")
+        assert not paste([video])
+        page.wait_for_timeout(300)
+        assert len(sent) == 2 and page.locator("#target").is_visible()
+        assert not errors, errors
+        print("A copied file comes in with Ctrl+V", flush=True)
     finally:
         context.close()
 
@@ -1394,7 +1766,7 @@ def check_people(browser, url, movie, width):
         print("At failure", width, page.locator("body").inner_text()[:900], errors, flush=True)
         raise
     finally:
-        context.close()
+        leave(context)
 
 
 def drag(page, hand, seconds, total):
@@ -1775,7 +2147,7 @@ def check_states(browser, url, movie):
         assert not errors, errors
         print("Every moment of a conversion", flush=True)
     finally:
-        context.close()
+        leave(context)
 
 
 def check_older(browser, url, movie):
@@ -1809,7 +2181,7 @@ def check_older(browser, url, movie):
         assert not errors, errors
         print("A range without pictures", flush=True)
     finally:
-        context.close()
+        leave(context)
 
 
 def check_next(browser, url, movie, backend, width):
@@ -2065,13 +2437,19 @@ def check_still(browser, url, movie):
         assert not errors, errors
         print("Less motion", flush=True)
     finally:
-        context.close()
+        leave(context)
 
 
 def check_unreachable(browser, url):
     """An address whose site cannot be reached is not told to use HTTPS."""
     context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
+    note = page.locator("#note")
     try:
+        # That this PC asks the site itself is said there as soon as something stands in the field.
+        for typed, said in (("", PERMISSION["ko"] + " 넣은 영상은 이 PC에만 저장돼요."),
+                            ("h", "이 PC가 그 사이트에 직접 요청해요. " + PERMISSION["ko"])) * 2:
+            page.fill("#link", typed)
+            expect(note).to_have_text(said)
         page.fill("#link", "https://nowhere.example.org/movie")
         page.click("#fetchLink")
         expect(page.locator("#error")).to_have_text("이 주소의 사이트에 연결하지 못했어요. 인터넷 연결과 주소를 확인해 주세요.")
@@ -2234,7 +2612,7 @@ def check_ask(browser, url, movie, backend, width):
         raise
     finally:
         backend.people, backend.find_fails, backend.find_slow = EVERYWHERE, False, False
-        context.close()
+        leave(context)
 
 
 def main():
@@ -2293,6 +2671,12 @@ def main():
                     check_unreachable(browser, url)
                 with local_server(root / "copy", movie, ScreenBackend(), apps=apps) as url:
                     check_copy(browser, url, movie, apps[-1])
+                backend = ScreenBackend()
+                with local_server(root / "first", movie, backend) as url:
+                    check_film(browser, url, movie, backend)
+                    check_latest(browser, url, movie, backend)
+                    check_example(browser, url, movie)
+                    check_paste(browser, url, movie, backend)
                 backend = ScreenBackend()
                 with local_server(root / "stopped", movie, backend, apps=apps) as url:
                     check_stopped(browser, url, movie, backend, apps[-1])

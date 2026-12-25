@@ -3,11 +3,11 @@
 // AGPL section 7(b) attribution applies. See NOTICE.
 // AGPL section 7 additional permission for specified Meta components. See NOTICE.
 import {Follower} from "./follow.js";
-import {createJob, download, jobs, jobPath, json, proxy} from "./intake.js";
+import {createJob, download, example, jobs, jobPath, json, proxy} from "./intake.js";
+import {Opening} from "./opening.js";
 import {sameRange, shorterRange} from "./part.mjs";
 import {Player} from "./player.js";
 import {RangePicker} from "./range.js";
-import {studio} from "./sample.js";
 import {active, canSave, converting, foundPeople, groupNeed, groupOf, groupShort, maxPeople, modes, nearest, palette,
   personWarnings, picks, preferred, request, screenFor, unseen} from "./stage.mjs";
 import {estimate, lasting, moment, takes} from "./times.mjs";
@@ -15,6 +15,7 @@ import {Waiting} from "./waiting.js";
 
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value };
+const write = (id, value) => { if ($(id).textContent !== value) text(id,value) };      // read out only when it is new
 const visible = (id, show) => { $(id).hidden = !show };
 const pressed = (id, value) => $(id).setAttribute("aria-pressed",String(value));
 const keys = ["motion","inplace","contacts"];
@@ -47,7 +48,8 @@ const short = () => !!job?.space && job.frames > job.space.max_frames;
 const player = new Player(t, choose, fail);
 const waiting = new Waiting(t, movie, failReason);
 const picker = new RangePicker(t, decimal);
-const follower = new Follower(t, showFollowed, openJob);
+const opening = new Opening(t, decimal, openJob);
+const follower = new Follower(t, followed, openJob);
 
 // What the server made for the screen, kept for as long as it is the same.
 const movies = new Map();
@@ -104,6 +106,13 @@ function diagnosticPanel() {
     s.ram && t("ram",{value:s.ram}), s.required_gib && t("disk",{free:s.work_gib,required:s.required_gib})];
   text("hardware",items.filter(Boolean).join(" · "));
   visible("not-ready",s.available === false);
+  const ready = t(s.available ? "pcReady" : s.available === false ? "pcNotReady" : "local");
+  text("system-words",ready);
+  $("system").setAttribute("aria-label",ready);              // a small window shows only the dot
+  $("system").dataset.ready = String(s.available);
+  // A copy of the source without the videos has neither the film nor the example.
+  visible("sample",s.example !== false);
+  $("rail").classList.toggle("bare",s.example === false);
   // What needs fixing comes first: required items, then the recommended memory sizes.
   const rank = ([key,ok]) => ok === false ? (["vram","free_vram"].includes(key) ? 1 : 0) : ok === null ? 2 : 3;
   $("checks").replaceChildren();
@@ -346,6 +355,25 @@ function showWaiting() {
   $("stop").disabled = busy || stopping;
 }
 
+function followed() {
+  showFollowed();
+  showOpening();
+}
+
+function showOpening() {
+  const home = screen === "opening" && !document.hidden;
+  opening.rest(!home || !!follower.job);
+  if (home) opening.show(follower.rows,follower.job,busy);
+  follower.watch(home);
+}
+
+// What an address means is said there from its first letter.
+function showNote() {
+  const address = $("link").value !== "";
+  write("note-first",t(address ? "remote" : "permission"));
+  write("note-then",t(address ? "permission" : "stays"));
+}
+
 // At the top of the page and in the title of the tab.
 function showFollowed() {
   const note = follower.note(job?.id), name = follower.title() || t("brand");
@@ -439,7 +467,6 @@ function results() {
   visible("side",!!job?.views.includes("side") && job.views.includes("compare"));
   $("side").disabled = busy;
   pressed("side",side);
-  visible("keys",!sample);
   pressed("keys",!$("frames").hidden);
   visible("warning",!sample);
   $("warning").disabled = !job?.issue;
@@ -539,6 +566,8 @@ function render() {
     visible("left-tag",player.loaded);
     visible("buffer",!player.loaded && !errorKey && screen !== "recover");
   }
+  if (home) showNote();
+  showOpening();
   showCopy();
   deck();
   // What ended counts as seen once it was on the screen of a tab in front.
@@ -647,6 +676,7 @@ function home() {
   screen = "opening";
   render();
   $("pick").focus();
+  follower.find();
 }
 
 async function media(nextView, frame = 0) {
@@ -783,8 +813,7 @@ function follow(controller) {
 function showCopy() {
   const words = sending?.shown ? t("copying",{percent:sending.percent}) : "";
   const note = words || t("preparing");
-  // The note is announced by screen readers, so it is only written when it changes.
-  if ($("buffer-text").textContent !== note) text("buffer-text",note);
+  write("buffer-text",note);
   if (words) text("title",words);
   visible("cancel",!!words);
 }
@@ -964,9 +993,10 @@ async function historyList() {
   text("jobs",t("loading"));
   if (!$("history").open) $("history").showModal();
   try {
-    const recent = await json(jobs);
-    $("jobs").replaceChildren(...recent.jobs.map(jobRow));
-    if (!recent.jobs.length) text("jobs",t("empty"));
+    const recent = (await json(jobs)).jobs;
+    $("jobs").replaceChildren(...recent.map(jobRow));
+    if (!recent.length) text("jobs",t("empty"));
+    follower.list(recent);
   } catch {text("jobs",t("listError"))}
 }
 
@@ -975,9 +1005,7 @@ function bind() {
   $("pick").onclick = () => $("file").click();
   $("cancel").onclick = () => sending?.controller.abort();
   $("url-form").onsubmit = e => {e.preventDefault(); start($("link").value.trim())};
-  const drop = $("drop");
-  drop.ondragover = () => drop.classList.add("over");
-  drop.ondragleave = () => drop.classList.remove("over");
+  $("link").oninput = showNote;
   // A file or link let go anywhere would make the browser open it in place of this screen, so the
   // window takes them all: the first screen starts with a file and the other screens leave it alone.
   // Text dragged into a field keeps its normal behaviour.
@@ -986,25 +1014,36 @@ function bind() {
     return types.includes("Files") || (types.includes("text/uri-list") && !e.target.closest?.("input"));
   };
   const takes = () => screen === "opening" && !busy && !document.querySelector("dialog[open]");
+  const bring = files => files.length === 1 ? start(files[0]) : showError("oneFile");
+  const over = yes => $("drop").classList.toggle("over",yes);
   window.ondragover = e => {
     if (!opens(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = takes() ? "copy" : "none";
+    over(takes() && e.dataTransfer.types.includes("Files"));
   };
+  window.ondragleave = e => {if (!e.relatedTarget) over(false)};          // out of the window
   window.ondrop = e => {
-    drop.classList.remove("over");
+    over(false);
     if (!opens(e)) return;
     e.preventDefault();
-    if (!takes()) return;
-    if (e.dataTransfer.files.length === 1) start(e.dataTransfer.files[0]);
-    else showError("oneFile");
+    if (takes()) bring(e.dataTransfer.files);
+  };
+  // A file copied elsewhere comes with Ctrl+V. Words pasted into a field are left to the field.
+  document.onpaste = e => {                 // a window has no onpaste in Chrome
+    const {files, types} = e.clipboardData;
+    if (!files.length || !takes() || (types.includes("text/plain") && e.target.closest?.("input"))) return;
+    e.preventDefault();
+    bring(files);
   };
   $("sample").onclick = () => perform(async () => {
+    const video = await example();
     clearJob();
+    await player.load(video,{fps:60000 / 1001, frames:300},false,true);           // docs/media/tricking.mp4
     screen = "results";
-    await player.load(null,null);
     render();
     $("headline").focus();
+    if (!matchMedia("(prefers-reduced-motion:reduce)").matches) await player.toggle();
   });
   $("lang").onchange = () => {
     document.cookie = "vta-lang=" + $("lang").value + ";path=/;max-age=31536000;SameSite=Strict";
@@ -1096,16 +1135,19 @@ async function main() {
   for (const code of available) $("lang").add(new Option(copy[code].languageName,code));
   const browser = savedLanguage() || preferred(navigator.languages);
   $("lang").value = copy[browser] ? browser : available.find(code => copy[code] === fallback);
-  studio();
   bind();
   language();
-  visible("app",true);
-  try {
-    status = await json("/status.json");
-    diagnosticPanel();
-  } catch {showError("statusError")}
-  document.addEventListener("visibilitychange",() => {if (!document.hidden) render()});
+  const told = json("/status.json").then(data => {status = data; diagnosticPanel()}).catch(() => showError("statusError"));
   const looked = follower.start();
+  // Both answers change what stands on the first screen, so it waits for them, but not for long.
+  await Promise.race([Promise.all([told,looked]),new Promise(done => setTimeout(done,500))]);
+  visible("app",true);
+  document.addEventListener("visibilitychange",() => {
+    if (document.hidden) return showOpening();
+    render();
+    if (screen === "opening") follower.find();
+  });
+  await told;
   const id = location.hash.match(/^#job=([0-9a-f]{32})$/)?.[1];
   settled = !!id && history.state?.settled === true;
   if (id) await perform(async () => {

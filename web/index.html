@@ -23,10 +23,7 @@
       <span id="summary"></span>
       <button class="small" id="running" type="button" hidden><span id="running-words"></span><span id="running-short"></span></button>
       <div class="tools">
-        <button class="small ghost" id="system" data-label="state">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20v13H2zM12 17v4m-5 0h10"/></svg>
-          <span data-t="local"></span>
-        </button>
+        <button class="small ghost" id="system"><i aria-hidden="true"></i><span id="system-words"></span></button>
         <button class="small ghost" id="recent" data-label="recent">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 0 3-6l-3 3m0-6v6h6M12 7v5l3 2"/></svg>
           <span data-t="recent"></span>
@@ -37,38 +34,47 @@
     </header>
     <main class="cinema">
       <div id="error" class="alert" role="alert" hidden></div>
-      <section class="premiere" id="opening">
-        <div id="backdrop" aria-hidden="true"></div>
-        <div class="start-box">
+      <section id="opening">
+        <div class="copy">
           <h1 data-t="welcome"></h1>
           <p data-t="intro"></p>
-          <button class="alert" id="not-ready" type="button" data-t="notReady" hidden></button>
+        </div>
+        <button class="alert" id="not-ready" type="button" data-t="notReady" hidden></button>
+        <div class="rail" id="rail">
+          <div class="belt" aria-hidden="true"><div id="film-source"></div></div>
+          <div class="belt" aria-hidden="true"><div id="film-mannequin"></div></div>
+          <span class="cap" data-t="filmSource"></span>
+          <span class="cap" data-t="filmMotion"></span>
           <div class="drop" id="drop">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17V3m-6 6 6-6 6 6M4 15v5h16v-5"/></svg>
-            <b data-t="drop"></b>
-            <small data-t="limit"></small>
+            <b><span class="idle" data-t="drop"></span><span class="held" data-t="dropHere"></span></b>
+            <small><span data-t="limit"></span><br><span data-t="pasteFile"></span></small>
             <input id="file" type="file" accept="video/*,.mkv,.ogv" hidden>
             <button class="primary" id="pick">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v11H3z"/></svg>
               <span data-t="file"></span>
             </button>
-            <small data-t="storage"></small>
           </div>
-          <form id="url-form">
-            <label for="link" class="rule" data-t="link"></label>
-            <div class="row">
-              <input id="link" type="url" autocomplete="off" spellcheck="false" required aria-describedby="remote">
-              <button id="fetchLink" data-t="fetchLink"></button>
-            </div>
-            <small id="remote" data-t="remote"></small>
-          </form>
         </div>
-        <article class="sample-card">
-          <div id="thumbnails" class="duo" aria-hidden="true"></div>
-          <div><small data-t="example"></small><h2 data-t="sampleTitle"></h2>
-            <button id="sample" class="small"><span aria-hidden="true">▷</span><span data-t="openExample"></span></button>
+        <div class="low">
+          <form class="url" id="url-form">
+            <label class="unseen" for="link" data-t="link"></label>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1m2 4a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/></svg>
+            <input id="link" type="url" autocomplete="off" spellcheck="false" required aria-describedby="note">
+            <button id="fetchLink" data-t="fetchLink"></button>
+          </form>
+          <p id="note" role="status"><span id="note-first"></span> <span id="note-then"></span></p>
+        </div>
+        <section id="latest" class="unknown" aria-labelledby="latest-title">
+          <div class="row">
+            <h2 id="latest-title" data-t="recent"></h2>
+            <button id="sample" class="job" type="button">
+              <span class="pic" id="sample-picture" aria-hidden="true"></span>
+              <span class="t"><b data-t="openExample"></b><small data-t="sampleAbout"></small></span>
+            </button>
           </div>
-        </article>
+          <div id="tiles"></div>
+        </section>
       </section>
       <section class="view v-r1" id="range" aria-labelledby="range-title" hidden>
         <h1 class="unseen" id="range-title" data-t="rangeTitle"></h1>
@@ -133,7 +139,6 @@
         <div id="visual">
           <div id="screen">
             <video id="video" playsinline muted preload="auto" disablepictureinpicture hidden></video>
-            <div id="demo" class="duo" hidden></div>
             <button id="target" hidden data-label="keyboard" aria-describedby="selection-hint">
               <span id="cursor" aria-hidden="true"></span>
               <span id="boxes" aria-hidden="true" hidden></span>
@@ -295,6 +300,7 @@
     <a href="/LICENSES/Apache-2.0.txt">mhr_skeleton.txt · Apache-2.0</a>
     <a href="/NOTICE">NOTICE</a>
     <a href="/THIRD_PARTY_NOTICES.md" data-t="third"></a>
+    <a href="/CREDITS.md" data-t="credits"></a>
   </footer>
 </body>
 </html>

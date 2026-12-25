@@ -5,10 +5,11 @@
 // Keeps an eye on the conversion that runs, whatever is on the screen. How far it is stands at the top of the page and
 // in the title of the tab, and a note of the system can say when it is over.
 import {jobPath, jobs, json} from "./intake.js";
-import {converting} from "./stage.mjs";
+import {active, converting} from "./stage.mjs";
 import {lasting, timeLeft} from "./times.mjs";
 
 const EVERY = 2000;              // milliseconds between two looks at a conversion that the page does not show
+const CUTTING = 3000;            // and between two at the list, while the first screen shows a video that is being cut
 const KEY = "vta-tell";
 const known = "Notification" in window;
 
@@ -20,6 +21,8 @@ export class Follower {
     this.open = open;
     this.job = null;             // the conversion that runs
     this.over = null;            // the last one that ended and was not looked at yet
+    this.rows = null;            // the recent jobs as they were last listed
+    this.tabs = new BroadcastChannel("vta-jobs");           // tells the other tabs that a conversion has started
     this.blocked = false;
     try {this.on = known && Notification.permission === "granted" && sessionStorage.getItem(KEY) === "1"}
     catch {this.on = false}
@@ -27,6 +30,7 @@ export class Follower {
 
   // Resolves when it has looked for the first time.
   start() {
+    this.tabs.onmessage = () => this.find();
     let asking = false;                      // one question at a time, however long the answer takes
     setInterval(async () => {
       const {job} = this;
@@ -39,17 +43,31 @@ export class Follower {
     return this.find();
   }
 
-  // The one that has its turn, or else the next of those that wait for it.
+  // Reads the recent jobs. The one that has its turn is followed, or else the next of those that wait for it.
   async find() {
+    clearTimeout(this.later);
     try {
-      const rows = (await json(jobs)).jobs.filter(converting).sort((a,b) => a.created - b.created);
+      this.list((await json(jobs)).jobs);
+      const rows = this.rows.filter(converting).sort((a,b) => a.created - b.created);
       const next = rows.find(row => row.state !== "queued") || rows[0];
       if (next && !this.job) this.see(await json(jobPath(next)));
-    } catch {}                               // the next conversion of this page is seen without it
+    } catch {this.list(this.rows || [])}     // the next conversion of this page is seen without it
+  }
+
+  list(rows) {
+    this.rows = rows;
+    this.changed();
+  }
+
+  // Nothing follows a video that is being cut, so the list is read again while someone looks at it.
+  watch(shown) {
+    clearTimeout(this.later);
+    if (shown && this.rows?.some(row => active(row) && !converting(row))) this.later = setTimeout(() => this.find(),CUTTING);
   }
 
   // Every state of a job that the page has read.
   see(job) {
+    const before = this.job?.id;
     if (this.job?.id === job.id && !converting(job)) {
       this.job = null;
       if (["done","failed","interrupted"].includes(job.state)) {
@@ -60,6 +78,7 @@ export class Follower {
     } else if (converting(job) && (!this.job || this.job.id === job.id || this.job.state === "queued")) {
       this.job = job;
       if (this.over?.id === job.id) this.over = null;
+      if (before !== job.id) this.tabs.postMessage(null);
     }
     if (this.job?.id === job.id) this.read = performance.now();
     this.changed();
@@ -68,6 +87,7 @@ export class Follower {
   // It was deleted, so nothing is said about it any more.
   gone(id) {
     if (this.over?.id === id) this.over = null;
+    if (this.rows) this.rows = this.rows.filter(row => row.id !== id);
     if (this.job?.id === id) {
       this.job = null;
       this.find();

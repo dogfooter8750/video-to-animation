@@ -22,7 +22,7 @@ button,input,select { color:inherit; font:inherit; min-width:0 }
 button,select,input[type=url],input[type=number] {
   background:var(--paper); border:1px solid var(--line); border-radius:5px; padding:10px 14px; font-size:14px;
 }
-button,.tools,.top,.row,.deck,.deck button,.rule,.tag,.alert,dialog form {
+button,.tools,.top,.row,.deck,.deck button,.tag,.alert,dialog form {
   display:flex; align-items:center; gap:9px;
 }
 button { cursor:pointer; font-weight:600; justify-content:center; min-height:42px; line-height:1.35 }
@@ -35,7 +35,7 @@ button.small,select { padding:7px 11px; font-size:13px; min-height:36px }
 .ghost,.brand { border-color:transparent; background:none }
 :focus-visible { outline:3px solid #a7d4ff; outline-offset:3px }
 a { color:var(--accent); text-underline-offset:3px }
-small,p,#summary,.rule,footer,summary { font-size:13px; color:var(--muted) }
+small,p,#summary,footer,summary { font-size:13px; color:var(--muted) }
 h1 { font-size:27px; line-height:1.32; letter-spacing:-.04em }
 h2 { font-size:17px; line-height:1.42 }
 .icon { width:1.22em; height:1.22em; stroke:currentColor; stroke-width:1.85; stroke-linecap:round; stroke-linejoin:round; fill:none; flex:none }
@@ -49,35 +49,88 @@ h2 { font-size:17px; line-height:1.42 }
 .brand small { font-size:11px; font-weight:500; letter-spacing:0 }
 @media(max-width:480px) { .brand small { display:none } }
 .tools .code { padding:8px 10px; color:inherit; text-decoration:none; font-size:13px }
-#system { color:var(--muted) }
+#system { min-width:36px }
+#system i { width:8px; height:8px; border-radius:50%; background:var(--muted) }
+#system[data-ready=true] i { background:var(--good); box-shadow:0 0 0 3px #9bebba26 }
+#system[data-ready=false] i { background:var(--sun); box-shadow:0 0 0 3px #ffbe8726 }
 #running { color:var(--accent); background:var(--soft); border-color:#e4ed6b66 }
 #running-short { display:none }
 #summary { margin-left:auto; text-align:center }
 .cinema,#workspace,#visual { display:flex; flex-direction:column; flex:1; min-width:0 }
 .cinema { padding:14px 28px 0 }
-.premiere { position:relative; display:flex; align-items:center; flex:1; min-height:540px; border-radius:12px; overflow:hidden; background:var(--paper) }
-#backdrop,#backdrop::after { position:absolute; inset:0; display:flex; justify-content:end }
-#backdrop .still { width:82%; height:100% }
-#backdrop::after { content:""; background:linear-gradient(90deg,#101216 7%,#101216f5 23%,#111317ad 38%,transparent 55%),linear-gradient(0deg,#07080b96,transparent 35%) }
-.start-box { position:relative; width:480px; margin-left:5%; padding:20px 0; z-index:1 }
-.start-box p { margin:7px 0 24px; font-size:15px }
-.drop { display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; gap:8px;
-  min-height:219px; background:var(--soft); border:1.5px dashed #999d58; border-radius:var(--radius); padding:16px }
-.drop.over { outline:3px solid var(--accent); background:#34371e }
+/* The first screen. The film comes in from the left, goes through the box and leaves with the mannequin on it. */
+#opening { flex:1; display:flex; flex-direction:column; justify-content:center; gap:19px; min-width:0; min-height:540px; padding:12px 0 14px }
+#opening h1 { font-size:33px; line-height:1.28; letter-spacing:-.045em }
+.copy { text-align:center }
+.copy h1 { word-break:keep-all }                 /* 動画を入れると、| アニメーションに… */
+.copy p { margin-top:5px; font-size:15.5px }
+#not-ready { align-self:center; max-width:560px; text-align:start; border-color:var(--sun) }
+/* 40 pictures and 448 holes make one turn, at 46 pixels a second. */
+.rail { position:relative; height:238px; margin:22px -28px 6px; --picture:250.6px; --high:188px; --edge:25px; --turn:-10304px; --time:224s }
+.rail::before,.rail::after { content:""; position:absolute; z-index:1; top:0; bottom:0; width:7%; pointer-events:none }
+.rail::before { left:0; background:linear-gradient(90deg,var(--bg),transparent) }
+.rail::after { right:0; background:linear-gradient(-90deg,var(--bg),transparent) }
+.belt { position:absolute; inset:0 50% 0 0; overflow:hidden }
+.belt>div { position:absolute; top:0; left:0; display:flex; gap:7px; padding:var(--edge) 0; animation:film var(--time) linear infinite;
+  background:url(/holes.svg) 0 0/23px var(--edge) repeat-x,url(/holes.svg) 0 100%/23px var(--edge) repeat-x,#1b1d22 }
+.belt+.belt { inset:0 0 0 50% }
+.belt+.belt>div { left:-100% }
+.belt i { flex:none; width:var(--picture); height:var(--high) }
+.source,.mannequin { background-size:1005.587% 402.985% }
+.source { background-image:url(/film-source.webp) }
+.mannequin { background-image:url(/film-mannequin.webp) }
+@keyframes film { from { transform:translateX(var(--turn)) } }
+.resting .belt>div { animation-play-state:paused }
+.bare .belt,.bare .cap { display:none }
+@media(prefers-reduced-motion:reduce) { .belt>div { animation:none } }
+.cap { position:absolute; top:-37px; left:28px; font-size:14px; font-weight:600; pointer-events:none }
+.cap+.cap { left:auto; right:28px }
+.cap::before { content:""; display:inline-block; width:7px; height:7px; margin-right:7px; border-radius:50%; background:var(--good); vertical-align:1px }
+.cap+.cap::before { background:var(--sun) }
+.drop { position:absolute; z-index:2; top:-14px; bottom:-14px; left:50%; width:348px; transform:translateX(-50%); display:flex; flex-direction:column;
+  justify-content:center; align-items:center; text-align:center; gap:8px; padding:16px; background:#1c1f17; border:2px solid var(--accent);
+  border-radius:14px; box-shadow:0 0 0 9px var(--bg),0 0 80px 6px #e4ed6b21; transition:background .18s,box-shadow .18s }
+.drop::before,.drop::after { content:""; position:absolute; top:50%; left:-21px; border:9px solid transparent; border-left-color:var(--accent); transform:translateY(-50%) }
+.drop::after { left:auto; right:-31px }
+.drop.over { background:#34371e; box-shadow:0 0 0 4px #e4ed6b33,0 0 70px #e4ed6b2e }
 .drop>.icon { font-size:28px; color:var(--accent) }
 .drop b { font-size:17px }
 .drop button { min-width:145px; margin-top:4px }
-.rule { margin:12px 0; justify-content:center }
-.rule::before,.rule::after { content:""; height:1px; background:var(--line); flex:1 }
-#link { flex:1; font-size:13px; min-height:45px }
+.held,.over .idle { display:none }
+.over .held { display:inline }
+.low { position:relative; z-index:3; display:flex; flex-direction:column; align-items:center; gap:9px }   /* over the dark rim of the box */
+.url { position:relative; display:flex; align-items:center; gap:8px; width:480px; max-width:100% }
+.url>.icon { position:absolute; left:13px; color:var(--muted) }
+.url button { flex:none; min-width:62px }
+#link { flex:1; padding-left:38px; font-size:13px; min-height:45px; background:#14161bd9 }
 #link::placeholder { color:var(--muted) }
-#remote { display:block; margin-top:12px }
-.sample-card { position:absolute; bottom:24px; right:25px; display:flex; background:#101114ed; border:1px solid #ffffff3b; overflow:hidden; border-radius:var(--radius) }
-.duo { display:grid; grid-template-columns:1fr 1fr }
-#thumbnails { width:162px; flex:none }
-.still { display:block; min-width:0; width:100%; height:100% }
-.sample-card>div:last-child { padding:13px 21px }
-.sample-card h2 { margin:4px 0 7px; font-size:15px }
+#note { font-size:12.5px; color:#949ba8; text-align:center }
+#note span { display:inline-block }              /* a line ends where a sentence does */
+#latest { margin-top:2px }
+#latest.unknown { visibility:hidden }
+#latest h2 { font-size:14px; font-weight:600; color:var(--muted); letter-spacing:-.02em }
+#latest .row { justify-content:space-between }
+#tiles { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-top:8px }
+.job { justify-content:flex-start; gap:11px; width:100%; min-height:0; padding:7px; text-align:left; background:#14161be6; border-radius:9px }
+.pic { position:relative; flex:none; width:86px; aspect-ratio:16/10; overflow:hidden; border-radius:5px; background:#000 }
+.pic img,.pic i { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.pic .mannequin { clip-path:inset(0 0 0 50%) }
+.job:hover .mannequin { clip-path:none }
+.pic u { position:absolute; bottom:0; left:0; height:4px; background:var(--accent) }
+.t { display:grid; gap:1px; min-width:0 }
+.t b { font-size:13.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.t small { font-size:12px; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.t small>* { white-space:nowrap }
+.t em { font-style:normal; color:#d9dde5 }
+.run { border-color:#e4ed6b59 }
+.run em { color:var(--accent) }
+/* The example is a tile of its own until there is a job, and then a small button beside the title. */
+#sample { width:auto }
+#latest:not(.none) #sample { margin:-8px 0; padding:7px 11px; background:none; border-color:transparent }
+#latest:not(.none) #sample :is(.pic,small),.none :is(h2,#tiles) { display:none }
+#latest:not(.none) #sample b { font-size:13px }
+#latest:not(.none) #sample b::before { content:"▷"; margin-right:.5em }
+#latest.none .row { justify-content:center }
 .deck { justify-content:center; height:76px; gap:0 }
 .deck button { background:none; border:none; border-top:2px solid transparent; border-radius:0; color:var(--muted); padding:0 clamp(10px,2.7vw,40px); height:100%; opacity:1 }
 .deck b { font-size:12px; opacity:.8 }
@@ -86,8 +139,7 @@ h2 { font-size:17px; line-height:1.42 }
 .deck button:focus-visible { outline-offset:-4px }
 #visual { align-items:center; gap:8px; background:var(--bg); min-height:240px }
 #screen { position:relative; flex:1; min-height:220px; width:100%; display:grid; place-items:center; overflow:hidden; border-radius:var(--radius) }
-#video,#demo,#target { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; margin:auto }
-#demo { gap:6px }
+#video,#target { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; margin:auto }
 #buffer { display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; background:var(--paper); border-radius:6px; padding:12px 20px; z-index:2 }
 .tag { position:absolute; top:11px; left:12px; pointer-events:none; background:#0e161fe6; color:white; border-radius:6px; font-size:13px; padding:6px 10px }
 .tag::before { content:""; background:var(--good); width:7px; height:7px; border-radius:50% }
@@ -136,7 +188,6 @@ details button { display:inline-flex }
 .alert { background:#31261e; color:var(--sun); padding:10px 14px; border-radius:var(--radius); font-size:14px }
 #ask { display:grid; gap:10px }
 #fail-info small { flex:1 1 220px }
-#not-ready { width:100%; margin-bottom:12px; text-align:start; border-color:var(--sun) }
 #checks .bad { color:var(--sun) }
 #error { margin:0 0 9px }
 .status { flex:1 }
@@ -161,9 +212,7 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   #system span,#recent span,#summary { display:none }
   .mix { grid-template-columns:1fr; gap:14px }
   .control { justify-content:start }
-  .start-box { width:min(45%,460px) }
-  .sample-card { max-width:42%; right:18px }
-  #thumbnails { width:42% }
+  #tiles { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
 @media(max-width:760px) {
   :root { font-size:14px }
@@ -178,25 +227,30 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   #running-words { display:none }
   #running-short { display:inline }
   .cinema { padding:0 }
-  .premiere { flex-direction:column; align-items:stretch; background:var(--bg); padding:0 14px 16px; border-radius:0; min-height:auto }
-  #backdrop { position:relative; margin:0 -14px -12px; height:clamp(125px,25dvh,220px) }
-  #backdrop .still { width:100% }
-  #backdrop::after { background:linear-gradient(0deg,var(--bg),transparent 40%) }
-  .start-box { margin:0; padding:0; width:100% }
-  h1,.mix h1 { font-size:20px }
-  .start-box p { margin:6px 0 14px; font-size:14px }
-  .drop { min-height:140px; padding:12px 6px; gap:7px }
-  .drop b { font-size:15px }
+  /* The original film above and the mannequin below, with the box between them. */
+  #opening { gap:12px; min-height:0; padding:12px 14px 18px }
+  #opening h1 { font-size:27px }
+  .copy h1,.copy p { text-wrap:balance }
+  .copy p { font-size:14px }
+  .rail { height:456px; margin:0 -14px; --picture:165.5px; --high:124px; --edge:16px; --turn:-6900px; --time:150s }
+  .rail::before,.rail::after { display:none }
+  .belt { inset:0 0 auto; height:156px }
+  .belt+.belt { inset:auto 0 0 }
+  .belt+.belt>div { left:0 }
+  .cap { top:10px; left:10px; z-index:1; padding:5px 10px; background:#0e161fe6; border-radius:6px; font-size:13px }
+  .cap+.cap { top:auto; right:10px; bottom:10px }
+  .drop { top:50%; bottom:auto; width:min(300px,82%); height:176px; padding:12px; transform:translate(-50%,-50%) }
   .drop>.icon { display:none }
-  .rule { margin:9px 0 }
+  .drop::before,.drop::after { top:-13px; left:50%; border-left-color:transparent; border-top-color:var(--accent); transform:translateX(-50%) }
+  .drop::after { top:auto; bottom:-24px; right:auto }
+  #note { font-size:12px }
+  #tiles { grid-template-columns:minmax(0,1fr) }
+  .pic { width:76px }
+  h1,.mix h1 { font-size:20px }
   .row { gap:6px }
   button { font-size:13px; padding:8px 11px; min-height:43px }
   button.small,select { font-size:12px; padding:6px 9px }
-  .sample-card { position:static; max-width:none; margin-top:16px }
-  .sample-card>div:last-child { padding:10px 14px }
-  .sample-card h2 { margin:3px 0 }
-  small,.rule,#link { font-size:12px }
-  #remote { margin-top:8px }
+  small,#link { font-size:12px }
   .deck { height:73px; padding:0 7px }
   .deck button { flex:1; flex-direction:column; font-size:11px; padding:4px 2px; gap:4px }
   #screen { min-height:clamp(200px,31dvh,340px); border-radius:0 }

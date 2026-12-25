@@ -30,17 +30,24 @@ REFUSED_SECONDS = 60    # the largest file the screen sends, 512 MiB, at 9 MiB/s
 FOREIGN_SECONDS = 1     # sent by the page of another site
 SILENT_SECONDS = 2      # nothing more arrives
 
+EXAMPLE = "/example.mp4"
 ASSETS = {
     "/": ("web/index.html", "text/html; charset=utf-8"),
     "/mark.svg": ("web/mark.svg", "image/svg+xml"),
+    "/holes.svg": ("web/holes.svg", "image/svg+xml"),
     "/app.css": ("web/app.css", "text/css; charset=utf-8"),
     **{"/" + name: ("web/" + name, "text/javascript; charset=utf-8")
-       for name in ("app.js", "draw.js", "film.js", "follow.js", "intake.js", "part.mjs", "player.js", "range.js",
-                    "sample.js", "stage.mjs", "steps.mjs", "times.mjs", "waiting.js")},
+       for name in ("app.js", "draw.js", "film.js", "follow.js", "intake.js", "opening.js", "part.mjs", "player.js",
+                    "range.js", "stage.mjs", "steps.mjs", "times.mjs", "waiting.js")},
+    # The pictures of the first screen and the example. The source ZIP leaves them out, and the screen does without.
+    "/film-source.webp": ("docs/media/film-source.webp", "image/webp"),
+    "/film-mannequin.webp": ("docs/media/film-mannequin.webp", "image/webp"),
+    EXAMPLE: ("docs/media/tricking.mp4", "video/mp4"),
     **{f"/locales/{lang}.json": (f"web/locales/{lang}.json", "application/json; charset=utf-8")
        for lang in ("ko", "en", "ja", "zh-Hant")},
     "/copy.json": ("web/copy.json", "application/json; charset=utf-8"),
     "/mannequin.fbx": ("assets/mannequin/mannequin.fbx", "application/octet-stream"),
+    "/CREDITS.md": ("CREDITS.md", "text/plain; charset=utf-8"),
     "/LICENSE": ("LICENSE", "text/plain; charset=utf-8"),
     "/NOTICE": ("NOTICE", "text/plain; charset=utf-8"),
     "/THIRD_PARTY_NOTICES.md": ("THIRD_PARTY_NOTICES.md", "text/plain; charset=utf-8"),
@@ -194,7 +201,10 @@ class Handler(BaseHTTPRequestHandler):
             mime = "application/zip"
         elif self.path in ASSETS:
             name, mime = ASSETS[self.path]
-            body = (ROOT / name).read_bytes()
+            try:
+                body = (ROOT / name).read_bytes()
+            except FileNotFoundError:
+                raise Problem("missing", 404) from None
         else:
             self.send_error(404)
             return
@@ -234,8 +244,8 @@ class LocalServer(ThreadingHTTPServer):
         self.capacity = threading.BoundedSemaphore(12)
         try:
             # The screen says before a video is chosen when this PC cannot convert.
-            self.status = json.dumps({**status, "available": options.get("backend") is not None},
-                                     allow_nan=False).encode()
+            self.status = json.dumps({**status, "available": options.get("backend") is not None,
+                                      "example": (ROOT / ASSETS[EXAMPLE][0]).is_file()}, allow_nan=False).encode()
             self.sessions = Sessions(**options)
         except BaseException:
             self.server_close()
