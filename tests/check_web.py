@@ -982,8 +982,8 @@ SEAMLESS = """() => {
 
 
 def check_film(browser, url, movie, backend):
-    """The film of the first screen goes by, and it stands still where nobody sees it, while this PC converts and for those
-    who asked for less motion."""
+    """The film of the first screen goes by, and it stands still where nobody sees it, on a screen that was left on, while
+    this PC converts and for those who asked for less motion."""
     context, page, errors, _ = open_page(browser, url, 1440, "ko-KR")
     running = page.locator("#running")
 
@@ -1038,6 +1038,25 @@ def check_film(browser, url, movie, backend):
             expect(page.locator("body")).to_contain_text(said)
         page.go_back()
         layout(page, "#opening")
+
+        # Nobody touches the screen for three minutes. The film goes on from there when someone is back.
+        page.clock.install()
+        page.reload()
+        layout(page, "#opening")
+        page.mouse.move(200, 200)
+        page.clock.fast_forward(179_000)
+        goes()
+        page.clock.fast_forward(2_000)
+        stands()
+        at = page.evaluate(MOVED)[0]
+        page.mouse.move(300, 200)
+        goes()
+        assert page.evaluate(MOVED)[0] > at
+        page.clock.fast_forward(181_000)
+        stands()
+        away(True)
+        away(False)
+        goes()
 
         # The source ZIP has no videos. There the box stands alone, and no example is offered.
         told = context.request.get(url + "status.json").json()

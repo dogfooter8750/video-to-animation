@@ -10,6 +10,7 @@ import {lasting, timeLeft} from "./times.mjs";
 
 const $ = id => document.getElementById(id);
 const SHOWN = 4;                              // jobs
+const LEFT = 3 * 60000;                       // milliseconds without a touch, and the screen was left on
 const LOOP = 40, CELLS = LOOP + 24;           // pictures in one turn of the film, and with those that fill a wide screen
 const FIRST = 20;                             // the picture that stands at the left when the film starts
 const COLUMNS = 10, ROWS = 4, WIDTH = 360, HEIGHT = 270;       // docs/media/film-source.webp and film-mannequin.webp
@@ -33,18 +34,30 @@ function part(tag, className, ...inside) {
 export class Opening {
   // `open(id)`: a job was chosen.
   constructor(t, decimal, open) {
-    Object.assign(this,{t, decimal, open});
+    Object.assign(this,{t, decimal, open, still:false, left:false});
     this.tiles = new Map();
     // It goes to the right, so what comes later stands further left.
     for (const kind of ["source","mannequin"]) {
       $("film-" + kind).append(...Array.from({length:CELLS},(_,i) => picture((FIRST + LOOP - i % LOOP) % LOOP,kind)));
       $("sample-picture").append(picture(21,kind));
     }
+    for (const type of ["pointermove","keydown","visibilitychange"]) document.addEventListener(type,() => this.here());
+    this.here();
   }
 
   // The film stands still in a tab that nobody sees, and while this PC converts: both would use the graphics card.
   rest(still) {
-    $("rail").classList.toggle("resting",still);
+    this.still = still;
+    $("rail").classList.toggle("resting",still || this.left);
+  }
+
+  // It also stands still on a screen that was left on, and goes on when someone is back.
+  here() {
+    clearTimeout(this.leaving);
+    this.leaving = setTimeout(() => {this.left = true; this.rest(this.still)},LEFT);
+    if (!this.left) return;
+    this.left = false;
+    this.rest(this.still);
   }
 
   // `rows` as the server lists them, null before it has. `live` is the running job as it was last read.

@@ -65,13 +65,14 @@ h2 { font-size:17px; line-height:1.42 }
 .copy h1 { word-break:keep-all }                 /* 動画を入れると、| アニメーションに… */
 .copy p { margin-top:5px; font-size:15.5px }
 #not-ready { align-self:center; max-width:560px; text-align:start; border-color:var(--sun) }
-/* 40 pictures and 448 holes make one turn, at 46 pixels a second. */
-.rail { position:relative; height:238px; margin:22px -28px 6px; --picture:250.6px; --high:188px; --edge:25px; --turn:-10304px; --time:224s }
+/* 40 pictures and 448 holes make one turn, at 46 pixels a second. Two pixels at a time, 23 times a second like a film in a
+   cinema, take a third of the processor time that every frame of the display would, and the pictures stay sharp. */
+.rail { position:relative; height:238px; margin:22px -28px 6px; --picture:250.6px; --high:188px; --edge:25px; --turn:-10304px; --time:224s steps(5152) }
 .rail::before,.rail::after { content:""; position:absolute; z-index:1; top:0; bottom:0; width:7%; pointer-events:none }
 .rail::before { left:0; background:linear-gradient(90deg,var(--bg),transparent) }
 .rail::after { right:0; background:linear-gradient(-90deg,var(--bg),transparent) }
 .belt { position:absolute; inset:0 50% 0 0; overflow:hidden }
-.belt>div { position:absolute; top:0; left:0; display:flex; gap:7px; padding:var(--edge) 0; animation:film var(--time) linear infinite;
+.belt>div { position:absolute; top:0; left:0; display:flex; gap:7px; padding:var(--edge) 0; animation:film var(--time) infinite;
   background:url(/holes.svg) 0 0/23px var(--edge) repeat-x,url(/holes.svg) 0 100%/23px var(--edge) repeat-x,#1b1d22 }
 .belt+.belt { inset:0 0 0 50% }
 .belt+.belt>div { left:-100% }
@@ -232,7 +233,7 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   #opening h1 { font-size:27px }
   .copy h1,.copy p { text-wrap:balance }
   .copy p { font-size:14px }
-  .rail { height:456px; margin:0 -14px; --picture:165.5px; --high:124px; --edge:16px; --turn:-6900px; --time:150s }
+  .rail { height:456px; margin:0 -14px; --picture:165.5px; --high:124px; --edge:16px; --turn:-6900px; --time:150s steps(3450) }
   .rail::before,.rail::after { display:none }
   .belt { inset:0 0 auto; height:156px }
   .belt+.belt { inset:auto 0 0 }
