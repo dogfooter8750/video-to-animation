@@ -40,7 +40,7 @@ TOOL_DIR = Path(__file__).resolve().parents[2]
 BLENDER_DIR = TOOL_DIR / "blender"
 
 
-BAKE_VERSION = 3  # 발 접지 곁 파일에 구간 · 프레임별 locked를 추가했다
+BAKE_VERSION = 4  # FBX 에서 설치 폴더의 경로를 지운다. 앞 판이 구운 파일을 이어서 하는 작업이 다시 내주지 않게
 
 #: 6.3절: 방위 정규화에 쓰는 처음 구간 · 제자리 경로 평활
 HEADING_WINDOW_S = 0.2
