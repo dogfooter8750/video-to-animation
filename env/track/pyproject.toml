@@ -6,8 +6,10 @@ name = "video-to-animation-track"
 version = "0.1.0"
 requires-python = "==3.11.*"
 dependencies = [
-    "torch==2.16.0+cu132",
-    "torchvision==0.29.1+cu132",
+    "torch==2.16.0+cu132; sys_platform != 'darwin'",
+    "torchvision==0.29.1+cu132; sys_platform != 'darwin'",
+    "torch==2.16.0; sys_platform == 'darwin'",
+    "torchvision==0.29.1; sys_platform == 'darwin'",
     "numpy==1.26.4",
     "pillow==12.3.0",
     "opencv-python-headless==4.10.0.84",
@@ -37,5 +39,5 @@ url = "https://download.pytorch.org/whl/cu132"
 explicit = true
 
 [tool.uv.sources]
-torch = { index = "pytorch" }
-torchvision = { index = "pytorch" }
+torch = { index = "pytorch", marker = "sys_platform != 'darwin'" }
+torchvision = { index = "pytorch", marker = "sys_platform != 'darwin'" }
