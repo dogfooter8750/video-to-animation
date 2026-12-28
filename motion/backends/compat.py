@@ -63,3 +63,28 @@ def without_compiler():
         yield
     finally:
         del sys.modules[name], sys.modules[utils.__name__]
+
+
+@contextmanager
+def cuda_calls(torch, device):
+    """The pinned body model sends a grid to the card with `.cuda()`. On another `device` that means this one."""
+    if device == "cuda":
+        yield
+        return
+    torch.Tensor.cuda = lambda tensor, *args, **kwargs: tensor.to(device)       # over the one it inherits
+    try:
+        yield
+    finally:
+        del torch.Tensor.cuda
+
+
+def on_processor(torch, head, device):
+    """Keep MHR, the skeleton and skin behind the body model, on the processor while the rest goes to `device`.
+
+    It adds up the turns of the joints in FP64, which Metal does not have. What goes in and comes out is moved."""
+    mhr = head.mhr
+    del head.mhr                    # it is no part of the model any more, so nothing moves it
+
+    def forward(*values):
+        return tuple(value.to(device) for value in mhr(*(value.cpu() for value in values)))
+    head.mhr = forward

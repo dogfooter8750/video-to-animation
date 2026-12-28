@@ -12,7 +12,7 @@ import time
 from .. import models
 from ..paths import PINS, model_root
 from ..probe import offline
-from . import FrameIssue, ahead
+from . import FrameIssue, ahead, device
 
 
 GROUP_STAGES = ("find", "gprompt", "gtrack", "gscene", "gstage")
@@ -29,19 +29,11 @@ def check_file(name):
         raise models.PreparationError("damaged")
 
 
-def precision(torch, stage):
-    if not torch.cuda.is_available():
-        raise RuntimeError("cuda")
-    # Small tracking differences can move the inclusive crop by several pixels.
-    if stage == "body" and torch.cuda.is_bf16_supported(including_emulation=False):
-        return torch.bfloat16
-    return torch.float32
-
-
 def peak_mib():
     if os.name != "nt":
         import resource
-        return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+        # Linux counts it in KiB, macOS in bytes.
+        return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (2**20 if sys.platform == "darwin" else 1024), 1)
     import ctypes
     # PROCESS_MEMORY_COUNTERS starts with cb, PageFaultCount and peak working set.
     class Counts(ctypes.Structure):
@@ -52,7 +44,27 @@ def peak_mib():
         return round(data.peak / 2**20, 1)
 
 
-def run(request, progress, report):
+def on(gpu, stage, report, compute):
+    """`compute(dtype)`, a model's work on the graphics processor, and what it took."""
+    from .compat import torchscript
+    dtype = gpu.precision(stage)
+    gpu.begin(stage)
+    report.update(precision=str(dtype), torch=str(gpu.torch.__version__))
+    try:
+        started = time.monotonic()
+        with torchscript(gpu.torch):
+            report.update(compute(dtype))
+        gpu.wait()
+        report["compute_s"] = round(time.monotonic() - started, 3)
+    except Exception as exc:
+        if not gpu.full(exc):
+            raise
+        report["error"] = "memory"
+    finally:
+        report.update(gpu.peak())
+
+
+def run(request, progress, report, pick=device.pick):
     folder = Path(request["folder"])
     stage = request["stage"]
     if stage in GROUP_STAGES:
@@ -60,22 +72,8 @@ def run(request, progress, report):
         from . import people
         if stage == "gtrack":
             import torch
-            from .compat import torchscript
-            dtype = precision(torch, "track")
-            torch.backends.cudnn.fp32_precision = "ieee"
-            torch.cuda.reset_peak_memory_stats()
-            report.update(precision=str(dtype), torch=str(torch.__version__))
-            try:
-                started = time.monotonic()
-                with torchscript(torch):
-                    report.update(people.track(request, progress, torch, dtype))
-                torch.cuda.synchronize()
-                report["compute_s"] = round(time.monotonic() - started, 3)
-            except torch.cuda.OutOfMemoryError:
-                report["error"] = "memory"
-            finally:
-                report.update(allocated_mib=round(torch.cuda.max_memory_allocated() / 2**20, 2),
-                              reserved_mib=round(torch.cuda.max_memory_reserved() / 2**20, 2))
+            gpu = pick(torch)
+            on(gpu, stage, report, lambda dtype: people.track(request, progress, torch, dtype, gpu.name))
         else:
             report.update(people.STEPS[stage](request, progress))
         return
@@ -90,27 +88,12 @@ def run(request, progress, report):
         job = Job.load(names[0], root=base)
     if stage in ("track", "body"):
         import torch
-        from .compat import torchscript
         if stage == "track":
             from .tracking import run as compute
         else:
             from .body import run as compute
-        dtype = precision(torch, stage)
-        torch.backends.cudnn.fp32_precision = "ieee"
-        torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
-        torch.cuda.reset_peak_memory_stats()
-        report.update(precision=str(dtype), torch=str(torch.__version__))
-        try:
-            started = time.monotonic()
-            with torchscript(torch):
-                report.update(compute(job, request, progress, torch, dtype))
-            torch.cuda.synchronize()
-            report["compute_s"] = round(time.monotonic() - started, 3)
-        except torch.cuda.OutOfMemoryError:
-            report["error"] = "memory"
-        finally:
-            report.update(allocated_mib=round(torch.cuda.max_memory_allocated() / 2**20, 2),
-                          reserved_mib=round(torch.cuda.max_memory_reserved() / 2**20, 2))
+        gpu = pick(torch)
+        on(gpu, stage, report, lambda dtype: compute(job, request, progress, torch, dtype, gpu.name))
     else:
         from .pipeline import prompt, keypoints, finish, retry_preview
         step = {"prompt": prompt, "keypoints": keypoints, "finish": finish, "preview": retry_preview}[stage]

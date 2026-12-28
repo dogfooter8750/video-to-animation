@@ -337,7 +337,7 @@ def cached_tracking(job, selection, dtype, version=VERSION):
     return None
 
 
-def run(job, request, progress, torch, dtype):
+def run(job, request, progress, torch, dtype, device):
     checked_sources("sam2")
     checkpoint = "sam2/sam2.1_hiera_large.pt"
     check_file(checkpoint)
@@ -358,7 +358,7 @@ def run(job, request, progress, torch, dtype):
     prompt = read_json(job.path("m1/prompt.json"))
     frame = prompt["frame"]
     predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml",
-                                           str(model_root() / checkpoint), device="cuda")
+                                           str(model_root() / checkpoint), device=device)
     masks = np.zeros((n, h, w), dtype=bool)
 
     def follow(done, total, i, mask):
@@ -374,7 +374,7 @@ def run(job, request, progress, torch, dtype):
             if not ok:
                 raise ValueError("decode")
             data.tofile(folder / f"{i:05d}.jpg")
-        with torch.inference_mode(), torch.autocast("cuda", dtype=dtype, enabled=dtype != torch.float32):
+        with torch.inference_mode(), torch.autocast(device, dtype=dtype, enabled=dtype != torch.float32):
             state, scores = segment(predictor, folder, masks, prompt, follow, LossWatch(n, w, h, fps, frame))
             hists = [quality.mask_hist(image, mask) for image, mask in zip(iter_frames(job), masks)]
             result = {"prompt_frame": frame, "width": w, "height": h, "frames": frame_stats(masks, scores, None)}
@@ -383,7 +383,7 @@ def run(job, request, progress, torch, dtype):
             verify = bool(analysis["lost"] or quality.identity_signals(analysis["frames"]))
             if verify:
                 valid = masks.any(axis=(1, 2)) & np.array([s is None or s > 0 for s in scores])
-                ious = roundtrip(predictor, state, masks, valid, frame, torch.device("cuda"), recheck)
+                ious = roundtrip(predictor, state, masks, valid, frame, torch.device(device), recheck)
                 result["frames"] = frame_stats(masks, scores, ious)
                 analysis = quality.analyze(result, hists, fps)
             predictor.reset_state(state)

@@ -177,7 +177,8 @@ def test_a_decided_loss_skips_the_round_trip(tmp_path, monkeypatch):
     torch = SimpleNamespace(float32="fp32", inference_mode=nullcontext, device=str,
                             autocast=lambda *a, **k: nullcontext())
     with pytest.raises(FrameIssue) as raised:
-        tracking.run(job, {"selection": {}, "folder": str(tmp_path), "control": str(tmp_path)}, lambda *a: None, torch, "fp32")
+        tracking.run(job, {"selection": {}, "folder": str(tmp_path), "control": str(tmp_path)}, lambda *a: None, torch, "fp32",
+                     "cuda")
     assert raised.value.reason == "occluded" and calls == ["watched"]
 
 

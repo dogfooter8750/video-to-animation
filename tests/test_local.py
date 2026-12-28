@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from motion import models, paths, server, sessions
-from motion.backends import body, compat, local, quality, tracking, worker
+from motion.backends import body, compat, device, local, quality, tracking, worker
 from motion.io import write_json
 from motion.jobs import Job
 from motion.m5 import export
@@ -30,11 +30,12 @@ def test_precision_requires_native_bf16(native):
 
     cuda = SimpleNamespace(is_available=lambda: True, is_bf16_supported=supports)
     torch = SimpleNamespace(cuda=cuda, float32="fp32", bfloat16="bf16")
-    assert worker.precision(torch, "track") == "fp32"
-    assert worker.precision(torch, "body") == ("bf16" if native else "fp32")
+    card = device.Cuda(torch)
+    assert card.precision("track") == "fp32"
+    assert card.precision("body") == ("bf16" if native else "fp32")
     cuda.is_available = lambda: False
     with pytest.raises(RuntimeError):
-        worker.precision(torch, "body")
+        card.precision("body")
 
 
 @pytest.mark.parametrize("bias", [None, np.array([.25, -.5], dtype=np.float32)])

@@ -19,7 +19,7 @@ from ..io import canonical_json, read_json, read_npz, write_json, write_npz
 from ..m0_input import iter_frames, read_clip
 from ..paths import PINS, VERSION, model_root
 from ..rig import F_MHR_TO_CAMERA
-from .compat import without_compiler
+from .compat import cuda_calls, on_processor, without_compiler
 from .glance import Glance, joints, outline
 from .tracking import unpack_masks
 from .worker import check_file, checked_sources
@@ -51,7 +51,7 @@ def bf16_linear(torch, x, weight, bias):
     return result.reshape(*x.shape[:-1], weight.shape[0])
 
 
-def compact_body(torch, model, dtype):
+def compact_body(torch, model, dtype, device):
     """Pack only lossless matrices. Keep the activation stream in FP32."""
     nn = torch.nn
 
@@ -89,7 +89,9 @@ def compact_body(torch, model, dtype):
     try:
         for name in unused:
             delattr(model, name)
-        model.to("cuda")
+        if device != "cuda":
+            on_processor(torch, model.head_pose, device)
+        model.to(device)
     finally:
         for name, layer in unused.items():
             setattr(model, name, layer)
@@ -129,7 +131,7 @@ def without_waste(torch, build_models):
 
 
 @without_compiler()
-def load_model(torch, dtype):
+def load_model(torch, dtype, device):
     # Only after verifying all sources and checkpoints. Use one pinned, local
     # backbone and change the upstream configuration in memory before loading.
     sys.path.insert(0, str(models.source_dir("sam-3d-body")))
@@ -164,7 +166,7 @@ def load_model(torch, dtype):
         build_models.get_config = get_config
     if model.backbone_dtype != torch.float32:
         raise ValueError("backbone precision")
-    bf16_layers = compact_body(torch, model, dtype)
+    bf16_layers = compact_body(torch, model, dtype, device)
     if dtype == torch.bfloat16 and not bf16_layers:
         raise ValueError("no lossless BF16 layers")
     estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=cfg,
@@ -172,13 +174,13 @@ def load_model(torch, dtype):
     return (model, estimator, prepare_batch, recursive_to), bf16_layers
 
 
-def infer_frame(bundle, torch, rgb, box, mask, K):
+def infer_frame(bundle, torch, rgb, box, mask, K, device):
     model, estimator, prepare, move = bundle
     boxes = np.array([box], np.float32)
     boxes[:, 2:] += 1
     masks = mask.astype(np.uint8)[None, :, :, None]
-    with torch.no_grad():
-        batch = move(prepare(rgb, estimator.transform, boxes, masks, np.ones(1, np.float32)), "cuda")
+    with torch.no_grad(), cuda_calls(torch, device):
+        batch = move(prepare(rgb, estimator.transform, boxes, masks, np.ones(1, np.float32)), device)
         model._initialize_batch(batch)
         batch["cam_int"] = torch.from_numpy(K.astype(np.float32)[None]).to(batch["img"])
         out = model.run_inference(rgb, batch, inference_type=OPTIONS["inference"],
@@ -223,7 +225,7 @@ def store_part(path, key, data):
     write_json(path.with_suffix(".json"), {"key": key, "part": path.stem, "sha256": models.digest(path)})
 
 
-def run(job, request, progress, torch, dtype):
+def run(job, request, progress, torch, dtype, device):
     checked_sources("sam-3d-body", "dinov3")
     for name in PINS["files"]:
         if name.startswith(models.BODY + "/"):
@@ -265,9 +267,9 @@ def run(job, request, progress, torch, dtype):
                 reused += size
         if missing and boxes[index] is not None:
             if bundle is None:
-                bundle, bf16_layers = load_model(torch, dtype)
+                bundle, bf16_layers = load_model(torch, dtype, device)
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-            values = infer_frame(bundle, torch, rgb, boxes[index], masks[index], K)
+            values = infer_frame(bundle, torch, rgb, boxes[index], masks[index], K, device)
             for name, a in values.items():
                 if name in ("joint_pos_c", "joint_rot_c") and a.shape[:1] != (mhr_table.JOINT_COUNT,):
                     raise mhr_table.JointCountError(f"{name} shape {a.shape}, expected {mhr_table.JOINT_COUNT} joints")

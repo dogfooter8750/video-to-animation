@@ -48,12 +48,12 @@ def check(group: str, gpu=False, sources=False):
     if gpu:
         import torch
 
-        from .backends.worker import precision
+        from .backends import device
 
-        dtype = precision(torch, group)
-        if torch.cuda.get_device_capability() < (7, 5):
-            raise RuntimeError("cuda")
-        value = torch.ones((16, 16), device="cuda", dtype=dtype)
+        card = device.pick(torch)
+        dtype = card.precision(group)
+        card.check()
+        value = torch.ones((16, 16), device=card.name, dtype=dtype)
         if dtype == torch.bfloat16:
             from .backends.body import bf16_linear
             result = bf16_linear(torch, value.float() + 1 / 1024, value, None)
@@ -62,8 +62,8 @@ def check(group: str, gpu=False, sources=False):
             value = value.bfloat16().float()
             result, expected = value @ value, 4096
         if result.sum().item() != expected:
-            raise RuntimeError("cuda math")
-        torch.cuda.synchronize()
+            raise RuntimeError("math")
+        card.wait()
 
 
 def main(group: str, *flags):

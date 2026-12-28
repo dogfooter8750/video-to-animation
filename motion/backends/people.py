@@ -131,7 +131,7 @@ class ImagePicker:
         return masks[seed.whole_person(masks, ious, points, labels)]
 
 
-def track(request, progress, torch, dtype):
+def track(request, progress, torch, dtype, device):
     """SAM 2 on every person at once. Writes the facts, the compressed masks and the doubtful stretches."""
     root = Path(request["folder"])
     info, w, h, n = web_clip(root)
@@ -143,7 +143,7 @@ def track(request, progress, torch, dtype):
     sys.path.insert(0, str(models.source_dir("sam2")))
     from sam2.build_sam import build_sam2_video_predictor
 
-    predictor = build_sam2_video_predictor(SAM_CONFIG, str(model_root() / SAM_FILE), device="cuda",
+    predictor = build_sam2_video_predictor(SAM_CONFIG, str(model_root() / SAM_FILE), device=device,
                                            hydra_overrides_extra=["++model.non_overlap_masks=true"])
     facts, store = tracks.Facts.empty(n, count), tracks.MaskStore(n, count, h, w)
     minimum = max(200, int(tracks.MIN_AREA_SHARE * w * h))
@@ -156,7 +156,7 @@ def track(request, progress, torch, dtype):
             if not ok:
                 raise ValueError("decode")
             data.tofile(folder / f"{i:05d}.jpg")
-        with torch.inference_mode(), torch.autocast("cuda", dtype=dtype, enabled=dtype != torch.float32):
+        with torch.inference_mode(), torch.autocast(device, dtype=dtype, enabled=dtype != torch.float32):
             state = sam2_frames.init_state(predictor, folder, offload_state_to_cpu=n * count > OFFLOAD_ABOVE)
             try:
                 picker = None

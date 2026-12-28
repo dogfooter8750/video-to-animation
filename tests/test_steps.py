@@ -201,20 +201,20 @@ def test_the_body_step_is_opening_until_its_first_frame_is_done(tmp_path, monkey
     monkeypatch.setattr(body, "unpack_masks", lambda blob: np.ones((n, 40, 48), bool))
     monkeypatch.setattr(body, "iter_frames", lambda job: (np.zeros((40, 48, 3), np.uint8) for _ in range(n)))
     loaded = []
-    monkeypatch.setattr(body, "load_model", lambda torch, dtype: loaded.append(len(said)) or ("model", 0))
+    monkeypatch.setattr(body, "load_model", lambda torch, dtype, device: loaded.append(len(said)) or ("model", 0))
     monkeypatch.setattr(body, "infer_frame", lambda *a: {k: np.zeros(s, np.float32) for k, s in body.SHAPES.items()})
     request = {"folder": str(tmp_path), "selection": {}}
-    body.run(job, request, said, None, "fp32")
+    body.run(job, request, said, None, "fp32", "cuda")
     assert loaded == [0]                                       # the frames without a person did not end the loading
     assert said.counts("pose") == [(i, n) for i in range(4, n + 1)] and not any("reused" in e for e in said)
     # Gone on after a stop: the first twenty frames are read back, then the model loads again.
     job.path("m2/parts/00020.npz").unlink()
     said.clear(), loaded.clear()
-    body.run(job, request, said, None, "fp32")
+    body.run(job, request, said, None, "fp32", "cuda")
     assert loaded == [0] and said.counts("pose")[0] == (21, n) and all(e["reused"] for e in said)
     # And with everything there no model is needed at all.
     said.clear(), loaded.clear()
-    body.run(job, request, said, None, "fp32")
+    body.run(job, request, said, None, "fp32", "cuda")
     assert not loaded and said.counts("pose") == [(n, n)] and said[0]["reused"]
 
 

@@ -166,7 +166,7 @@ def test_following_shows_the_outline_of_every_frame(tmp_path, monkeypatch, no_mo
     monkeypatch.setattr(tracking, "iter_frames", lambda job: (np.zeros((40, 48, 3), np.uint8) for _ in range(n)))
     built.append(Picked(n))
     request = {"folder": str(tmp_path), "control": str(tmp_path), "selection": PICK}
-    assert tracking.run(job, request, said, torch, "fp32")["reused"] == 0
+    assert tracking.run(job, request, said, torch, "fp32", "cuda")["reused"] == 0
     follow = [e for e in said if e["step"] == "follow"]
     assert [e["now"]["frame"] for e in follow] == [*range(20, n), *range(20, -1, -1)]
     x, y = np.asarray(follow[0]["now"]["people"][0]["outline"]).T
@@ -176,7 +176,7 @@ def test_following_shows_the_outline_of_every_frame(tmp_path, monkeypatch, no_mo
     # Going on after a stop reads the masks back, and an older version has kept no shapes.
     said.clear()
     (tmp_path / shapes.FILE).unlink()
-    assert tracking.run(job, request, said, torch, "fp32")["reused"] == n
+    assert tracking.run(job, request, said, torch, "fp32", "cuda")["reused"] == n
     assert said[0]["film"] == 40 and said[0]["reused"] and film(tmp_path, "outline") == outlines
 
 
@@ -217,7 +217,7 @@ def test_following_several_people_shows_each_of_them(tmp_path, monkeypatch, no_m
         {"points": [[20, 50]], "labels": [1], "box": [10, 20, 40, 100]}, {"points": [[130, 50]], "labels": [1], "box": [120, 30, 150, 110]}]})
     monkeypatch.setattr(people.video, "frames", lambda *a: (np.full((h, w, 3), i, np.uint8) for i in range(n)))
     said = Said()
-    people.track({"folder": str(tmp_path), "control": str(tmp_path)}, said, torch, "fp32")
+    people.track({"folder": str(tmp_path), "control": str(tmp_path)}, said, torch, "fp32", "cuda")
     assert {e["step"] for e in said} == {"people_follow"} and said[-1]["film"] == 40
     at = {e["now"]["frame"]: e["now"]["people"] for e in said}
     assert len(at) == n and at[10][0]["outline"] and at[10][1]["outline"] and at[45][1] is None
