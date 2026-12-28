@@ -38,7 +38,7 @@ The source footage comes from Mixkit.
 - 16 GB of RAM or more.
 - Free disk space: about 14 GiB on Windows, 21 GiB on Linux or 5 GiB on a Mac for setup, 3.8 GiB for models and sources, and about 16 GiB for a 600-frame job plus temporary space.
 - Approved access to [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) with your own Hugging Face account. Read the [model terms](THIRD_PARTY_NOTICES.md) first.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), [FFmpeg with libx264 and ffprobe](https://ffmpeg.org/download.html) and [Blender 5.1](https://download.blender.org/release/Blender5.1/).
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), [FFmpeg with libx264 and ffprobe](https://ffmpeg.org/download.html) and [Blender 5.1](https://download.blender.org/release/Blender5.1/). On a Mac with [Homebrew](https://brew.sh/), `brew install uv ffmpeg` installs the first two. For Blender, download [blender-5.1.2-macos-arm64.dmg](https://download.blender.org/release/Blender5.1/blender-5.1.2-macos-arm64.dmg) and move the app to Applications. Homebrew has only newer versions of Blender, which this tool does not accept.
 
 Tested on Windows 11 x64 and on Ubuntu 24.04 under WSL2 with a GTX 1660 SUPER, and in a Linux container with an NVIDIA L4. Windows with an RTX card and a separate Linux desktop are untested. In an earlier build, both GPU steps also finished on an NVIDIA A10 with PyTorch limited to 4 GiB of GPU memory. Also tested on a MacBook Pro with an M3 Pro (18-core GPU, 36 GB of memory) and macOS 27.2.1. The Blender steps ran there with 5.2.2, not 5.1. Macs with other chips or less memory are untested.
 
@@ -74,8 +74,6 @@ sh run.sh models
 sh run.sh doctor
 sh run.sh start
 ```
-
-On a Mac, `brew install uv ffmpeg` installs two of the tools. For Blender, download [blender-5.1.2-macos-arm64.dmg](https://download.blender.org/release/Blender5.1/blender-5.1.2-macos-arm64.dmg) and move the app to Applications. Homebrew has only newer versions, which this tool does not accept.
 
 The browser opens by itself. Press Ctrl+C in the terminal to stop.
 
