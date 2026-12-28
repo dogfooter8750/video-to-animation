@@ -179,10 +179,10 @@ class Logits:
 @pytest.mark.parametrize("picked,total", [(0, 9), (8, 9), (3, 10)])
 def test_the_second_look_counts_on_through_both_directions(monkeypatch, picked, total):
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
-        from_numpy=lambda a: SimpleNamespace(to=lambda device: a)))
+        from_numpy=lambda a: SimpleNamespace(to=lambda device: a if device == "mps" else pytest.fail(device))))
     n, counts = 9, []
     masks = np.stack([Predictor(n).mask] * n)
-    ious = tracking.roundtrip(Predictor(n), {}, masks, masks.any(axis=(1, 2)), picked, "cuda",
+    ious = tracking.roundtrip(Predictor(n), {}, masks, masks.any(axis=(1, 2)), picked, "mps",
                               lambda done, whole, *_: counts.append((done, whole)))
     assert counts == [(i, total) for i in range(1, total + 1)]
     assert [v for v in ious if v is not None] == [1.0] * (n - (1 if picked in (0, 8) else 2))
@@ -200,21 +200,32 @@ def test_the_body_step_is_opening_until_its_first_frame_is_done(tmp_path, monkey
     monkeypatch.setattr(body, "check_file", lambda name: None)
     monkeypatch.setattr(body, "unpack_masks", lambda blob: np.ones((n, 40, 48), bool))
     monkeypatch.setattr(body, "iter_frames", lambda job: (np.zeros((40, 48, 3), np.uint8) for _ in range(n)))
-    loaded = []
-    monkeypatch.setattr(body, "load_model", lambda torch, dtype, device: loaded.append(len(said)) or ("model", 0))
-    monkeypatch.setattr(body, "infer_frame", lambda *a: {k: np.zeros(s, np.float32) for k, s in body.SHAPES.items()})
+    loaded, devices = [], set()
+
+    def load_model(torch, dtype, device):
+        loaded.append(len(said))
+        devices.add(device)
+        return "model", 0
+
+    def infer_frame(bundle, torch, rgb, box, mask, K, device):
+        devices.add(device)
+        return {k: np.zeros(s, np.float32) for k, s in body.SHAPES.items()}
+
+    monkeypatch.setattr(body, "load_model", load_model)
+    monkeypatch.setattr(body, "infer_frame", infer_frame)
     request = {"folder": str(tmp_path), "selection": {}}
-    body.run(job, request, said, None, "fp32", "cuda")
+    body.run(job, request, said, None, "fp32", "mps")
+    assert devices == {"mps"}
     assert loaded == [0]                                       # the frames without a person did not end the loading
     assert said.counts("pose") == [(i, n) for i in range(4, n + 1)] and not any("reused" in e for e in said)
     # Gone on after a stop: the first twenty frames are read back, then the model loads again.
     job.path("m2/parts/00020.npz").unlink()
     said.clear(), loaded.clear()
-    body.run(job, request, said, None, "fp32", "cuda")
+    body.run(job, request, said, None, "fp32", "mps")
     assert loaded == [0] and said.counts("pose")[0] == (21, n) and all(e["reused"] for e in said)
     # And with everything there no model is needed at all.
     said.clear(), loaded.clear()
-    body.run(job, request, said, None, "fp32", "cuda")
+    body.run(job, request, said, None, "fp32", "mps")
     assert not loaded and said.counts("pose") == [(n, n)] and said[0]["reused"]
 
 
