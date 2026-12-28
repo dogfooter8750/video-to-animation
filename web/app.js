@@ -40,6 +40,8 @@ const span = (seconds,frames) => t("selected",{seconds:decimal(seconds), frames}
 const listed = numbers => numbers.join(t("listSeparator"));
 const issueText = issue => t("problemTime",{time:decimal(issue.frame / job.fps), n:issue.frame+1});
 const demo = () => screen === "results" && !job;
+// The graphics processor of a Mac shares the memory of the computer. It has no free memory of its own to show.
+const mac = () => status.os === "macos";
 // The conversion has a screen of its own. It also says that it is done, before the results.
 const waits = () => screen === "progress" && !!job && job.stage !== "prepare";
 const place = () => waits() ? "waiting" : screen;
@@ -102,7 +104,9 @@ function diagnosticPanel() {
   const g = s.gpu || {};
   const p = s.os === "windows" ? "powershell -NoProfile -ExecutionPolicy Bypass -File .\\run.ps1 " : "sh run.sh ";
   for (const name of ["models","doctor"]) text(name,p+name);
-  const items = [g.name, g.driver, g.vram && t("memory",{free:g.free,total:g.vram}),
+  for (const name of ["terms","snapshot"]) text(name,t(mac() ? `${name}_mac` : name));
+  visible("remeasure",!mac());
+  const items = [g.name, g.driver, g.macos && `macOS ${g.macos}`, g.vram && t("memory",{free:g.free,total:g.vram}),
     s.ram && t("ram",{value:s.ram}), s.required_gib && t("disk",{free:s.work_gib,required:s.required_gib})];
   text("hardware",items.filter(Boolean).join(" · "));
   visible("not-ready",s.available === false);
@@ -221,10 +225,10 @@ function showSelection() {
   const next = !!follower.job && follower.job.id !== job.id;
   const low = status.checks?.free_vram === false || status.checks?.vram === false;
   const gpu = status.gpu || {}, tried = end - start > 2 && count < 2;
-  visible("memory-row",job.available && (!next || tried));
+  visible("memory-row",job.available && (tried || !next && !mac()));
   $("risk").classList.toggle("warn",low);
   text("risk",Number.isFinite(gpu.free) && !next ? t(low ? "risk" : "memory",{free:gpu.free,total:gpu.vram}) : "");
-  visible("measure",!next);
+  visible("measure",!next && !mac());
   // The test converts two seconds, so it can fit when the whole range does not.
   $("trial").disabled = !ready || Math.round(2 * job.fps) > job.space?.max_frames;
   visible("trial",tried);
@@ -699,7 +703,7 @@ async function accept(data) {
   remember();
   follower.see(job);
   if (screen === "range") picker.open(job,job.trial || job.range);
-  if (screen === "selection" && job.available && status.gpu?.name) await measure();
+  if (screen === "selection" && job.available && status.gpu?.name && !mac()) await measure();
   if (screen === "results") visible("frames",false);
   if (waits() && player.loaded) {            // its video is shown by the waiting screen
     player.reset();
@@ -921,7 +925,7 @@ async function openPeople(fresh = false) {
     }
     render();
     const at = selection ? selection.frame : job.issue?.frame || 0;
-    const measured = job.available && status.gpu?.name ? measure() : null;
+    const measured = job.available && status.gpu?.name && !mac() ? measure() : null;
     if (!player.loaded || view !== "clip") await media("clip",at);
     else player.seek(at);
     await measured;

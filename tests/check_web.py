@@ -117,10 +117,16 @@ def body(x):
     return [[round(x + dx, 4), y] for dx, y in shape]
 
 
+WINDOWS = {"os": "windows", "gpu": {}, "ram": 16, "work_gib": 25, "required_gib": 16,
+           "models": {}, "checks": {"models":False, "ffmpeg":True, "cuda_body":None}}
+# What motion.doctor finds on a Mac with an older system. tests/test_mac.py checks the names.
+MAC = {"os": "macos", "gpu": {"name": "Apple M4 Pro", "macos": "14.7"}, "ram": 24, "work_gib": 25, "required_gib": 16,
+       "models": {}, "checks": {"chip":True, "macos":False, "ram":True, "disk":True, "models":True, "ffmpeg":True,
+                                "metal_track":False, "metal_body":None}}
+
+
 @contextmanager
-def local_server(root, movie, backend, free=None, apps=None):
-    status = {"os": "windows", "gpu": {}, "ram": 16, "work_gib": 25, "required_gib": 16,
-              "models": {}, "checks": {"models":False, "ffmpeg":True, "cuda_body":None}}
+def local_server(root, movie, backend, free=None, apps=None, status=WINDOWS):
 
     def fake_url(self, url, path, stop):
         if url == "https://nowhere.example.org/movie":
@@ -237,6 +243,41 @@ def check_locales(browser, url, width):
     assert not errors, errors
     context.close()
     print("Four languages, diagnostics and sample", width, round(elapsed), "ms", flush=True)
+
+
+def check_mac(browser, url, movie, width):
+    """A Mac has no driver, and its graphics memory is that of the computer. The page neither names nor asks for them."""
+    context, page, errors, _ = open_page(browser, url, width, "en-US")
+    asked = []
+    page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/memory") else None)
+    try:
+        for language in ("ko", "ja", "zh-Hant", "en"):
+            page.select_option("#lang", language)
+            page.click("#system")
+            wait(page, "#diagnostics")
+            words = page.locator("#diagnostics").inner_text()
+            assert "Apple M4 Pro · macOS 14.7 · " in words, (language, words)
+            assert not re.search("nvidia|cuda|vram|undefined|_mac", words, re.I), (language, words)
+            assert page.locator("#checks dd").count() == len(MAC["checks"])
+            assert page.locator("#checks dd").evaluate_all("rows => rows.map(row => row.className)")[:3] == ["bad", "bad", ""]
+            assert page.locator("#terms").inner_text() and page.locator("#snapshot").inner_text()
+            expect(page.locator("#remeasure")).to_be_hidden()
+            assert page.locator("#diagnostics").evaluate("el => el.scrollWidth <= el.clientWidth + 1"), language
+            page.keyboard.press("Escape")
+        pick_file(page, movie)                              # five seconds of it, so a short test is offered
+        layout(page, "#selection")
+        expect(page.locator("#trial")).to_be_visible()
+        expect(page.locator("#risk")).to_be_empty()
+        expect(page.locator("#measure")).to_be_hidden()
+        page.click("#change-range")
+        press(page, "#range-end", "Home")                   # as short as it gets: nothing is left to offer in that row
+        page.click("#choose-people")
+        wait(page, "#target")
+        expect(page.locator("#memory-row")).to_be_hidden()
+        assert not asked and not errors, (asked, errors)
+        print("A Mac sees its own checks", width, flush=True)
+    finally:
+        leave(context)
 
 
 SAVE = "#results .primary:enabled:visible"       # the first save button. Nothing has to be confirmed before it
@@ -2685,6 +2726,9 @@ def main():
                 with local_server(root / "people", movie, ScreenBackend()) as url:
                     for width in (1440, 390):
                         check_people(browser, url, movie, width)
+                with local_server(root / "mac", movie, ScreenBackend(), status=MAC) as url:
+                    for width in (1440, 390):
+                        check_mac(browser, url, movie, width)
                 with local_server(root / "local", movie, None) as url:
                     check_drop(browser, url, movie)
                     check_unreachable(browser, url)
