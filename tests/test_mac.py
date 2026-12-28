@@ -111,8 +111,9 @@ def test_a_mac_does_not_start_with_a_python_for_intel(tmp_path, computer, wanted
                                                 "motion", word], done.stderr
 
 
-@pytest.mark.parametrize("found", ["x86_64", "", OSError(86, "Bad CPU type in executable")])
-def test_setup_does_not_go_on_with_a_python_for_intel(ready, monkeypatch, capsys, found):
+@pytest.fixture
+def answers(ready, monkeypatch):
+    """The processor that the Python of each environment is made for. The tests change it."""
     monkeypatch.setattr(setup, "remaining", lambda _: 90 * paths.GIB)
     monkeypatch.setattr(setup.shutil, "which", lambda _: "uv")
     answers = {str(paths.env_python(group)): "arm64" for group in paths.ENVIRONMENTS}
@@ -126,6 +127,11 @@ def test_setup_does_not_go_on_with_a_python_for_intel(ready, monkeypatch, capsys
             return subprocess.CompletedProcess(cmd, 0, answer.encode() + b"\n", b"")
         return others(cmd, **kwargs)
     monkeypatch.setattr(subprocess, "run", run)
+    return answers
+
+
+@pytest.mark.parametrize("found", ["x86_64", "", OSError(86, "Bad CPU type in executable")])
+def test_setup_does_not_go_on_with_a_python_for_intel(ready, answers, monkeypatch, capsys, found):
     monkeypatch.setattr(paths, "korean", lambda: False)
     assert cli.main(["setup"]) == 0                # those of an earlier setup are used again
     assert not any("venv" in cmd for cmd in ready.asked) and sum("sync" in cmd for cmd in ready.asked) == 3
@@ -146,6 +152,14 @@ def test_setup_does_not_go_on_with_a_python_for_intel(ready, monkeypatch, capsys
         setup.setup()
     assert raw.getvalue().decode().splitlines()[-1].endswith("body")
     assert all(paths.env_python(group).is_file() for group in paths.ENVIRONMENTS)
+
+
+@pytest.mark.parametrize("group,options,code,synced", [
+    ("track", ["--ui-only"], 0, 1), ("track", [], 2, 0), ("ui", ["--ui-only"], 2, 0)])
+def test_setup_looks_only_at_the_environments_it_sets_up(ready, answers, group, options, code, synced):
+    answers[str(paths.env_python(group))] = "x86_64"
+    assert cli.main(["setup", *options]) == code
+    assert sum("sync" in cmd for cmd in ready.asked) == synced
 
 
 def test_a_mac_gets_the_versions_of_the_other_systems():
