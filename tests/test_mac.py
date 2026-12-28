@@ -3,6 +3,7 @@
 # AGPL section 7(b) attribution applies. See NOTICE.
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """Setup, diagnostics and the page on a Mac. These tests run on every system: it answers as a Mac would."""
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -139,6 +140,11 @@ def test_setup_does_not_go_on_with_a_python_for_intel(ready, monkeypatch, capsys
         assert [Path(line.split("  ")[1]) for line in said.out.splitlines()[-2:]] == [
             paths.home() / "env" / group for group in ("track", "body")]
     assert not any(cmd[0] == "uv" for cmd in ready.asked)         # and nothing was changed
+    raw = io.BytesIO()                             # in a file as well the folder comes first: the message says "above"
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="utf-8"))
+    with pytest.raises(PreparationError, match="^python$"):
+        setup.setup()
+    assert raw.getvalue().decode().splitlines()[-1].endswith("body")
     assert all(paths.env_python(group).is_file() for group in paths.ENVIRONMENTS)
 
 

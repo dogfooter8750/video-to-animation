@@ -86,7 +86,7 @@ def setup(*, ui_only=False, test=False, dry_run=False):
         wrong = [home() / "env" / group for group in locks
                  if env_python(group).is_file() and not for_this_mac(env_python(group))]
         for folder in wrong:
-            print(say(f"지울 폴더  {folder}", f"Folder to delete  {folder}"))
+            print(say(f"지울 폴더  {folder}", f"Folder to delete  {folder}"), flush=True)
         if wrong:
             raise PreparationError("python")
     env = child_env(install=True)
