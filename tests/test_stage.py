@@ -51,7 +51,7 @@ def test_one_word_names_a_frame_and_scene_means_a_cut():
              for lang in ("ko", "ja", "zh-Hant")}
     cuts = {"cut", "personCut", "scenes", "sceneNumber"}    # these are about the shot changing
     for key, line in words["ko"].items():
-        assert "프레임" not in line, key
+        assert not re.search("(?<![가-힣])장(?!면|치|소)", line), key     # a frame is 프레임, as in the guide
         assert key in cuts or "장면" not in line, key
     for key, line in words["ja"].items():
         assert key in cuts or "場面" not in line, key

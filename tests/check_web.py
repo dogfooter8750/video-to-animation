@@ -361,7 +361,7 @@ def workflow(browser, url, movie, backend, width):
         assert backend.entered.wait(5)
         wait(page, "#stop:enabled")
         assert backend.points[-1] == {"frame": 0, "point": [.6, .5], "exclude": [[.59, .5]]}
-        expect(page.locator("#frame-count")).to_have_text("74 / 150장" if width > 700 else "74 / 150 frames")
+        expect(page.locator("#frame-count")).to_have_text("74 / 150프레임" if width > 700 else "74 / 150 frames")
         picture(page)
         all_languages(page, "#waiting")
         press(page, "#stop")
@@ -1722,10 +1722,10 @@ def check_people(browser, url, movie, width):
         # A row of the film for each person, and who is being worked on beside what is done.
         run_of = ("2번 · {}" if ko else "Person 2 · {}").format
         expect(page.locator("#who li")).to_have_text(["1", "2", "3"])
-        expect(page.locator("#doing")).to_have_text(run_of("한 장씩 3D 자세로 바꾸고 있어요" if ko else
+        expect(page.locator("#doing")).to_have_text(run_of("한 프레임씩 3D 자세로 바꾸고 있어요" if ko else
                                                            "Turning each frame into a 3D pose"))
-        expect(page.locator("#frame-count")).to_have_text("5 / 69장" if ko else "5 / 69 frames")
-        expect(page.locator("#now-tag")).to_have_text(run_of("한 장씩 3D로" if ko else "Each frame to 3D"))
+        expect(page.locator("#frame-count")).to_have_text("5 / 69프레임" if ko else "5 / 69 frames")
+        expect(page.locator("#now-tag")).to_have_text(run_of("프레임별 3D 변환" if ko else "Each frame to 3D"))
         expect(page.locator("#failures")).to_be_hidden()
         expect(page.locator("#people-alert")).to_be_hidden()
         page.wait_for_function(COLOURFUL, arg=[0, .3])             # the cells of the first row have their pictures
@@ -1736,7 +1736,7 @@ def check_people(browser, url, movie, width):
                                    progress=crowd_progress("people_follow", done=30))
         expect(page.locator("#doing")).to_have_text(
             "고른 사람을 따라가고 있어요" if ko else "Following the people you picked")
-        expect(page.locator("#frame-count")).to_have_text("30 / 69장" if ko else "30 / 69 frames")
+        expect(page.locator("#frame-count")).to_have_text("30 / 69프레임" if ko else "30 / 69 frames")
         fake.override = crowd_view(crowd(), progress=crowd_progress("open_body", 2))
         expect(page.locator("#doing")).to_have_text(
             run_of("3D로 바꿀 준비를 하고 있어요" if ko else "Getting ready for 3D"))
@@ -1750,7 +1750,7 @@ def check_people(browser, url, movie, width):
         expect(page.locator("#people-alert")).to_contain_text("2번 사람 실패" if ko else "Person 2 failed")
         expect(page.locator("#people-alert")).to_contain_text("12" if ko else "Frame 12")
         expect(page.locator("#failures span")).to_have_text(
-            "실패 · 가려져서 놓쳤어요 · 12번째 장" if ko else "Failed · Hidden behind someone or something · Frame 12")
+            "실패 · 가려져서 놓쳤어요 · 12번째 프레임" if ko else "Failed · Hidden behind someone or something · Frame 12")
         expect(page.locator("#failures li").nth(1).locator("span")).to_be_visible()
         expect(page.locator("#doing")).to_contain_text("3번" if ko else "Person 3")
         page.wait_for_function("""([colour]) => { const row = n => (""" + COLOURS + """)([(n + .1) / 3,(n + .6) / 3]);
@@ -1862,7 +1862,7 @@ def check_range(browser, url, movie, backend):
     try:
         page.set_input_files("#file", str(movie))
         wait(page, "#range")
-        expect(about).to_have_text("5초 · 150장 · 이 PC에서는 처음이라 변환하면서 시간을 재요")
+        expect(about).to_have_text("5초 · 150프레임 · 이 PC에서는 처음이라 변환하면서 시간을 재요")
         expect(page.locator("#whole")).to_be_visible()                 # the small copy plays the chosen part
         page.wait_for_function("() => !document.getElementById('whole').paused")
         page.click("#home")
@@ -1880,12 +1880,12 @@ def check_range(browser, url, movie, backend):
 
         page.set_input_files("#file", str(movie))
         wait(page, "#range")
-        expect(about).to_have_text("5초 · 150장 · " + minutes(150))
+        expect(about).to_have_text("5초 · 150프레임 · " + minutes(150))
         drag(page, "#range-end", -2, 6)
         start, end = part(page)
         assert start == 0 and abs(end - 3) <= frame, end
         assert minutes(round(end * 30)) != minutes(150)
-        expect(about).to_have_text(f"3초 · {round(end * 30)}장 · {minutes(round(end * 30))}")
+        expect(about).to_have_text(f"3초 · {round(end * 30)}프레임 · {minutes(round(end * 30))}")
         page.mouse.up()
         drag(page, "#range-start", 1, 6)
         page.mouse.up()
@@ -1907,7 +1907,7 @@ def check_range(browser, url, movie, backend):
         wait(page, "#target")
         chosen = part(page)
         assert len(sent) == 1 and abs(sent[0]["start"] - chosen[0]) < .01 and abs(sent[0]["end"] - chosen[1]) < .01
-        expect(page.locator("#chosen-range")).to_have_text(re.compile(r"^1(\.\d+)? ~ 3(\.\d+)?초 · (59|60|61)장$"))
+        expect(page.locator("#chosen-range")).to_have_text(re.compile(r"^1(\.\d+)? ~ 3(\.\d+)?초 · (59|60|61)프레임$"))
         frames = int(page.get_attribute("#seek", "max")) + 1
         expect(page.locator("#estimate")).to_have_text(minutes(frames))
         spot(page, .3, .5)
@@ -2111,7 +2111,7 @@ def check_states(browser, url, movie):
         # It is followed: the left of the film has its colours, and the rest is still grey.
         for second in (60, 130, 150):
             show(second)
-        says(doing="고른 사람을 따라가고 있어요", frame_count="35 / 69장", spent="지금까지 2분 30초", now_tag="사람 따라가기",
+        says(doing="고른 사람을 따라가고 있어요", frame_count="35 / 69프레임", spent="지금까지 2분 30초", now_tag="사람 따라가기",
              time_left=re.compile(r"^약 \d+분 남음$"), ends=re.compile(r"^오[전후] \d+시 \d+분쯤 끝나요$"))
         expect(page).to_have_title(re.compile(r"^\d+% · 약 \d+분 남음$"))
         expect(text("convert-label")).to_have_text(f"동작 변환 {percents[-1]}%")
@@ -2124,7 +2124,7 @@ def check_states(browser, url, movie):
 
         # Back from the end, the line under the film fills from the right.
         show(250)
-        says(doing="거꾸로 한 번 더 따라가며 확인하고 있어요", frame_count=re.compile(r"^\d+ / 69장$"))
+        says(doing="거꾸로 한 번 더 따라가며 확인하고 있어요", frame_count=re.compile(r"^\d+ / 69프레임$"))
         film(0, 1, True)
         line = """x => { const c = document.getElementById('film');
             return [...c.getContext('2d').getImageData(Math.floor(c.width * x),c.height - 2,1,1).data].join(); }"""
@@ -2141,7 +2141,7 @@ def check_states(browser, url, movie):
             show(second)
         expect(text("slow")).to_be_hidden()
         assert percents == sorted(percents) and percents[-1] >= 90, percents
-        says(doing="원본과 견줘 볼 영상을 그리고 있어요")
+        says(doing="원본과 비교할 미리보기 영상을 만들고 있어요")
         expect(page.locator("#tail .done")).to_have_count(2)
         expect(page.locator("#tail .running")).to_have_count(1)
 
@@ -2208,7 +2208,7 @@ def check_states(browser, url, movie):
         results(page)
         expect(page).to_have_title("모션 따오기")
         expect(page.locator("#review-list button")).to_have_text(
-            [re.compile("^영상 전체 · "), re.compile("^6~9번째 장 · ")])
+            [re.compile("^영상 전체 · "), re.compile("^6~9프레임 · ")])
 
         # A file that is not the one that was checked cannot be saved. The line over the buttons says so, and only that.
         expect(text("save-help")).to_have_text(PERMISSION["ko"])
@@ -2250,7 +2250,7 @@ def check_older(browser, url, movie):
         page.route(re.compile(rf".*/api/jobs/{fake.id}(/.*)?$"), fake.handle)
         fake.override = {"halved": True}
         page.reload()
-        expect(page.locator("#halved")).to_have_text("똑같은 장이 두 번씩 들어 있어서 초당 30장으로 줄였어요.")
+        expect(page.locator("#halved")).to_have_text("똑같은 프레임이 두 번씩 들어 있어서 30fps로 줄였어요.")
         layout(page, "#selection")
         assert not errors, errors
         print("A range without pictures", flush=True)
