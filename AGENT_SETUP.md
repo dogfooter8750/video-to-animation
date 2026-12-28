@@ -28,8 +28,8 @@ nvidia-smi --query-gpu=index,name,driver_version,compute_cap,memory.total,memory
 ffmpeg -hide_banner -encoders 2>&1 | Select-String '^\s*V\S*\s+libx264\s'
 ffprobe -version
 $blender = (Get-Command blender -ErrorAction SilentlyContinue).Source
-if (!$blender) { $blender = Join-Path $env:ProgramFiles 'Blender Foundation\Blender 5.1\blender.exe' }
-& $blender -b --version
+if (!$blender) { $blender = (Get-Item "$env:ProgramFiles\Blender Foundation\Blender *\blender.exe").FullName }
+foreach ($exe in $blender) { (& $exe -b --version)[0] }
 curl.exe --version
 ```
 
@@ -84,7 +84,7 @@ Expect Darwin and arm64, macOS 15 or later and a chip named Apple. `x86_64` mean
 | --- | --- |
 | Storage | For a new installation allow **14 GiB Windows / 21 GiB Linux / 5 GiB macOS** for setup, **3.8 GiB** more for models and sources, then **16 GiB** free for a 600-frame job. On one drive budget at least 33.8 / 40.8 / 24.8 GiB respectively **plus headroom**. Also allow about 1 GiB of system temp space and room for tool downloads. Check the work volume separately if `VTA_JOBS_DIR` is set. If short, **stop**. Let the user choose another location or decide what to delete. Never clean up their files automatically. |
 | RAM and GPU | Plan for 16 GB of RAM (diagnostics require 15 GiB). On the first selected NVIDIA GPU (normally index 0), require compute capability ≥ 7.5 and driver major ≥ 580. Use a driver compatible with CUDA 13.2. Confirm with the full diagnostic. Recommend ≥ 5,900 MiB total VRAM and ≥ 4,096 MiB free. Both memory thresholds are advisory. On a Mac, require Apple silicon and macOS 15 or later. There is no driver or VRAM to check. |
-| Tools | Require a working [uv](https://docs.astral.sh/uv/getting-started/installation/), [FFmpeg and ffprobe](https://ffmpeg.org/download.html), an encoder named exactly `libx264`, [Blender 5.1](https://download.blender.org/release/Blender5.1/) and curl for the HTTP check. Expect a version from each version check and an actual encoder row. Ubuntu needs `libgles2` for MediaPipe and working OpenGL for Blender. Setup and doctor exercise these dependencies. On a Mac, `brew install uv ffmpeg` is enough for the first two. Homebrew has no Blender 5.1. Use `blender-5.1.2-macos-arm64.dmg` from https://download.blender.org/release/Blender5.1/. |
+| Tools | Require a working [uv](https://docs.astral.sh/uv/getting-started/installation/), [FFmpeg and ffprobe](https://ffmpeg.org/download.html), an encoder named exactly `libx264`, [Blender 5.1 or later](https://download.blender.org/release/) and curl for the HTTP check. Expect a version from each version check and an actual encoder row. Ubuntu needs `libgles2` for MediaPipe and working OpenGL for Blender. Setup and doctor exercise these dependencies. On a Mac, `brew install uv ffmpeg` is enough for the first two. If Windows has several versions of Blender and none is on PATH, the tool uses the oldest one from 5.1 on. |
 | Missing prerequisites | Resolve paths in this session or use official user-level packages within the user's authorization. Recheck each missing tool. **Stop and hand off** driver installation, reboot, UAC, sudo and any other elevation to the user. Never elevate silently. On WSL2 the host owns the GPU driver. |
 
 ## 2. Setup
