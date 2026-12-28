@@ -237,6 +237,18 @@ def test_lease_covers_whole_gpu_process_and_errors_release_it(tmp_path, monkeypa
     assert busy.value.code == "busy"
 
 
+@pytest.mark.parametrize("name,times", [("windows", 1), ("linux", 1), ("macos", 3)])
+def test_a_mac_gets_longer_for_every_step(tmp_path, monkeypatch, name, times):
+    monkeypatch.setenv("VTA_HOME", str(tmp_path))
+    monkeypatch.setattr(local, "gpu_info", lambda: {"free": 3500})
+    monkeypatch.setattr(local, "system", lambda: name)
+    given = {}
+    monkeypatch.setattr(local, "execute", lambda request, progress, cancel, limit: given.update({request["stage"]: limit}) or {})
+    for step in ("track", "convert", "preview", "people", "stage", "find"):
+        local.LocalBackend().process(step, tmp_path, "run", {}, None, threading.Event())
+    assert given == {step: limit * times for step, limit in local.TIMEOUTS.items()}
+
+
 @pytest.mark.parametrize("expanded,picked,tracked,expected", [
     (False, 0, {"error": "occluded", "frame": 4, "near": 4}, "nobody"),          # a clip with no one on it
     (False, 0, {"error": "lost", "frame": 0, "near": 0}, "nobody"),              # two frames
