@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from motion import models, paths, server, sessions
+from motion import models, paths, server, sessions, tool_paths
 from motion.backends import body, compat, device, local, people, preview, quality, tracking, worker
 from motion.core import skeleton
 from motion.group import layout, tracks
@@ -339,7 +339,7 @@ def test_the_files_of_a_real_blender_do_not_say_it_either(tmp_path, monkeypatch)
     except (export.BlenderError, OSError, subprocess.SubprocessError):
         found = b""
     if not found.startswith(b"Blender 5."):
-        pytest.skip("needs Blender 5.1")
+        pytest.skip("needs Blender 5.1 or later")
     home = tmp_path / "홍 길동" / "video to animation"
     shutil.copytree(paths.ROOT / "blender", home / "blender")
     for name in ("targets/mannequin26.json", "assets/mannequin/mannequin.blend"):
@@ -364,6 +364,47 @@ def test_the_files_of_a_real_blender_do_not_say_it_either(tmp_path, monkeypatch)
         assert size and value[4:4 + size] == b" " * size
         for secret in ("홍 길동", "video to animation", tmp_path.name, "mannequin.blend"):
             assert secret.encode() not in data
+
+
+@pytest.mark.parametrize("version,taken", [((4, 5, 3), False), ((5, 0, 1), False), ((5, 1, 0), True), ((5, 3, 1), True),
+                                           ((6, 0, 0), True)])
+def test_the_diagnostic_takes_blender_5_1_and_later(monkeypatch, capsys, version, taken):
+    bones = {"Hips": None} | {str(i): None for i in range(25)}
+    bpy, rig = MagicMock(), SimpleNamespace(type="ARMATURE", data=SimpleNamespace(bones=bones))
+    bpy.app.version, bpy.context.scene.objects, bpy.ops.render.render.return_value = version, [rig], {"FINISHED"}
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+    code = compile((paths.ROOT / "blender/probe.py").read_text(encoding="utf-8"), "probe", "exec")
+    if taken:
+        exec(code, {})
+    else:
+        with pytest.raises(RuntimeError, match="Blender 5.1 or later"):
+            exec(code, {})
+    assert ("VTA_BLENDER_OK" in capsys.readouterr().out) == taken
+
+
+def test_windows_finds_every_blender_from_5_1_on(tmp_path, monkeypatch):
+    """Its installer makes one folder for each version. The number decides, so 5.10 is later than 5.2."""
+    monkeypatch.setenv("VTA_HOME", str(tmp_path / "data"))
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setattr(tool_paths, "os", SimpleNamespace(name="nt", getenv=os.getenv, X_OK=os.X_OK, access=lambda *_: True))
+    monkeypatch.setattr(tool_paths.shutil, "which", lambda name: None)
+    with pytest.raises(FileNotFoundError):                                      # there is not even the folder of its maker
+        tool_paths.find_media_tool("blender")
+
+    def install(name):
+        exe = tmp_path / "Blender Foundation" / name / "blender.exe"
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        return str(exe)
+    for name in ("Blender 4.5", "Blender 5.0", "Blender 5.3 copy", "Blender"):
+        install(name)
+    (tmp_path / "Blender Foundation" / "Blender 5.4").mkdir()                   # what is left of one that was removed
+    with pytest.raises(FileNotFoundError):
+        tool_paths.find_media_tool("blender")
+    for name in ("Blender 5.10", "Blender 5.2", "Blender 5.1"):                 # the oldest of them, whatever comes later
+        exe = install(name)
+        assert tool_paths.find_media_tool("blender") == exe
 
 
 @pytest.mark.parametrize("expanded,picked,tracked,expected", [

@@ -5,6 +5,7 @@
 """Executable overrides are local to this user. Never print searched paths."""
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -23,6 +24,13 @@ def configured_tools() -> dict:
     return data["tools"]
 
 
+def installed_blenders(folder: Path) -> list:
+    """On Windows every Blender has a folder of its own, such as `Blender 5.3`. 5.1 and later, the oldest first."""
+    found = [(tuple(map(int, version.groups())), exe) for exe in folder.glob("Blender */blender.exe")
+             if (version := re.fullmatch(r"Blender (\d+)\.(\d+)", exe.parent.name))]
+    return [exe for version, exe in sorted(found) if version >= (5, 1)]
+
+
 def find_media_tool(name: str, settings=None) -> str:
     if name not in ("ffmpeg", "ffprobe", "blender", "nvidia-smi"):
         raise ValueError("Unknown tool")
@@ -37,7 +45,7 @@ def find_media_tool(name: str, settings=None) -> str:
                 options.append(Path(local) / "Microsoft" / "WinGet" / "Links" / f"{name}.exe")
             if pf := os.getenv("ProgramFiles"):
                 if name == "blender":
-                    options.append(Path(pf) / "Blender Foundation" / "Blender 5.1" / "blender.exe")
+                    options += installed_blenders(Path(pf) / "Blender Foundation")
                 elif name == "nvidia-smi":
                     options.append(Path(pf) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe")
         elif system() == "macos":

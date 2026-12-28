@@ -502,7 +502,7 @@ def find_blender(blender=None, *, settings=None) -> Path:
     try:
         return Path(find_media_tool("blender", settings))
     except FileNotFoundError as exc:
-        raise BlenderError("blender_not_found", "Blender 5.1을 설치하고 경로를 확인해 주세요.") from exc
+        raise BlenderError("blender_not_found", "Blender 5.1 이상을 설치하고 경로를 확인해 주세요.") from exc
 
 
 def _tail(text: str, n: int = 3000) -> str:
