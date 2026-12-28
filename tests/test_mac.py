@@ -216,6 +216,17 @@ def test_the_page_names_every_check_in_four_languages(ready):
             assert words["names"]["metal_" + key] == words["names"]["cuda_" + key]
 
 
+def test_the_page_speaks_of_the_key_and_the_memory_of_a_mac():
+    script = (paths.ROOT / "web/app.js").read_text(encoding="utf-8")
+    assert script.count('memory:own("memoryError")') == 2 and 't(own("pasteFile"))' in script
+    for code in ("ko", "en", "ja", "zh-Hant"):
+        words = json.loads((paths.ROOT / f"web/locales/{code}.json").read_text(encoding="utf-8"))
+        assert "Ctrl+V" in words["pasteFile"] and words["pasteFile_mac"] == words["pasteFile"].replace("Ctrl+V", "⌘V"), code
+        for word in ("GPU", "그래픽"):
+            assert word not in words["memoryError_mac"], code
+        assert words["memoryError_mac"] != words["memoryError"], code
+
+
 # ---- the rest ----------------------------------------------------------------------------------------------------
 def test_tools_are_found_where_a_mac_keeps_them(mac, monkeypatch):
     there = set()

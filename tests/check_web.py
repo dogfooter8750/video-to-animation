@@ -50,6 +50,7 @@ class ScreenBackend(FakeBackend):
         self.points = []
         self.people, self.looks = EVERYWHERE, []      # looks: the frames the finder was asked about
         self.find_fails = self.find_slow = False
+        self.full = False                             # there is too little memory
         self.begun = 0                                # how often it was told to read its models already
 
     def ahead(self):
@@ -72,6 +73,8 @@ class ScreenBackend(FakeBackend):
                 raise sessions.TrackingIssue("occluded", 12)
             if self.nobody:
                 raise sessions.TrackingIssue("nobody", 0)
+            if self.full:
+                raise sessions.Problem("memory", 503)
             self.follow(folder, progress)
         super().process(stage, folder, run, selection, progress, cancel)
         if stage == "convert" and not cancel.is_set():
@@ -245,14 +248,18 @@ def check_locales(browser, url, width):
     print("Four languages, diagnostics and sample", width, round(elapsed), "ms", flush=True)
 
 
-def check_mac(browser, url, movie, width):
-    """A Mac has no driver, and its graphics memory is that of the computer. The page neither names nor asks for them."""
+def check_mac(browser, url, movie, backend, width):
+    """A Mac has no driver, and its graphics memory is that of the computer. The page neither names nor asks for them.
+    It pastes with a key of its own."""
     context, page, errors, _ = open_page(browser, url, width, "en-US")
     asked = []
     page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/memory") else None)
     try:
         for language in ("ko", "ja", "zh-Hant", "en"):
             page.select_option("#lang", language)
+            expect(page.locator("#drop small")).to_contain_text("⌘V")
+            expect(page.locator("#drop small")).not_to_contain_text("Ctrl")
+            layout(page, "#opening")
             page.click("#system")
             wait(page, "#diagnostics")
             words = page.locator("#diagnostics").inner_text()
@@ -274,9 +281,16 @@ def check_mac(browser, url, movie, width):
         page.click("#choose-people")
         wait(page, "#target")
         expect(page.locator("#memory-row")).to_be_hidden()
+        backend.full = True
+        page.click("#target")
+        page.click("#convert")
+        wait(page, "#log:enabled")
+        expect(page.locator("#hint")).to_have_text("This Mac ran out of memory. Close other apps, then try again.")
+        all_languages(page, "#recover")
         assert not asked and not errors, (asked, errors)
         print("A Mac sees its own checks", width, flush=True)
     finally:
+        backend.full = False
         leave(context)
 
 
@@ -2726,9 +2740,10 @@ def main():
                 with local_server(root / "people", movie, ScreenBackend()) as url:
                     for width in (1440, 390):
                         check_people(browser, url, movie, width)
-                with local_server(root / "mac", movie, ScreenBackend(), status=MAC) as url:
+                backend = ScreenBackend()
+                with local_server(root / "mac", movie, backend, status=MAC) as url:
                     for width in (1440, 390):
-                        check_mac(browser, url, movie, width)
+                        check_mac(browser, url, movie, backend, width)
                 with local_server(root / "local", movie, None) as url:
                     check_drop(browser, url, movie)
                     check_unreachable(browser, url)

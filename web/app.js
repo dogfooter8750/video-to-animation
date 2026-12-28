@@ -42,6 +42,7 @@ const issueText = issue => t("problemTime",{time:decimal(issue.frame / job.fps),
 const demo = () => screen === "results" && !job;
 // The graphics processor of a Mac shares the memory of the computer. It has no free memory of its own to show.
 const mac = () => status.os === "macos";
+const own = key => mac() ? `${key}_mac` : key;            // these words are other ones on a Mac
 // The conversion has a screen of its own. It also says that it is done, before the results.
 const waits = () => screen === "progress" && !!job && job.stage !== "prepare";
 const place = () => waits() ? "waiting" : screen;
@@ -104,7 +105,8 @@ function diagnosticPanel() {
   const g = s.gpu || {};
   const p = s.os === "windows" ? "powershell -NoProfile -ExecutionPolicy Bypass -File .\\run.ps1 " : "sh run.sh ";
   for (const name of ["models","doctor"]) text(name,p+name);
-  for (const name of ["terms","snapshot"]) text(name,t(mac() ? `${name}_mac` : name));
+  for (const name of ["terms","snapshot"]) text(name,t(own(name)));
+  text("paste-file",t(own("pasteFile")));
   visible("remeasure",!mac());
   const items = [g.name, g.driver, g.macos && `macOS ${g.macos}`, g.vram && t("memory",{free:g.free,total:g.vram}),
     s.ram && t("ram",{value:s.ram}), s.required_gib && t("disk",{free:s.work_gib,required:s.required_gib})];
@@ -300,7 +302,7 @@ const phaseName = phase => {
 
 function failReason(person) {
   if (person.error === "nobody") return t("personNobody");      // no frame number: there was no one to lose
-  const key = ({lost:"personLost",occluded:"personOccluded",cut:"personCut",memory:"memoryError",
+  const key = ({lost:"personLost",occluded:"personOccluded",cut:"personCut",memory:own("memoryError"),
     disk:"space"})[person.error] || "personProcessing";
   const frame = Number.isInteger(person.frame) ? t("personFrame",{n:person.frame + 1}) : "";
   return t(key) + frame;
@@ -398,7 +400,7 @@ function recovery() {
   const nobody = (reason || job.error) === "nobody";          // several people who all fail carry only the error
   title(interrupted ? "stopped" : nobody ? "nobodyTitle" : reason ? "lostTitle" : "failedTitle",
         interrupted ? "stopInfo" : nobody ? "nobody" : reason || ({disk:"space",tools:"tools",unverified:"unverified",
-          backend_unavailable:"unavailable",memory:"memoryError",damaged:"damaged",
+          backend_unavailable:"unavailable",memory:own("memoryError"),damaged:"damaged",
           busy:"busy"})[job.error] || "retryHint");
   text("left-tag",reason ? issueText(job.issue) : t("original"));
   visible("issue",!!reason && !nobody);                       // cutting a frame out would not help here
@@ -1033,7 +1035,7 @@ function bind() {
     e.preventDefault();
     if (takes()) bring(e.dataTransfer.files);
   };
-  // A file copied elsewhere comes with Ctrl+V. Words pasted into a field are left to the field.
+  // A file copied elsewhere comes with Ctrl+V, or ⌘V. Words pasted into a field are left to the field.
   document.onpaste = e => {                 // a window has no onpaste in Chrome
     const {files, types} = e.clipboardData;
     if (!files.length || !takes() || (types.includes("text/plain") && e.target.closest?.("input"))) return;
