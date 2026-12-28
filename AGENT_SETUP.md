@@ -60,6 +60,8 @@ Expect Linux and x86_64. Verify every tool appears and produces its expected out
 
 ### macOS 15 or later · Apple silicon
 
+If Blender was downloaded and never opened, ask the user to open it once and confirm. macOS asks before an app from the internet runs for the first time, and only the user should answer.
+
 ```sh
 export VTA_HOME="${VTA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/video-to-animation}"
 printf '%s\n' "$VTA_HOME"

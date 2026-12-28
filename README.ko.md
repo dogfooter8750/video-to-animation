@@ -38,7 +38,7 @@
 - RAM 16 GB 이상.
 - 여유 저장 공간: 설치에 Windows 약 14 GiB, Linux 약 21 GiB, Mac 약 5 GiB, 모델과 소스에 약 3.8 GiB, 600장 작업에 약 16 GiB와 임시 공간.
 - 본인 Hugging Face 계정으로 승인받은 [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) 접근 권한. 먼저 [모델 이용 조건](THIRD_PARTY_NOTICES.md)을 읽어 주세요.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), [libx264를 포함한 FFmpeg와 ffprobe](https://ffmpeg.org/download.html), [Blender 5.1](https://download.blender.org/release/Blender5.1/). Mac에서는 [Homebrew](https://brew.sh/ko/)의 `brew install uv ffmpeg`로 앞의 두 가지를 설치하고, Blender는 [blender-5.1.2-macos-arm64.dmg](https://download.blender.org/release/Blender5.1/blender-5.1.2-macos-arm64.dmg)를 받아 응용 프로그램 폴더로 옮기세요. Homebrew에는 더 새로운 Blender만 있고, 이 도구는 5.1만 받습니다.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), [libx264를 포함한 FFmpeg와 ffprobe](https://ffmpeg.org/download.html), [Blender 5.1](https://download.blender.org/release/Blender5.1/). Mac에서는 [Homebrew](https://brew.sh/ko/)의 `brew install uv ffmpeg`로 앞의 두 가지를 설치하고, Blender는 [blender-5.1.2-macos-arm64.dmg](https://download.blender.org/release/Blender5.1/blender-5.1.2-macos-arm64.dmg)를 받아 응용 프로그램 폴더로 옮긴 뒤 한 번 열었다가 닫으세요. 인터넷에서 받은 앱은 처음 열 때 macOS가 열어도 되는지 묻습니다. Homebrew에는 더 새로운 Blender만 있고, `doctor`는 5.1만 통과시킵니다.
 
 GTX 1660 SUPER를 단 Windows 11 x64와 WSL2의 Ubuntu 24.04, NVIDIA L4를 단 Linux 컨테이너에서 시험했습니다. RTX 카드를 단 Windows와 별도 Linux 데스크톱 PC는 시험하지 않았습니다. 이전 빌드에서는 PyTorch의 그래픽 메모리를 4 GiB로 제한한 NVIDIA A10에서도 GPU 단계 두 개가 끝까지 돌았습니다. M3 Pro(18코어 GPU, 메모리 36 GB) MacBook Pro와 macOS 27.2.1에서도 시험했습니다. 이때 Blender 단계는 5.1이 아니라 5.2.2로 돌렸습니다. 다른 칩이나 메모리가 더 적은 Mac은 시험하지 않았습니다.
 
