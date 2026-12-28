@@ -318,10 +318,10 @@ def start(status, launch=True, experimental=False):
     with create_server(status, backend=backend) as server:
         url = "http://" + server.address + "/"
         server.sessions.announce(url)
-        print(f"{url}   " + say("Ctrl+C 로 종료", "Press Ctrl+C to stop"), flush=True)
-        if launch:
-            webbrowser.open(url)
         try:
+            print(f"{url}   " + say("Ctrl+C 로 종료", "Press Ctrl+C to stop"), flush=True)
+            if launch:
+                webbrowser.open(url)
             server.serve_forever()
         except KeyboardInterrupt:
             pass

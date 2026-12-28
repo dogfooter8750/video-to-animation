@@ -299,6 +299,24 @@ def test_a_second_start_shows_the_running_address(monkeypatch, capsys):
     assert not record.exists()
 
 
+@pytest.mark.parametrize("part,name", [(server, "print"), (webbrowser, "open")], ids=["terminal", "browser"])
+def test_ctrl_c_ends_the_program_as_soon_as_its_address_is_shown(monkeypatch, part, name):
+    record = paths.work_root() / "web-v1" / "address.txt"
+
+    def stop(text, **options):
+        assert text.startswith(record.read_text(encoding="ascii"))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(webbrowser, "open", lambda url: None)               # never a real one, nor a server that waits
+    monkeypatch.setattr(server.LocalServer, "serve_forever", lambda *a: None)
+    monkeypatch.setattr(part, name, stop, raising=False)
+    try:
+        server.start({"checks": {}})
+    except KeyboardInterrupt:
+        pytest.fail("the program did not end by itself")
+    assert not record.exists()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows ends the worker of a program that is gone")
 @pytest.mark.parametrize("name,ignored", [("SIGHUP", False), ("SIGTERM", False), ("SIGHUP", True)])
 def test_a_closed_terminal_ends_the_program_as_ctrl_c_does(name, ignored):
