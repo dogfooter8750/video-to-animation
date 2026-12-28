@@ -155,6 +155,7 @@ def no_model(monkeypatch):
         monkeypatch.setattr(module, "check_file", lambda name: None)
     torch = SimpleNamespace(float32="fp32", inference_mode=nullcontext, device=str, autocast=lambda *a, **k: nullcontext(),
                             from_numpy=lambda a: a)
+    monkeypatch.setitem(sys.modules, "torch", torch)        # these tests run where PyTorch is not installed
     return built, torch
 
 

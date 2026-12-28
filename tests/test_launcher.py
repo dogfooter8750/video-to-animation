@@ -226,6 +226,8 @@ def test_a_missing_uv_is_named_in_one_line(tmp_path, script, lang):
     bare = [os.path.dirname(shell)]                 # nothing on this PATH provides uv
     if os.name == "nt":
         bare.append(os.path.join(os.environ["SystemRoot"], "System32"))
+    if sys.platform == "darwin":
+        bare.append("/usr/bin")                     # sh is in /bin there, and dirname is not
     env = {k: v for k, v in os.environ.items() if k.upper() not in ("PATH", "LANG", "LC_ALL", "LC_MESSAGES")}
     env.update(PATH=os.pathsep.join(bare), VTA_HOME=str(tmp_path / "empty"), LANG=lang)
     command = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] if script == "run.ps1" else [shell]

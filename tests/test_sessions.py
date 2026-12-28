@@ -85,6 +85,9 @@ def ogg(tmp_path_factory, *streams):
         find_media_tool("ffprobe")
     except FileNotFoundError:
         pytest.skip("FFmpeg is needed for integration tests")
+    known = subprocess.run([command, "-hide_banner", "-encoders"], env=paths.child_env(), capture_output=True, timeout=20).stdout
+    if missing := [s for s in streams if s in ("libtheora", "libvorbis") and s.encode() not in known]:
+        pytest.skip(f"this FFmpeg cannot write {missing[0]}")          # the one from Homebrew
     p = tmp_path_factory.mktemp("ogg") / "short.ogv"
     subprocess.run([command, "-nostdin", "-v", "error", *streams, str(p)],
                    env=paths.child_env(), check=True, timeout=20)
@@ -573,6 +576,7 @@ def test_actual_video_limit_and_frame_budget(tmp_path, movie):
 def test_memory_refresh_returns_new_value_without_restarting(tmp_path, monkeypatch):
     from motion import doctor
     values = iter([2379, 4112])
+    monkeypatch.setattr(doctor, "system", lambda: "windows")           # a Mac has no memory of its own for graphics
     monkeypatch.setattr(doctor, "gpu_info", lambda: {"vram": 6144, "capability": 7.5, "free": next(values)})
     with running(tmp_path) as api:
         api.call("memory", {"command": "invalid"}, 400)

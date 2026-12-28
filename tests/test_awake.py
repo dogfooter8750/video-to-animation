@@ -175,6 +175,7 @@ def test_no_request_is_no_error(monkeypatch):
     def broken(name):
         raise OSError(name)
 
+    monkeypatch.setattr(awake, "system", lambda: "windows")
     refuses = SimpleNamespace(PowerCreateRequest=lambda reason: ctypes.c_void_p(-1).value,
                               PowerSetRequest=lambda handle, kind: 0)
     for library in (broken, lambda name: SimpleNamespace(), lambda name: refuses):
