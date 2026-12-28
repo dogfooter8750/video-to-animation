@@ -52,6 +52,9 @@ MESSAGES = {
                 "This is running under Rosetta. Install uv for Apple silicon in a terminal that does not use Rosetta, "
                 "then run this again."),
     "macos": ("macOS 15 이상으로 업데이트한 뒤 다시 실행해 주세요.", "Update to macOS 15 or later, then run this again."),
+    "python": ("설치된 Python이 애플 칩용이 아니에요. 위에 나온 폴더를 지운 뒤 setup 명령을 다시 실행해 주세요.",
+               "The installed Python is not for Apple silicon. Delete every folder listed above, "
+               "then run the setup command again."),
     "home": ("VTA_HOME을 저장소 밖의 개인 폴더로 지정해 주세요.",
              "Set VTA_HOME to a personal folder outside this repository."),
 }

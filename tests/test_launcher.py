@@ -73,7 +73,8 @@ def test_setup_commands_and_isolation(monkeypatch, system):
     assert len(commands) == 12
     for i, group in enumerate(paths.ENVIRONMENTS):
         venv, sync, check, probe = commands[i * 4:i * 4 + 4]
-        assert venv[3] == paths.ENVIRONMENTS[group]
+        version = paths.ENVIRONMENTS[group]
+        assert venv[3] == (f"cpython-{version}-macos-aarch64-none" if system == "macos" else version)
         assert "--strict" in sync and "--require-hashes" in sync
         assert check[1:3] == ["pip", "check"]
         assert probe[-2:] == ["motion.probe", group]

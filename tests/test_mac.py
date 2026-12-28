@@ -8,6 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -90,6 +91,55 @@ def test_another_mac_is_told_in_one_line_what_it_needs(mac, monkeypatch, capsys,
         said = capsys.readouterr()
         assert words in said.err and said.err.count("\n") == 1 and not OTHERS.search(said.out + said.err)
     assert not any("uv" in cmd for cmd in mac.asked)              # nothing was installed
+
+
+@pytest.mark.parametrize("computer,wanted", [
+    ("Darwin arm64", "cpython-3.12-macos-aarch64-none"), ("Darwin x86_64", "3.12"), ("Linux x86_64", "3.12")])
+def test_a_mac_does_not_start_with_a_python_for_intel(tmp_path, computer, wanted):
+    shell = shutil.which("sh")
+    if not shell:
+        pytest.skip("no shell for this launcher")
+    for name, line in (("uname", f"echo {computer}"), ("uv", 'echo "$@"')):
+        program = tmp_path / name
+        program.write_text(f"#!/bin/sh\n{line}\n", newline="\n")
+        program.chmod(0o755)
+    env = {**os.environ, "PATH": os.pathsep.join([str(tmp_path), os.path.dirname(shell)]), "VTA_HOME": str(tmp_path / "empty")}
+    for word, offline in (("setup", []), ("doctor", ["--offline"])):
+        done = subprocess.run([shell, str(paths.ROOT / "run.sh"), word], env=env, capture_output=True, timeout=60)
+        assert done.stdout.decode().split() == ["run", *offline, "--no-project", "--python", wanted, "python", "-B", "-m",
+                                                "motion", word], done.stderr
+
+
+@pytest.mark.parametrize("found", ["x86_64", "", OSError(86, "Bad CPU type in executable")])
+def test_setup_does_not_go_on_with_a_python_for_intel(ready, monkeypatch, capsys, found):
+    monkeypatch.setattr(setup, "remaining", lambda _: 90 * paths.GIB)
+    monkeypatch.setattr(setup.shutil, "which", lambda _: "uv")
+    answers = {str(paths.env_python(group)): "arm64" for group in paths.ENVIRONMENTS}
+    others = subprocess.run
+
+    def run(cmd, **kwargs):
+        if len(cmd) == 4 and "platform.machine()" in cmd[-1]:
+            answer = answers[cmd[0]]
+            if isinstance(answer, OSError):
+                raise answer
+            return subprocess.CompletedProcess(cmd, 0, answer.encode() + b"\n", b"")
+        return others(cmd, **kwargs)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(paths, "korean", lambda: False)
+    assert cli.main(["setup"]) == 0                # those of an earlier setup are used again
+    assert not any("venv" in cmd for cmd in ready.asked) and sum("sync" in cmd for cmd in ready.asked) == 3
+    ready.asked.clear(), capsys.readouterr()
+    for group in ("track", "body"):
+        answers[str(paths.env_python(group))] = found
+    for korean, words in ((True, "애플 칩용이 아니에요"), (False, "not for Apple silicon")):
+        monkeypatch.setattr(paths, "korean", lambda: korean)
+        assert cli.main(["setup"]) == 2
+        said = capsys.readouterr()
+        assert words in said.err and said.err.count("\n") == 1
+        assert [Path(line.split("  ")[1]) for line in said.out.splitlines()[-2:]] == [
+            paths.home() / "env" / group for group in ("track", "body")]
+    assert not any(cmd[0] == "uv" for cmd in ready.asked)         # and nothing was changed
+    assert all(paths.env_python(group).is_file() for group in paths.ENVIRONMENTS)
 
 
 def test_a_mac_gets_the_versions_of_the_other_systems():

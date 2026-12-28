@@ -37,6 +37,23 @@ def target() -> str:
     raise PreparationError("platform")
 
 
+def python_name(group: str) -> str:
+    """A Mac with Apple silicon also runs a Python for Intel, and uv would take one that an older Homebrew left behind.
+    None of the packages fit it. So a Mac asks for the other kind by its full name."""
+    version = ENVIRONMENTS[group]
+    return f"cpython-{version}-macos-aarch64-none" if target() == "macos" else version
+
+
+def for_this_mac(python) -> bool:
+    """Whether the Python of an earlier setup is one for Apple silicon."""
+    try:
+        asked = subprocess.run([str(python), "-I", "-c", "import platform; print(platform.machine())"],
+                               env=child_env(), capture_output=True)
+    except OSError:                 # one for Intel does not even start without Rosetta
+        return False
+    return asked.stdout.strip() == b"arm64"
+
+
 def plan(ui_only: bool, test: bool):
     system = target()
     # Cold volume budget includes unpacked environments, an unshared uv cache,
@@ -65,6 +82,13 @@ def setup(*, ui_only=False, test=False, dry_run=False):
         raise PreparationError("uv")
     if home().resolve().is_relative_to(ROOT):
         raise PreparationError("home")
+    if target() == "macos":
+        wrong = [home() / "env" / group for group in locks
+                 if env_python(group).is_file() and not for_this_mac(env_python(group))]
+        for folder in wrong:
+            print(say(f"지울 폴더  {folder}", f"Folder to delete  {folder}"))
+        if wrong:
+            raise PreparationError("python")
     env = child_env(install=True)
     if target() == "linux":
         # The Linux CUDA runtime is split across many large wheels. Avoid
@@ -78,7 +102,7 @@ def setup(*, ui_only=False, test=False, dry_run=False):
         venv = home() / "env" / group
         print(say(f"설치 중  {group}", f"Installing  {group}"), flush=True)
         if not python.is_file():
-            subprocess.run([uv, "venv", "--python", ENVIRONMENTS[group], str(venv)],
+            subprocess.run([uv, "venv", "--python", python_name(group), str(venv)],
                            cwd=ROOT, env=env, check=True)
         cmd = [uv, "pip", "sync", "--python", str(python), "--require-hashes", "--strict", str(lock)]
         subprocess.run(cmd, cwd=ROOT, env=env, check=True)

@@ -15,12 +15,19 @@ need_uv() {
     esac
     exit 2
 }
+# uv would also take a Python for Intel, and with it a Mac with Apple silicon looks like one with an Intel processor.
+wanted() {
+    case "$(uname -sm)" in
+        'Darwin arm64') echo cpython-3.12-macos-aarch64-none ;;
+        *) echo 3.12 ;;
+    esac
+}
 if [ "${1:-}" = setup ]; then
     need_uv
-    exec uv run --no-project --python 3.12 python -B -m motion "$@"
+    exec uv run --no-project --python "$(wanted)" python -B -m motion "$@"
 fi
 if [ -x "$python" ]; then
     exec "$python" -B -m motion "$@"
 fi
 need_uv
-exec uv run --offline --no-project --python 3.12 python -B -m motion "$@"
+exec uv run --offline --no-project --python "$(wanted)" python -B -m motion "$@"
