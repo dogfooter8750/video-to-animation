@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import ctypes
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from . import models
 from .paths import (ENVIRONMENTS, FRAME_BYTES, GIB, ROOT, child_env, env_python, home, job_bytes,
-                    remaining, work_root)
+                    recent, remaining, system, work_root)
 from .tool_paths import find_media_tool
 
 
@@ -38,7 +39,14 @@ def media(name: str, args, timeout=12):
         return None
 
 
+def sysctl(name):
+    return (run(["/usr/sbin/sysctl", "-n", name]) or "").strip()
+
+
 def ram_gib():
+    if system() == "macos":
+        size = sysctl("hw.memsize")
+        return round(int(size) / GIB, 2) if size.isdecimal() else 0
     if os.name == "nt":
         class Memory(ctypes.Structure):
             _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32),
@@ -55,6 +63,10 @@ def ram_gib():
 
 
 def gpu_info():
+    if system() == "macos":
+        # Its graphics processor is on the same chip and shares the memory. There is no driver to install.
+        chip = sysctl("machdep.cpu.brand_string")
+        return {"name": chip[:100], "macos": platform.mac_ver()[0][:30]} if chip else {}
     flags = ["--query-gpu=index,name,driver_version,compute_cap,memory.total,memory.free",
              "--format=csv,noheader,nounits"]
     rows = media("nvidia-smi", flags)
@@ -74,6 +86,8 @@ ADVISORY = {"vram", "free_vram"}
 
 
 def hardware_checks(gpu, ram):
+    if system() == "macos":
+        return {"chip": gpu.get("name", "").startswith("Apple "), "macos": recent(gpu.get("macos", "")), "ram": ram >= 15}
     # CUDA 13.x minor compatibility. The actual computation is tested separately.
     driver = gpu.get("driver", "").split(".")[0]
     return {"gpu": bool(gpu and gpu["capability"] >= 7.5),
@@ -110,19 +124,20 @@ def diagnostics(*, deep=False, frames=600, quick_models=False, on_hash=None):
     access = models.last_access()
     checks["access"] = access == "approved" or all(
         statuses[k] == "ready" for k, pin in models.PINS["files"].items() if "revision" in pin)
+    kind, needs = ("metal_", ("chip", "macos")) if system() == "macos" else ("cuda_", ("gpu", "driver"))
     for group in ENVIRONMENTS:
         python = env_python(group)
         checks[group] = python.is_file()
         if group != "ui":
-            checks["cuda_" + group] = None
+            checks[kind + group] = None
         if deep and checks[group]:
             cmd = [str(python), "-B", "-m", "motion.probe", group]
             if group != "ui" and checks["models"]:
                 cmd.append("--sources")
             checks[group] = run(cmd, 180) is not None
-            if group != "ui" and checks[group] and all(checks[k] for k in ("gpu", "driver")):
-                checks["cuda_" + group] = run([*cmd, "--gpu"], 180) is not None
-    return {"os": "windows" if os.name == "nt" else "linux",
+            if group != "ui" and checks[group] and all(checks[k] for k in needs):
+                checks[kind + group] = run([*cmd, "--gpu"], 180) is not None
+    return {"os": system(),
             "gpu": gpu, "ram": ram, "work_gib": round(work_free / GIB, 2),
             "required_gib": round(required / GIB, 2), "cache_gib": round(available / GIB, 2),
             "need_gib": round(need / GIB, 2), "temp_gib": round(tmp_free / GIB, 2),

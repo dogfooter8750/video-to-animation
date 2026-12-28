@@ -44,7 +44,14 @@ MESSAGES = {
                   "The model output and the joint table have different joint counts. Use versions of both "
                   "with 127 joints."),
     "uv": ("uv를 설치한 뒤 다시 실행해 주세요.", "Install uv, then run this again."),
-    "platform": ("Windows 11 x64 또는 Linux x86-64에서 실행해 주세요.", "Run this on Windows 11 x64 or Linux x86-64."),
+    "platform": ("Windows 11 x64, Linux x86-64 또는 애플 칩 맥에서 실행해 주세요.",
+                 "Run this on Windows 11 x64, Linux x86-64 or a Mac with Apple silicon."),
+    "intel": ("이 맥에는 인텔 칩이 들어 있어요. 애플 칩(M1 이상)이 든 맥에서 실행해 주세요.",
+              "This Mac has an Intel processor. Run this on a Mac with Apple silicon (M1 or later)."),
+    "rosetta": ("Rosetta로 실행되고 있어요. Rosetta를 끈 터미널에서 애플 칩용 uv를 설치한 뒤 다시 실행해 주세요.",
+                "This is running under Rosetta. Install uv for Apple silicon in a terminal that does not use Rosetta, "
+                "then run this again."),
+    "macos": ("macOS 15 이상으로 업데이트한 뒤 다시 실행해 주세요.", "Update to macOS 15 or later, then run this again."),
     "home": ("VTA_HOME을 저장소 밖의 개인 폴더로 지정해 주세요.",
              "Set VTA_HOME to a personal folder outside this repository."),
 }
@@ -52,7 +59,9 @@ MESSAGES = {
 def show_status(status):
     copy = json.loads((ROOT / "web" / "copy.json").read_text(encoding="utf-8"))[say("ko", "en")]
     gpu = status["gpu"]
-    if gpu:
+    if gpu and "macos" in gpu:
+        print(f"{gpu['name']} · macOS {gpu['macos']}")
+    elif gpu:
         print(f"{gpu['name']} · driver {gpu['driver']} · CC {gpu['capability']} · "
               f"VRAM {gpu['free']} / {gpu['vram']} MiB")
     print(say(f"RAM {status['ram']} GiB · 작업용 여유 {status['work_gib']} / 필요 {status['required_gib']} GiB",

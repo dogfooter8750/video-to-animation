@@ -24,7 +24,7 @@ import sys
 import threading
 
 from .. import models
-from ..paths import GIB, PINS, ROOT, home, model_root
+from ..paths import GIB, PINS, ROOT, home, model_root, system
 
 WEIGHTS = {"ui": "mediapipe/", "track": "sam2/", "body": models.BODY + "/"}
 SOURCES = {"ui": (), "track": ("sam2",), "body": ("sam-3d-body", "dinov3")}
@@ -44,7 +44,11 @@ def record(group: str) -> Path:
 
 
 def room() -> int:
-    """Bytes of memory that are free or can be freed without taking any from a program. 0 when that is not known."""
+    """Bytes of memory that are free or can be freed without taking any from a program. 0 when that is not known.
+
+    Also 0 on a Mac: it has no hard drive to be slow, and its memory is that of the graphics processor as well."""
+    if system() == "macos":
+        return 0
     if os.name == "nt":
         import ctypes
 

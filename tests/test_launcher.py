@@ -30,7 +30,7 @@ def temporary_home(tmp_path, monkeypatch):
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
 
 
-@pytest.mark.parametrize("system,budget", [("windows", 14), ("linux", 21)])
+@pytest.mark.parametrize("system,budget", [("windows", 14), ("linux", 21), ("macos", 5)])
 def test_setup_plans(system, budget, monkeypatch):
     monkeypatch.setattr(setup, "target", lambda: system)
     size, locks = setup.plan(False, False)
@@ -53,7 +53,7 @@ def test_setup_dry_run_and_shortfall_never_install(monkeypatch):
     assert cli.main(["setup"]) == 2
 
 
-@pytest.mark.parametrize("system", ["windows", "linux"])
+@pytest.mark.parametrize("system", ["windows", "linux", "macos"])
 def test_setup_commands_and_isolation(monkeypatch, system):
     monkeypatch.setattr(setup, "target", lambda: system)
     monkeypatch.setattr(setup, "remaining", lambda _: 25 * paths.GIB)
@@ -93,6 +93,7 @@ def test_missing_native_mediapipe_library(monkeypatch, capsys):
 
 
 def test_gpu_selection_and_limits(monkeypatch):
+    monkeypatch.setattr(doctor, "system", lambda: "linux")
     monkeypatch.setattr(doctor, "media", lambda *a: "0, A, 610.88, 7.5, 6144, 5300\n1, B, 580.72, 8.6, 6000, 4300")
     assert doctor.hardware_checks(doctor.gpu_info(), 16)["gpu"]
     assert not doctor.hardware_checks(dict(doctor.gpu_info(), capability=7.0), 16)["gpu"]
@@ -107,6 +108,7 @@ def test_gpu_selection_and_limits(monkeypatch):
 
 
 def test_offline_diagnostics_messages(monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "system", lambda: "linux")
     monkeypatch.setattr(doctor, "media", lambda *a, **kw: None)
     monkeypatch.setattr(doctor, "remaining", lambda _: 0)
     monkeypatch.setattr(models, "remaining", lambda _: 0)
@@ -118,7 +120,8 @@ def test_offline_diagnostics_messages(monkeypatch, capsys):
     copy = json.loads((paths.ROOT / "web/copy.json").read_text(encoding="utf-8"))
     assert set(copy) == {"ko", "en", "ja", "zh-Hant"}
     for obj in copy.values():
-        assert set(obj["names"]) == set(obj["help"]) == set(result["checks"])
+        # Beside these, what only a Mac is checked for.
+        assert set(obj["names"]) == set(obj["help"]) == {*result["checks"], "chip", "macos", "metal_track", "metal_body"}
 
 
 def test_launch_reports_space_for_the_smallest_job(monkeypatch):

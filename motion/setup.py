@@ -11,10 +11,23 @@ import subprocess
 import sys
 
 from .models import PreparationError
-from .paths import ENVIRONMENTS, GIB, ROOT, child_env, env_python, home, remaining, say
+from .paths import ENVIRONMENTS, GIB, ROOT, child_env, env_python, home, recent, remaining, say
+
+
+def mac() -> str:
+    """PyTorch comes for Apple silicon only, and OpenCV for macOS 15 and later."""
+    if platform.machine() != "arm64":
+        # Rosetta runs programs for Intel. To them the Mac looks like one with an Intel processor.
+        asked = subprocess.run(["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"], capture_output=True)
+        raise PreparationError("rosetta" if asked.stdout.strip() == b"1" else "intel")
+    if not recent(platform.mac_ver()[0]):
+        raise PreparationError("macos")
+    return "macos"
 
 
 def target() -> str:
+    if sys.platform == "darwin":
+        return mac()
     if platform.machine().lower() not in ("amd64", "x86_64") or sys.maxsize < 2 ** 32:
         raise PreparationError("platform")
     if sys.platform == "win32":
@@ -28,7 +41,7 @@ def plan(ui_only: bool, test: bool):
     system = target()
     # Cold volume budget includes unpacked environments, an unshared uv cache,
     # Python and space for the largest temporary wheel. Models are checked separately.
-    budget = 2 if ui_only else {"windows": 14, "linux": 21}[system]
+    budget = 2 if ui_only else {"windows": 14, "linux": 21, "macos": 5}[system]
     locks = {}
     for group in ("ui",) if ui_only else ENVIRONMENTS:
         variant = "test" if group == "ui" and test else "runtime"

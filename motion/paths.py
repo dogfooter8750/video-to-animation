@@ -29,6 +29,16 @@ class AlreadyRunning(OSError):
         self.address = address
 
 
+def system() -> str:
+    return {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+
+
+def recent(macos: str) -> bool:
+    """Whether this version of macOS is one that the packages are made for."""
+    major = macos.split(".")[0]
+    return major.isdecimal() and int(major) >= 15
+
+
 def korean() -> bool:
     """Whether the system shows its own text in Korean. Terminal messages follow it."""
     if sys.platform == "win32":
@@ -126,6 +136,8 @@ def child_env(*, install=False) -> dict[str, str]:
                HF_HOME=str(home() / "offline"), TORCH_HOME=str(model_root() / "torch"),
                CUDA_CACHE_PATH=str(home() / "cuda"), MPLCONFIGDIR=str(home() / "matplotlib"),
                OMP_NUM_THREADS="4", MKL_NUM_THREADS="4")
+    if system() == "macos":
+        env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"      # what Metal cannot do is done by the processor
     if install:
         env.update(UV_CACHE_DIR=str(home() / "uv-cache"), UV_PYTHON_INSTALL_DIR=str(home() / "python"),
                    UV_NO_CONFIG="1", UV_NO_PROGRESS="1")

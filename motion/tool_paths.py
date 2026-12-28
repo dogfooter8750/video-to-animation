@@ -8,7 +8,7 @@ import os
 import shutil
 from pathlib import Path
 
-from .paths import home
+from .paths import home, system
 
 
 def configured_tools() -> dict:
@@ -40,6 +40,12 @@ def find_media_tool(name: str, settings=None) -> str:
                     options.append(Path(pf) / "Blender Foundation" / "Blender 5.1" / "blender.exe")
                 elif name == "nvidia-smi":
                     options.append(Path(pf) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe")
+        elif system() == "macos":
+            # Homebrew's folder is on the PATH of a terminal only when the shell was set up for it.
+            options += [Path(prefix) / name for prefix in ("/opt/homebrew/bin", "/usr/local/bin")]
+            if name == "blender":
+                options += [Path(folder).expanduser() / "Blender.app/Contents/MacOS/Blender"
+                            for folder in ("/Applications", "~/Applications")]
         else:
             options += [Path(prefix) / name for prefix in ("/usr/bin", "/usr/local/bin", "/snap/bin")]
             if name == "nvidia-smi":

@@ -155,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
             if not gpu:
                 raise Problem("gpu", 503)
             checks = hardware_checks(gpu, 0)
-            return self.json_response({"gpu": gpu, "checks": {k: checks[k] for k in ("vram", "free_vram")}})
+            return self.json_response({"gpu": gpu, "checks": {k: checks[k] for k in ("vram", "free_vram") if k in checks}})
         if self.path == "/api/links":
             fields(data, ("url",))
             return self.json_response(service.ingest(url=data["url"]), 201)
@@ -293,8 +293,8 @@ def local_backend(status, experimental=False):
 
     # Free space is not listed. It can change while the server runs, so every
     # job measures it for its own frame count and the screen shows the result.
-    required = ["ui", "track", "body", "gpu", "driver", "ram", "models",
-                "access", "ffmpeg", "ffprobe", "blender"]
+    required = ["ui", "track", "body", *(("chip", "macos") if status.get("os") == "macos" else ("gpu", "driver")),
+                "ram", "models", "access", "ffmpeg", "ffprobe", "blender"]
     # The legacy flag is accepted for existing launch scripts. Both VRAM
     # values are recommendations. Actual allocation varies by model and shot.
     checks = status.get("checks", {})

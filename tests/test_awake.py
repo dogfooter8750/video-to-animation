@@ -184,6 +184,7 @@ def test_no_request_is_no_error(monkeypatch):
     # Another system is not asked at all.
     monkeypatch.setattr(ctypes, "WinDLL", lambda name: pytest.fail(name), raising=False)
     monkeypatch.setattr(awake, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(awake, "system", lambda: "linux")
     assert awake.ask() is None
 
 

@@ -69,7 +69,7 @@ class Limits(ctypes.Structure):
 @contextmanager
 def tied(child):
     """Windows ends `child`, and what it has started, when this program is gone: it was killed or its window was closed.
-    They would go on for up to an hour, with the memory of the GPU. On Linux the program ends as with Ctrl+C."""
+    They would go on for up to an hour, with the memory of the GPU. Elsewhere the program ends as with Ctrl+C."""
     job = None
     try:
         if os.name == "nt":

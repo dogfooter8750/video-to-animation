@@ -7,23 +7,26 @@
 It can go to sleep in the middle of a conversion, for minutes or for a night. Nothing runs meanwhile, so that time counts
 neither for what the page shows, nor for how fast this PC is, nor for how long a step may take.
 
-Windows is asked not to do so by itself: a busy graphics card is no sign to it that the PC is in use. Someone can still
-send it to sleep or close the lid, and some laptops on battery go to sleep all the same.
+Windows and macOS are asked not to do so by themselves: a busy graphics card is no sign to them that the PC is in use.
+Someone can still send it to sleep or close the lid, and some laptops on battery go to sleep all the same.
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
 import ctypes
 import os
+import subprocess
 import threading
 import time
+
+from .paths import system
 
 ASLEEP = 30              # seconds. What looks many times a second and was away for this long has slept
 
 lock = threading.Lock()
 zero = time.time() - time.monotonic()
 seen = None              # the last look, while something looks
-running = 0              # conversions, and the request that Windows has because of them
+running = 0              # conversions, and the request that the system has because of them
 request = None
 
 
@@ -37,7 +40,7 @@ def now():
 def look(more=True):
     """Called many times a second by what waits for a worker, with `more=False` when it stops looking.
 
-    Windows counts the time asleep in time.monotonic() and Linux does not. A long silence means the same on both."""
+    Windows counts the time asleep in time.monotonic(), Linux and macOS do not. A long silence means the same on all."""
     global zero, seen, request
     with lock:
         at = time.monotonic()
@@ -77,7 +80,13 @@ class Reason(ctypes.Structure):
 
 
 def ask():
-    """The handle of a new request, or None. Windows ends it with the program, also when that is killed."""
+    """The handle of a new request, or None. The system ends it with the program, also when that is killed."""
+    if system() == "macos":
+        try:
+            return subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())], start_new_session=True,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return None
     if os.name != "nt":
         return None
     try:
@@ -92,7 +101,10 @@ def ask():
 
 
 def drop(handle):
-    if handle:
+    if isinstance(handle, subprocess.Popen):
+        handle.terminate()
+        handle.wait()
+    elif handle:
         close = ctypes.WinDLL("kernel32").CloseHandle
         close.argtypes = [ctypes.c_void_p]
         close(handle)

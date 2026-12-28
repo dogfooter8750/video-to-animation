@@ -180,8 +180,11 @@ def test_nothing_is_read_that_would_leave_other_programs_short_of_memory(files, 
     assert files == ALL[:3]
 
 
-def test_the_free_memory_of_this_system_is_known():
-    assert 2 ** 26 < ahead.room() < 2 ** 50
+def test_the_free_memory_of_this_system_is_known(monkeypatch):
+    if sys.platform != "darwin":
+        assert 2 ** 26 < ahead.room() < 2 ** 50
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert ahead.room() == 0                           # a Mac: nothing is read ahead
 
 
 def test_reading_stops_at_once_and_never_twice_for_the_same(files, monkeypatch):
