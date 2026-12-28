@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 dogfooter and contributors -->
 <!-- AGPL section 7(b) attribution applies. See NOTICE. -->
-[한국어](guide.ko.md) · [README](../README.md)
+English · [한국어](guide.ko.md) · [日本語](guide.ja.md) · [繁體中文](guide.zh-TW.md) | [README](../README.md)
 
 # Guide
 
@@ -10,7 +10,7 @@
 - `setup` installs three separate environments from hash-pinned lists under `env/`: the screen (Python 3.12), person tracking and pose estimation (Python 3.11 each). It runs `uv pip check` and imports the packages. Models are separate. `setup --dry-run` only shows the space it expects to use.
 - The data folder is `%LOCALAPPDATA%\video-to-animation` on Windows and `$XDG_DATA_HOME/video-to-animation` or `~/.local/share/video-to-animation` on Linux and macOS. To use another drive, set `VTA_HOME` to a dedicated absolute path outside the source folder before setup, and use the same value every time.
 - The free space figures (14 GiB on Windows, 21 GiB on Linux, 5 GiB on macOS, 2 GiB for the screen only) are estimates that include packages and temporary caches. `VTA_JOBS_DIR` moves the job folder.
-- If a tool is not found, copy `config.example.json` to `config.json` in the data folder and give its absolute path.
+- If an executable is not found, copy `config.example.json` to `config.json` in the data folder and enter the absolute path for each program.
 - On Ubuntu 24.04, MediaPipe needs `libgles2` (`libGLESv2.so.2`) and EGL, and Blender's Workbench render needs OpenGL. Without a display, software rendering can be much slower. Under WSL2, check both the virtual disk and the Windows drive that holds it.
 
 ## Models and checks
@@ -43,26 +43,26 @@ On a Mac both models compute in FP32 on the GPU, and the MHR body model runs on 
 ## While it converts
 
 - After a finished conversion, the time each step took is written to `speed.json` in the data folder. From then on you see an estimate while you choose the part and the people. It holds the times of the last ten conversions and nothing about the videos.
-- When you open a video, the program starts to read the model files that a conversion needs. It reads only while there is memory to spare, and stops when you delete the job or close the program. What it reads is listed in the `ahead` folder of the data folder, with nothing about the videos.
+- When you open a video, the program starts preloading the model files needed for conversion into memory. It reads only while there is spare memory, and stops if you delete the job or close the program. The `ahead` folder in the data folder records which files to preload, without storing any video information.
 - During the conversion you see the overall progress, the time left, when it ends and what is being done. The tab title shows the progress and the time left as well. Loading a model can take much longer at one time than at another, so the time left can go up or down on the way. When it takes far longer than expected, “Working out the time left” is shown instead of a time.
 - Select **Tell me when it is done** and allow notifications when the browser asks. You are then told when the conversion ends or stops while you look at another window. Keep the tab open.
 - If you close the tab, the conversion goes on as long as the program is running. Open the address again to get back to it.
-- While a conversion runs, the program keeps a Windows PC from going to sleep by itself. The screen still turns off. Keep a laptop plugged in: on battery it can go to sleep all the same.
+- While a conversion runs, the program keeps a Windows PC or Mac from going to sleep on its own. The screen still turns off as usual. Keep a laptop plugged in, because it can still go to sleep on battery.
 - Meanwhile you can select the name at the top left, open the next video and choose its part and people. Select **Start conversion** too and it runs after the current one. **Converting 41%** at the top takes you back to the running job.
 
 ## Several people
 
-**Pick.** Click each person in the frame you want. Each gets a numbered pin; click a pin or its chip ✕, or press Backspace, to remove one. Up to nine people. **Find people automatically** draws a box around everyone it finds in that frame; click a box to add or remove that person. One pick is converted exactly like a single person job. Before converting, if a spot you clicked is not on any person found in that frame, the tool asks whether to pick again or convert anyway (also for the two second test). It does not block you, since unusual poses can be missed, and it starts without asking when the search fails or takes more than twenty seconds. A result converted anyway carries a one line warning.
+**Pick.** Click each person you want in the frame. Each gets a numbered pin; click a pin or its chip ✕, or press Backspace, to remove one. You can pick up to nine people. **Find people automatically** draws a box around everyone it finds in that frame; click a box to add or remove that person. Picking one person works the same as a single-person conversion. Before converting, if a spot you clicked is not on any person found in that frame, the tool asks whether to pick again or convert anyway (this also applies to the two-second test). It does not block you, since unusual poses can be missed, and it starts without asking if the search fails or takes more than twenty seconds. A result converted anyway includes a one-line warning.
 
 **Convert.** SAM 2 follows everyone together and the tool checks separately whether numbers swapped when people crossed or hid each other. Doubtful spans appear as ranges to review. Each person is then cropped (everyone else greyed out) and converted one after another, so GPU memory only needs to fit one. If one fails the others continue, and afterwards **Rerun only the failed** converts just those.
 
 **Stage.** Everyone is placed by their position, heading and frame number in the original video. Camera movement is estimated from the background, the floor is assumed flat, and the focal length is assumed to be 0.714 × the frame width. Planted feet are locked per person, and fully hidden spans are filled from the poses before and after.
 
-**Results.** Per person: FBX with movement, in-place FBX and contacts JSON. For everyone: `stage.fbx` (one armature `Person<number>` each; Z up, X right, Y away from the camera, metres), a side-by-side comparison video and one ZIP.
+**Results.** Each person gets an FBX with movement, an in-place FBX and a contacts JSON file. You also get `stage.fbx`, which holds everyone in one place (a `Person<number>` armature for each person; Z up, X right, Y away from the camera, in metres), a side-by-side comparison video and a single ZIP archive of everything.
 
-**Disk.** Each finished person's working files are deleted at once, so the space needed is one person's working set plus about 32 MiB + 192 KiB per frame for every extra person. The screen shows it before you start and will not start without it. The time of one person adds up for each person, so try 3 to 5 seconds first.
+**Disk.** Each person's intermediate files are deleted as soon as that person is finished, so you only need the working space for one person plus about 32 MiB + 192 KiB per frame for each additional person. The screen shows the required space before you start, and the conversion does not begin if there is not enough. Conversion time scales with the number of people, so try a 3 to 5 second clip first.
 
-**Limits.** Long occlusions and heavy overlap lose or fill spans. People in similar clothes can swap numbers. A cut cannot be joined. The floor position is less accurate for people who leave the frame, sit or lie down, and when the camera shakes or zooms a lot. Everyone has to be picked in the same frame.
+**Limits.** If someone is hidden for a long time or heavily overlapped, the tool may lose track of them or fill the gap from the poses before and after. People in similar clothes can swap numbers. Motions cannot be joined across a scene cut. Floor positions are less accurate when people leave the frame, sit or lie down, or when the camera shakes or zooms heavily. Everyone must be picked in the same frame.
 
 ## Results and review
 
@@ -78,4 +78,4 @@ Selecting a range under **Ranges to review** jumps to its first frame. Ranges th
 
 With pytest, Playwright for Python, Chromium, FFmpeg and ffprobe, `python -B tests/check_web.py` checks the browser flow against a temporary local server. After full setup, `python -B tests/check_gpu_web.py` converts a three second mannequin video on the GPU from upload to saved files and keeps the records under `gpu-check-*` in the job folder.
 
-`python -B tools/check_public_tree.py` checks reviewed files and their hashes, paths, addresses, secret shapes, the binary files and the source ZIP the web app serves; add `--history` to check Git history. After reviewing a change, `--refresh` updates the hashes of existing text files only. New files and binaries are added to `tools/public-files.json` by hand.
+`python -B tools/check_public_tree.py` checks the reviewed file list and hashes, paths, addresses, secret patterns, binary files, and the source ZIP served by the web app; add `--history` to check Git commit history. After reviewing a change, `--refresh` updates the hashes of existing text files only. Add new files and binaries to `tools/public-files.json` manually.

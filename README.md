@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 dogfooter and contributors -->
 <!-- AGPL section 7(b) attribution applies. See NOTICE. -->
-[한국어](README.ko.md)
+English · [한국어](README.ko.md) · [日本語](README.ja.md) · [繁體中文](README.zh-TW.md)
 
 # Video to Animation
 
@@ -38,7 +38,7 @@ The source footage comes from Mixkit.
 - 16 GB of RAM or more.
 - Free disk space: about 14 GiB on Windows, 21 GiB on Linux or 5 GiB on a Mac for setup, 3.8 GiB for models and sources, and about 16 GiB for a 600-frame job plus temporary space.
 - Approved access to [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) with your own Hugging Face account. Read the [model terms](THIRD_PARTY_NOTICES.md) first.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), [FFmpeg with libx264 and ffprobe](https://ffmpeg.org/download.html) and [Blender 5.1 or later](https://www.blender.org/download/). On a Mac with [Homebrew](https://brew.sh/), `brew install uv ffmpeg` installs the first two. Once Blender is in Applications, open it once, because macOS asks before an app from the internet runs for the first time.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), [FFmpeg with libx264 and ffprobe](https://ffmpeg.org/download.html) and [Blender 5.1 or later](https://www.blender.org/download/). On a Mac with [Homebrew](https://brew.sh/), `brew install uv ffmpeg` installs the first two. After moving Blender to Applications, open and close it once, because macOS asks for confirmation the first time you open an app downloaded from the internet.
 
 Tested on Windows 11 x64 and on Ubuntu 24.04 under WSL2 with a GTX 1660 SUPER, and in a Linux container with an NVIDIA L4. Windows with an RTX card and a separate Linux desktop are untested. In an earlier build, both GPU steps also finished on an NVIDIA A10 with PyTorch limited to 4 GiB of GPU memory. Also tested on a MacBook Pro with an M3 Pro (18-core GPU, 36 GB of memory) and macOS 27.2.1. Macs with other chips or less memory are untested. On Windows, Blender 5.1.1, 5.2.6 and 5.3.1 wrote the same motion into the FBX files. The Mac had Blender 5.2.2.
 
@@ -77,7 +77,7 @@ sh run.sh start
 
 The browser opens by itself. Press Ctrl+C in the terminal to stop.
 
-To look around before getting any model, run `setup --ui-only` and `start`, then choose **Open example**.
+To look around before downloading any models, run `setup --ui-only` and `start`, then choose **Open example**.
 
 Using a coding agent? Ask it to read [AGENT_SETUP.md](AGENT_SETUP.md). Folders, login and checks are explained in the [guide](docs/guide.md).
 
@@ -89,21 +89,21 @@ Using a coding agent? Ask it to read [AGENT_SETUP.md](AGENT_SETUP.md). Folders, 
 4. Try **Test 2 seconds** first, or select **Start conversion**. The page shows the overall progress and the time left.
 5. Compare the result with the input, check the marked frames, and save the files.
 
-More on [preparing videos](docs/guide.md#preparing-the-video) and [several people](docs/guide.md#several-people).
+For more details, see [preparing videos](docs/guide.md#preparing-the-video) and [several people](docs/guide.md#several-people).
 
 ## What it does not do well
 
-- Short jumps come out flatter.
+- Short jumps come out lower than they really are.
 - The tracker can lose the person on fast spins, at a cut or when people cross.
-- Hidden limbs and feet outside the frame are estimated. Rolls, upside-down turns and fast wrists can be misread.
-- With several people in similar clothes, numbers can swap. Check the marked spans.
-- It takes time. On a GTX 1660 SUPER (6 GiB) under Windows, on a PC shared with other work, one person in a 4 to 10 second clip took 8 to 33 minutes, and five people in 7.5 seconds took about 60 minutes of computing. On the M3 Pro, also shared with other work, one person in a 2-second clip at 60 fps took about 6 minutes.
+- Hidden limbs and feet outside the frame are estimated. Rolls, upside-down moves and fast wrist movements can be misread.
+- When several people wear similar clothes, their assigned numbers can swap partway through. Check the marked ranges.
+- It takes time. On a Windows PC with a GTX 1660 SUPER (6 GiB) while other tasks were running, converting one person in a 4 to 10 second clip took 8 to 33 minutes, and five people in a 7.5-second clip took about 60 minutes of compute time. On the M3 Pro, also with other tasks running, one person in a 2-second clip at 60 fps took about 6 minutes.
 
 See [measured times](docs/measurements.md).
 
 ## Your files
 
-The app keeps a copy of the video and the results on this PC. A direct video link is fetched from that site by this PC. **Delete** in **Recent jobs** removes a job's copy and results. Your original file stays.
+The app saves a copy of the video and the results on this PC. If you enter a direct video URL, this PC downloads the file straight from that site. **Delete** in **Recent jobs** removes that job's copy and results. Your original video file is not deleted.
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 

@@ -114,8 +114,12 @@ def anchors(text):
             for line in text.splitlines() if line.startswith("#")}
 
 
-@pytest.mark.parametrize("page", ["README.md", "README.ko.md", "CREDITS.md", "THIRD_PARTY_NOTICES.md", "docs/guide.md",
-                                  "docs/guide.ko.md", "docs/measurements.md", "docs/measurements.ko.md"])
+LANGUAGES = {"": "English", ".ko": "한국어", ".ja": "日本語", ".zh-TW": "繁體中文"}
+READMES = [f"README{language}.md" for language in LANGUAGES]
+PAGES = [name + language + ".md" for name in ("README", "docs/guide", "docs/measurements") for language in LANGUAGES]
+
+
+@pytest.mark.parametrize("page", [*PAGES, "CREDITS.md", "THIRD_PARTY_NOTICES.md"])
 def test_every_link_and_picture_on_the_page_exists(page):
     names = set(gate.manifest()) | {gate.RECORD}
     links = [target for target in LINK.findall(read(page)) if "://" not in target]
@@ -159,20 +163,40 @@ def test_each_video_is_explained_in_english_too():
         assert re.search(r"- 라이선스: \[[^\]]+\]\((https://[^)]+)\)", section)[1] in lines[0]
 
 
-@pytest.mark.parametrize("page,other", [("README.md", "[한국어](README.ko.md)"),
-                                        ("README.ko.md", "[English](README.md)")])
-def test_each_readme_starts_with_the_other_language_and_one_name(page, other):
-    lines = [line for line in (gate.ROOT / page).read_text(encoding="utf-8").splitlines()
-             if line.strip() and not line.startswith("<!--")]
-    assert lines[:2] == [other, "# Video to Animation"]
+@pytest.mark.parametrize("name", ["README", "docs/guide", "docs/measurements"])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_each_page_starts_with_the_links_to_the_other_languages(name, language):
+    lines = [line for line in read(name + language + ".md").splitlines() if line.strip() and not line.startswith("<!--")]
+    stem = name.rpartition("/")[2]
+    row = " · ".join(label if other == language else f"[{label}]({stem}{other}.md)" for other, label in LANGUAGES.items())
+    assert lines[0] == row + ("" if name == "README" else f" | [README](../README{language}.md)")
+    assert lines[1].startswith("# ") and (name != "README" or lines[1] == "# Video to Animation")
+
+
+def shape(text):
+    """What a page has in every language: the same headings, commands, pictures and pages to go to."""
+    links = [re.sub(r"(README|guide|measurements)\.(?:ko|ja|zh-TW)\.md", r"\1.md", link).partition("#")[0]
+             for link in LINK.findall(text.partition("\n# ")[2])]
+    return {"headings": [line.split()[0] for line in text.splitlines() if re.match("#+ ", line)],
+            "commands": re.findall(r"^```.*?^```", text, re.S | re.M),
+            "links": sorted("https://brew.sh/" if link.startswith("https://brew.sh/") else link for link in links),
+            "rows": sum(line.startswith("|") for line in text.splitlines())}
+
+
+@pytest.mark.parametrize("name", ["README", "docs/guide", "docs/measurements"])
+@pytest.mark.parametrize("language", [language for language in LANGUAGES if language])
+def test_every_language_has_the_same_headings_commands_and_links(name, language):
+    assert shape(read(name + language + ".md")) == shape(read(name + ".md"))
 
 
 def test_the_old_names_are_gone():
-    for name in ("README.md", "README.ko.md", "AGENT_SETUP.md"):
+    for name in (*READMES, "AGENT_SETUP.md"):
         text = (gate.ROOT / name).read_text(encoding="utf-8")
         assert "Humanoid FBX" not in text and "현재 개발판" not in text, name
     assert "## 영상 변환하기" in read("README.ko.md")          # "바꾸기" reads as swapping the video for another
-    assert "[local API](local-api.md) (Korean)" in read("docs/guide.md")
+    for language, says in (("", "[local API](local-api.md) (Korean)"), (".ja", "[ローカルAPI](local-api.md)（韓国語）"),
+                           (".zh-TW", "[本機 API](local-api.md)（韓文）")):
+        assert says in read(f"docs/guide{language}.md")
 
 
 def test_a_translated_screen_name_shows_the_english_name_beside_it():
@@ -219,7 +243,7 @@ def test_the_film_of_the_first_screen_is_small_and_credited():
     assert sum((gate.ROOT / sheet).stat().st_size for sheet in sheets) < 500_000
 
 
-@pytest.mark.parametrize("page", ["README.md", "README.ko.md"])
+@pytest.mark.parametrize("page", READMES)
 def test_attribution_stands_right_below_the_shared_license_video(page):
     if not (gate.ROOT / "docs/media").exists():
         pytest.skip("the source zip has no videos")
