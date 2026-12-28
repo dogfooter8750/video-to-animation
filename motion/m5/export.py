@@ -34,7 +34,7 @@ from ..core import skeleton as sk
 from ..io import inputs_hash, read_json, read_npz, sha256_file, write_json, write_npz
 from ..m2.engine import export_gate
 from ..tool_paths import find_media_tool
-from ..paths import child_env
+from ..paths import child_env, patience
 
 TOOL_DIR = Path(__file__).resolve().parents[2]
 BLENDER_DIR = TOOL_DIR / "blender"
@@ -513,6 +513,7 @@ def run_blender(script, args=(), timeout: float = 900.0, blender=None, check: bo
     """헤드리스 Blender 로 `script` 를 돌린다: `blender -b --factory-startup --python-exit-code 1 --python <script> -- <인자>`.
 
     창을 띄우지 않는다. `args` 에 `--result <경로>` 가 있으면 그 JSON 을 읽어 `result` 로 돌려준다.
+    `timeout` 초가 지나면 끝낸다. 맥에서는 그 세 배를 기다린다(`patience`).
     돌려주는 값: `{ok, returncode, seconds, result, stdout, stderr, cmd}`. `check=True`(기본)면 실패 때 `BlenderError`.
     """
     exe = find_blender(blender)
@@ -522,6 +523,7 @@ def run_blender(script, args=(), timeout: float = 900.0, blender=None, check: bo
     if result_path is not None and result_path.exists():
         result_path.unlink()
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    timeout *= patience()
     t0 = time.perf_counter()
     try:
         cp = subprocess.run(cmd, env=child_env(), capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, creationflags=flags)

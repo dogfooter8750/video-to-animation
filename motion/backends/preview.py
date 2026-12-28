@@ -18,7 +18,7 @@ from ..core import camera as cam, rot as R, skeleton as sk
 from ..io import write_json, write_npz
 from ..m5.export import (BLENDER_DIR, TOOL_DIR, BlenderError, Refined, load_refined,
                          local_rotations, run_blender)
-from ..paths import child_env
+from ..paths import child_env, patience
 from ..tool_paths import find_media_tool
 
 
@@ -173,10 +173,10 @@ def encode(job, folder, refined, dest, compare):
                  "-filter_complex", f"[1:v]scale={w}:{h},setsar=1[src];[src][0:v]hstack=shortest=1"]
     args += ["-an", "-map_metadata", "-1", "-frames:v", str(refined.n), "-pix_fmt", "yuv420p",
              "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "20", str(dest)]
-    subprocess.run(args, check=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=180, env=child_env())
+    subprocess.run(args, check=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=180 * patience(), env=child_env())
     probe = subprocess.check_output([find_media_tool("ffprobe"), "-v", "error", "-select_streams", "v:0",
                                      "-count_frames", "-show_entries", "stream=nb_read_frames,avg_frame_rate",
-                                     "-of", "json", str(dest)], timeout=90, env=child_env())
+                                     "-of", "json", str(dest)], timeout=90 * patience(), env=child_env())
     streams = json.loads(probe).get("streams", [])
     rate = Fraction(fps)
     if (len(streams) != 1 or streams[0].get("nb_read_frames") != str(refined.n)

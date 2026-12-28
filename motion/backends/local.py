@@ -20,7 +20,7 @@ from ..doctor import gpu_info
 from .ahead import Reader
 from .pressure import Pressure, shared_mib
 from ..models import atomic_json
-from ..paths import ROOT, child_env, env_python, home, system
+from ..paths import ROOT, child_env, env_python, home, patience
 from ..sessions import TrackingIssue, acquire, missed_at_once, owned_directory
 from ..transfer import Problem
 
@@ -33,7 +33,6 @@ OPENING = {"prompt": "look", "track": "open_track", "keypoints": "joints", "body
 # Budgets include initial imports, model verification, and cold CUDA startup.
 TIMEOUTS = {"prompt": 240, "track": 2400, "keypoints": 900, "body": 3600, "finish": 2400, "preview": 2100,
             "find": 300, "gprompt": 600, "gtrack": 3600, "gscene": 1800, "gstage": 7200}
-SLOWEST_MAC = 3          # times as long: an M1 has about a third of the graphics speed of the M3 Pro that this was tried on
 
 
 def read_status(path):
@@ -186,7 +185,7 @@ class LocalBackend:
         for name in steps:
             if cancel.is_set():
                 return
-            budget = TIMEOUTS[name] * (SLOWEST_MAC if system() == "macos" else 1)
+            budget = TIMEOUTS[name] * patience()
             request = {"folder": str(folder), "stage": name, "run": run, "selection": selection}
             begin = time.monotonic()
             if progress is not None and name in OPENING:

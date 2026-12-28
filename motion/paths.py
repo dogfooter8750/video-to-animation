@@ -33,6 +33,12 @@ def system() -> str:
     return {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
+def patience() -> int:
+    """How many times as long a step, and every program it waits for, may take on this system.
+    An M1 has about a third of the graphics speed of the M3 Pro that this was tried on."""
+    return 3 if system() == "macos" else 1
+
+
 def recent(macos: str) -> bool:
     """Whether this version of macOS is one that the packages are made for."""
     major = macos.split(".")[0]

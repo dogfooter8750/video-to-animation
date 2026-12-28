@@ -4,6 +4,7 @@
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
 """No network or GPU required. Exercise the worker boundaries and resumption checks."""
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -15,11 +16,15 @@ import numpy as np
 import pytest
 
 from motion import models, paths, server, sessions
-from motion.backends import body, compat, device, local, quality, tracking, worker
+from motion.backends import body, compat, device, local, people, preview, quality, tracking, worker
+from motion.core import skeleton
+from motion.group import layout, tracks
 from motion.io import write_json
 from motion.jobs import Job
 from motion.m5 import export
 from motion.transfer import Problem
+from test_group import refined_for
+from test_steps import small_job
 
 
 @pytest.mark.parametrize("native", [True, False])
@@ -237,16 +242,64 @@ def test_lease_covers_whole_gpu_process_and_errors_release_it(tmp_path, monkeypa
     assert busy.value.code == "busy"
 
 
-@pytest.mark.parametrize("name,times", [("windows", 1), ("linux", 1), ("macos", 3)])
+SYSTEMS = pytest.mark.parametrize("name,times", [("windows", 1), ("linux", 1), ("macos", 3)])
+
+
+@SYSTEMS
 def test_a_mac_gets_longer_for_every_step(tmp_path, monkeypatch, name, times):
     monkeypatch.setenv("VTA_HOME", str(tmp_path))
     monkeypatch.setattr(local, "gpu_info", lambda: {"free": 3500})
-    monkeypatch.setattr(local, "system", lambda: name)
+    monkeypatch.setattr(paths, "system", lambda: name)
     given = {}
     monkeypatch.setattr(local, "execute", lambda request, progress, cancel, limit: given.update({request["stage"]: limit}) or {})
     for step in ("track", "convert", "preview", "people", "stage", "find"):
         local.LocalBackend().process(step, tmp_path, "run", {}, None, threading.Event())
     assert given == {step: limit * times for step, limit in local.TIMEOUTS.items()}
+
+
+@SYSTEMS
+def test_a_program_that_a_step_waits_for_gets_longer_too(tmp_path, monkeypatch, name, times):
+    person, n = layout.person_dir(tmp_path, 0), 3
+    person.mkdir(parents=True)
+    job = small_job(person, n)
+    shutil.copy(person / "clip.json", tmp_path)
+    job.path("m3").mkdir(exist_ok=True)
+    np.savez(job.path("m3", "refined.npz"), **refined_for(skeleton.load_target("mannequin26"), n))
+    write_json(job.path("m3", "refined.json"), {"schema": "refined/1", "camera": {"f": 50., "cx": 24., "cy": 20.}})
+    group = layout.group_dir(tmp_path)
+    group.mkdir()
+    facts = tracks.Facts.empty(n, 1)
+    facts.seen[:], facts.box[:], facts.foot[:] = True, (10, 5, 20, 35), (15, 35)
+    facts.save(group / "tracks.npz")
+    np.savez(group / "stage.npz", pos=np.full((n, 1, 2), 6.))
+    np.savez(group / "camera.npz", S=np.tile(np.eye(3), (n, 1, 1)))
+    write_json(group / "scene.json", {"stage": {"f": 50.}})
+    monkeypatch.setattr(paths, "system", lambda: name)
+    monkeypatch.setattr(export, "find_blender", lambda _: "blender")
+    monkeypatch.setattr(preview, "find_media_tool", lambda tool: tool)
+    given = {}
+
+    def slow(cmd, *, timeout, **kwargs):
+        given[Path(cmd[cmd.index("--python") + 1]).stem] = timeout
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    monkeypatch.setattr(subprocess, "run", slow)
+    with pytest.raises(export.BlenderError, match=f" {900 * times}초 "):
+        export.bake(job)
+    assert preview.make_previews(job, tmp_path, tmp_path, retry=True) == "missing"
+    with pytest.raises(export.BlenderError, match=f" {3000 * times}초 "):
+        people.stage_step({"folder": str(tmp_path), "selection": {"done": [0]}}, lambda *args, **details: None)
+
+    def media(cmd, *, timeout, **kwargs):
+        given[cmd[0]] = timeout
+        return subprocess.CompletedProcess(cmd, 0, b"{}")
+    monkeypatch.setattr(subprocess, "run", media)
+    with pytest.raises(ValueError, match="preview timeline"):
+        preview.encode(job, tmp_path, export.load_refined(job), tmp_path / "side.mp4", False)
+    assert given == {"bake_fbx": 900 * times, "render_preview": 1500 * times, "stage": 3000 * times,
+                     "ffmpeg": 180 * times, "ffprobe": 90 * times}
+    # Each gives up before its step does. Otherwise nobody would learn which program was too slow.
+    limits = {step: limit * times for step, limit in local.TIMEOUTS.items()}
+    assert given.pop("stage") < limits["gstage"] and max(given.values()) < min(limits["finish"], limits["preview"])
 
 
 @pytest.mark.parametrize("expanded,picked,tracked,expected", [
