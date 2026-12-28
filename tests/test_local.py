@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -257,16 +258,16 @@ def test_a_mac_gets_longer_for_every_step(tmp_path, monkeypatch, name, times):
     assert given == {step: limit * times for step, limit in local.TIMEOUTS.items()}
 
 
-@SYSTEMS
-def test_a_program_that_a_step_waits_for_gets_longer_too(tmp_path, monkeypatch, name, times):
-    person, n = layout.person_dir(tmp_path, 0), 3
+def group_of_one(folder, n=3):
+    """What the last steps find: a job for several people, here one who stands still, and the pose of that person."""
+    person = layout.person_dir(folder, 0)
     person.mkdir(parents=True)
     job = small_job(person, n)
-    shutil.copy(person / "clip.json", tmp_path)
+    shutil.copy(person / "clip.json", folder)
     job.path("m3").mkdir(exist_ok=True)
     np.savez(job.path("m3", "refined.npz"), **refined_for(skeleton.load_target("mannequin26"), n))
     write_json(job.path("m3", "refined.json"), {"schema": "refined/1", "camera": {"f": 50., "cx": 24., "cy": 20.}})
-    group = layout.group_dir(tmp_path)
+    group = layout.group_dir(folder)
     group.mkdir()
     facts = tracks.Facts.empty(n, 1)
     facts.seen[:], facts.box[:], facts.foot[:] = True, (10, 5, 20, 35), (15, 35)
@@ -274,6 +275,12 @@ def test_a_program_that_a_step_waits_for_gets_longer_too(tmp_path, monkeypatch, 
     np.savez(group / "stage.npz", pos=np.full((n, 1, 2), 6.))
     np.savez(group / "camera.npz", S=np.tile(np.eye(3), (n, 1, 1)))
     write_json(group / "scene.json", {"stage": {"f": 50.}})
+    return job
+
+
+@SYSTEMS
+def test_a_program_that_a_step_waits_for_gets_longer_too(tmp_path, monkeypatch, name, times):
+    job = group_of_one(tmp_path)
     monkeypatch.setattr(paths, "system", lambda: name)
     monkeypatch.setattr(export, "find_blender", lambda _: "blender")
     monkeypatch.setattr(preview, "find_media_tool", lambda tool: tool)
@@ -300,6 +307,63 @@ def test_a_program_that_a_step_waits_for_gets_longer_too(tmp_path, monkeypatch, 
     # Each gives up before its step does. Otherwise nobody would learn which program was too slow.
     limits = {step: limit * times for step, limit in local.TIMEOUTS.items()}
     assert given.pop("stage") < limits["gstage"] and max(given.values()) < min(limits["finish"], limits["preview"])
+
+
+@pytest.mark.parametrize("script", ["bake_fbx", "stage"])
+def test_an_fbx_does_not_say_where_this_is_installed(tmp_path, monkeypatch, script):
+    """Blender writes the full path of the open .blend into every FBX. Here `bpy` is a stand-in that does the same."""
+    blend = str(tmp_path / "홍 길동" / "video to animation" / "mannequin.blend")
+    before = b"Kaydara ApplicationNativeFile S" + blend.encode() + b" GlobalSettings"
+    bpy, fbx = MagicMock(), tmp_path / "m5" / "motion.fbx"
+    bpy.data.filepath = blend
+    bpy.ops.export_scene.fbx = lambda filepath, **options: Path(filepath).write_bytes(before)
+    for name, module in (("bpy", bpy), ("bmesh", MagicMock()), ("mathutils", MagicMock())):
+        monkeypatch.setitem(sys.modules, name, module)
+    source = (paths.ROOT / "blender" / f"{script}.py").read_text(encoding="utf-8")
+    code = {}
+    exec(compile(source.removesuffix("\nmain()\n"), script, "exec"), code)          # its functions, and nothing runs yet
+    spec = {"fbx": str(fbx), "fbx_args": {}, "blend": blend, "fps": None, "frames": 3, "people": []}
+    if script == "bake_fbx":
+        code["export_fbx"](MagicMock(), spec)
+    else:
+        code.update(dict.fromkeys(("find_rig", "check_rest", "set_clock", "key_rig", "self_check"), MagicMock()),
+                    make_people=lambda rig, people: [(MagicMock(), MagicMock())])
+        code["bake"](spec, MagicMock())
+    # As many blanks as the path had bytes, which is more than it has letters. All else is as Blender wrote it.
+    assert fbx.read_bytes() == before.replace(blend.encode(), b" " * len(blend.encode()))
+
+
+def test_the_files_of_a_real_blender_do_not_say_it_either(tmp_path, monkeypatch):
+    try:
+        found = subprocess.run([export.find_blender(), "--version"], capture_output=True, timeout=60).stdout
+    except (export.BlenderError, OSError, subprocess.SubprocessError):
+        found = b""
+    if not found.startswith(b"Blender 5."):
+        pytest.skip("needs Blender 5.1")
+    home = tmp_path / "홍 길동" / "video to animation"
+    shutil.copytree(paths.ROOT / "blender", home / "blender")
+    for name in ("targets/mannequin26.json", "assets/mannequin/mannequin.blend"):
+        (home / name).parent.mkdir(parents=True)
+        shutil.copy(paths.ROOT / name, home / name)
+    monkeypatch.setattr(export, "TOOL_DIR", home)
+    monkeypatch.setattr(export, "BLENDER_DIR", home / "blender")
+
+    class Baked(Exception):
+        """Everyone is in one file and it was read back. The pictures come next, and they are not looked at here."""
+
+    def progress(*args, step, **details):
+        if step == "stage_preview":
+            raise Baked
+    files = export.bake(group_of_one(tmp_path))["files"]                    # reads both files back and checks them
+    with pytest.raises(Baked):
+        people.stage_step({"folder": str(tmp_path), "selection": {"done": [0]}}, progress)
+    for fbx in (files["root"], files["inplace"], tmp_path / "stage.fbx"):
+        data = fbx.read_bytes()
+        value = data.partition(b"ApplicationNativeFileS\x07\0\0\0KStringS\0\0\0\0S\0\0\0\0S")[2]
+        size = int.from_bytes(value[:4], "little")
+        assert size and value[4:4 + size] == b" " * size
+        for secret in ("홍 길동", "video to animation", tmp_path.name, "mannequin.blend"):
+            assert secret.encode() not in data
 
 
 @pytest.mark.parametrize("expanded,picked,tracked,expected", [

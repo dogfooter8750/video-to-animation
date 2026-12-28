@@ -146,6 +146,10 @@ def export_fbx(rig, spec):
             args[k] = float(args[k])
     Path(spec["fbx"]).parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.fbx(filepath=str(spec["fbx"]), use_selection=True, object_types={"ARMATURE", "MESH"}, **args)
+    # Blender 는 열어 둔 .blend 의 전체 경로를 FBX 에 적는다(`ApplicationNativeFile`). 파일을 받는 사람에게 설치 폴더와
+    # 사용자 이름이 보이지 않게 빈칸으로 덮는다. 바이트 수가 같아 파일 안의 자리표는 그대로다.
+    fbx, path = Path(spec["fbx"]), bpy.data.filepath.encode("utf-8")
+    fbx.write_bytes(fbx.read_bytes().replace(path, b" " * len(path)))
 
 
 def bake_one(path):

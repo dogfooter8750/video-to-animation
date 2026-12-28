@@ -195,7 +195,10 @@ def bake(spec, arrays):
             args[k] = float(args[k])
     Path(spec["fbx"]).parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.fbx(filepath=str(spec["fbx"]), use_selection=True, object_types={"ARMATURE", "MESH"}, **args)
-    fbx = Path(spec["fbx"])
+    # Blender writes the full path of the open .blend into the FBX (`ApplicationNativeFile`). Blanks take its place, so that
+    # nobody who gets the file sees the folder or the name of the user. As many bytes as before keep every offset.
+    fbx, path = Path(spec["fbx"]), bpy.data.filepath.encode("utf-8")
+    fbx.write_bytes(fbx.read_bytes().replace(path, b" " * len(path)))
     return {"mode": "bake", "fbx": str(fbx), "bytes": fbx.stat().st_size, "people": len(people), "frames": spec["frames"],
             "fcurves": curves, "rest_err_m": rest_err, "fk_check_err_m": fk_err, "seconds": time.perf_counter() - t0}
 
