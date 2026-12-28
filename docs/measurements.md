@@ -25,6 +25,10 @@ On one Windows PC, processing the same pose estimates with 1, 2, 4, 8 or 12 CPU 
 
 On a GTX 1660 SUPER (6 GiB) under Windows, on a PC shared with other work, one person in a 4 to 10 second clip (101 to 378 frames) took 8 to 33 minutes. The time follows the number of frames more than the seconds. When the person is lost in some frames or may have been swapped with someone else, the clip is tracked once more in the opposite direction as a check, which takes longer. The 33 minutes were for 6.3 seconds at 60 frames per second (378 frames), and 19 of them went into tracking it both ways.
 
+## On a Mac
+
+On a MacBook Pro with an M3 Pro (18-core GPU, 36 GB of memory) and macOS 27.2.1, shared with other work, a 2 second range at 60 fps (120 frames) with one person took about 6 minutes, and a 0.5 second range (15 frames) with two people about 3 minutes. Blender was 5.2.2.
+
 ## Three people
 
 A 120 frame (4 s) 1280 × 720, 30 fps clip on the same GTX 1660 SUPER: about 20 minutes for three people (3.5 min to find and number them, 5.3 to 5.4 min per person, about 12 s to assemble the stage). One person from the same clip took 5.8 minutes. Intermediate files added at most about 47 MiB of disk and the finished job folder was about 25 MiB. The hidden frames were 53 for one person and 65 for another; no span looked swapped, and overlaps were only marked for review (4 spans).

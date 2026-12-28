@@ -8,8 +8,8 @@
 ## 폴더와 저장 공간
 
 - `setup`은 해시가 고정된 `env/` 목록으로 화면(Python 3.12), 인물 추적과 자세 추정(각 Python 3.11)을 분리해 설치합니다. `uv pip check`와 패키지 불러오기 검사까지 합니다. 모델은 별도입니다. `setup --dry-run`은 필요한 공간만 보여 줍니다.
-- 데이터 폴더는 Windows의 `%LOCALAPPDATA%\video-to-animation`, Linux의 `$XDG_DATA_HOME/video-to-animation` 또는 `~/.local/share/video-to-animation`입니다. 다른 드라이브를 쓰려면 설치 전부터 `VTA_HOME`을 소스 폴더 밖의 전용 절대 경로로 지정하고 매번 같은 값을 쓰세요.
-- 설치에 필요한 여유 공간(Windows 14 GiB, Linux 21 GiB, 화면만 설치하면 2 GiB)은 패키지와 임시 캐시까지 고려한 추정치입니다. `VTA_JOBS_DIR`로 작업 폴더를 옮길 수 있습니다.
+- 데이터 폴더는 Windows의 `%LOCALAPPDATA%\video-to-animation`, Linux와 macOS의 `$XDG_DATA_HOME/video-to-animation` 또는 `~/.local/share/video-to-animation`입니다. 다른 드라이브를 쓰려면 설치 전부터 `VTA_HOME`을 소스 폴더 밖의 전용 절대 경로로 지정하고 매번 같은 값을 쓰세요.
+- 설치에 필요한 여유 공간(Windows 14 GiB, Linux 21 GiB, macOS 5 GiB, 화면만 설치하면 2 GiB)은 패키지와 임시 캐시까지 고려한 추정치입니다. `VTA_JOBS_DIR`로 작업 폴더를 옮길 수 있습니다.
 - 실행 파일을 찾지 못하면 `config.example.json`을 데이터 폴더의 `config.json`으로 복사하고 도구의 절대 경로를 적습니다.
 - Ubuntu 24.04에서는 MediaPipe가 `libgles2`(`libGLESv2.so.2`)와 EGL을 쓰고, Blender의 Workbench 렌더링에는 OpenGL이 필요합니다. 화면 없는 환경에서는 소프트웨어 렌더링으로 훨씬 느려질 수 있습니다. WSL2에서는 가상 디스크와 그 파일이 있는 Windows 드라이브의 여유 공간을 모두 확인하세요.
 
@@ -19,7 +19,7 @@
 
 - `models`는 [목록](../models/manifest.json)의 크기와 SHA-256, 소스 버전과 파일을 확인해 빠지거나 손상된 것만 받고, 검증한 MHR 파일에서 쉼 자세를 이 PC에서 계산합니다.
 - `models --check-access`는 고정된 체크포인트를 받을 권한이 있는지 확인합니다. `models --public-only`는 SAM 2와 MediaPipe만 준비합니다. `models --offline`은 네트워크 없이 파일을 검사합니다.
-- `doctor`는 그래픽 카드와 드라이버, 그래픽 메모리, RAM, 디스크, 모델, 각 환경과 CUDA 연산, FFmpeg, Blender의 FBX 읽기와 렌더링을 검사합니다. `doctor --quick`은 환경별 연산과 렌더링을 건너뜁니다. `--json`과 `--frames 90`도 쓸 수 있습니다. 준비가 모자라면 종료 코드는 2입니다.
+- `doctor`는 그래픽 카드와 드라이버, 그래픽 메모리, RAM, 디스크, 모델, 각 환경과 CUDA 연산, FFmpeg, Blender의 FBX 읽기와 렌더링을 검사합니다. Mac에서는 드라이버, 그래픽 메모리, CUDA 대신 칩, macOS 버전, 작은 GPU 연산을 검사합니다. `doctor --quick`은 환경별 연산과 렌더링을 건너뜁니다. `--json`과 `--frames 90`도 쓸 수 있습니다. 준비가 모자라면 종료 코드는 2입니다.
 - 화면은 켜질 때 PC 상태를 읽으므로, 무언가를 설치했다면 프로그램을 다시 켜세요.
 
 ## GPU 변환
@@ -27,6 +27,8 @@
 인물 추적(SAM 2)과 자세 추정(SAM 3D Body)은 별도 프로세스로 차례로 돌고, 각 단계가 끝나면 그 프로세스를 끝냅니다. 여유 그래픽 메모리는 4,096 MiB 이상을 권장합니다. 그보다 적어도 시작할 수 있지만 느려지거나 메모리 부족으로 멈출 수 있고, 화면이 그렇게 알리며 **2초 시험 변환**을 할 수 있습니다. 예전 `--experimental-gpu` 옵션도 그대로 받아 줍니다.
 
 추적은 FP32로 계산합니다. 자세 모델에서는 원래 값이 정확히 복원되는 가중치만 16비트로 보관합니다. 네이티브 BF16을 지원하면 일부 선형층에서 입력을 반올림한 값과 남은 차이를 각각 BF16으로 곱해 FP32로 더하고, 지원하지 않으면 FP32로 계산합니다.
+
+Mac에서는 두 모델이 GPU에서 FP32로 계산하고, FP64가 필요한 MHR 몸 모델은 CPU에서 돕니다. GPU가 Mac의 메모리를 함께 쓰므로 큰 프로그램은 먼저 닫으세요. FFmpeg가 영상을 조금 다르게 읽고 쓰기 때문에 Windows PC의 결과와 똑같지는 않습니다. 시험에서는 관절 대부분이 2 cm 안에서 같았지만, 알아보기 어려운 팔다리는 몇 장에서 최대 19 cm까지 달랐습니다.
 
 ## 영상 준비
 

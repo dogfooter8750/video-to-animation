@@ -33,13 +33,14 @@
 
 ## 필요한 것
 
-- CUDA 연산 능력 7.5 이상의 NVIDIA 그래픽 카드와 580 이상의 드라이버. 그래픽 메모리는 6 GB 이상을 권장합니다.
+- Windows와 Linux: CUDA 연산 능력 7.5 이상의 NVIDIA 그래픽 카드와 580 이상의 드라이버. 그래픽 메모리는 6 GB 이상을 권장합니다.
+- Mac: 애플 칩(M1 이상)과 macOS 15 이상. 인텔 Mac은 지원하지 않습니다.
 - RAM 16 GB 이상.
-- 여유 저장 공간: 설치에 Windows 약 14 GiB 또는 Linux 약 21 GiB, 모델과 소스에 약 3.8 GiB, 600장 작업에 약 16 GiB와 임시 공간.
+- 여유 저장 공간: 설치에 Windows 약 14 GiB, Linux 약 21 GiB, Mac 약 5 GiB, 모델과 소스에 약 3.8 GiB, 600장 작업에 약 16 GiB와 임시 공간.
 - 본인 Hugging Face 계정으로 승인받은 [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) 접근 권한. 먼저 [모델 이용 조건](THIRD_PARTY_NOTICES.md)을 읽어 주세요.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), [libx264를 포함한 FFmpeg와 ffprobe](https://ffmpeg.org/download.html), [Blender 5.1](https://download.blender.org/release/Blender5.1/).
 
-GTX 1660 SUPER를 단 Windows 11 x64와 WSL2의 Ubuntu 24.04, NVIDIA L4를 단 Linux 컨테이너에서 시험했습니다. RTX 카드를 단 Windows와 별도 Linux 데스크톱 PC는 시험하지 않았습니다. 이전 빌드에서는 PyTorch의 그래픽 메모리를 4 GiB로 제한한 NVIDIA A10에서도 GPU 단계 두 개가 끝까지 돌았습니다.
+GTX 1660 SUPER를 단 Windows 11 x64와 WSL2의 Ubuntu 24.04, NVIDIA L4를 단 Linux 컨테이너에서 시험했습니다. RTX 카드를 단 Windows와 별도 Linux 데스크톱 PC는 시험하지 않았습니다. 이전 빌드에서는 PyTorch의 그래픽 메모리를 4 GiB로 제한한 NVIDIA A10에서도 GPU 단계 두 개가 끝까지 돌았습니다. M3 Pro(18코어 GPU, 메모리 36 GB) MacBook Pro와 macOS 27.2.1에서도 시험했습니다. 이때 Blender 단계는 5.1이 아니라 5.2.2로 돌렸습니다. 다른 칩이나 메모리가 더 적은 Mac은 시험하지 않았습니다.
 
 ## 받기
 
@@ -64,7 +65,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 doctor
 powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 start
 ```
 
-### Linux 또는 WSL2
+### Linux, WSL2, macOS
 
 ```sh
 sh run.sh setup
@@ -73,6 +74,8 @@ sh run.sh models
 sh run.sh doctor
 sh run.sh start
 ```
+
+Mac에서는 `brew install uv ffmpeg`로 두 도구를 설치합니다. Blender는 [blender-5.1.2-macos-arm64.dmg](https://download.blender.org/release/Blender5.1/blender-5.1.2-macos-arm64.dmg)를 받아 응용 프로그램 폴더로 옮기세요. Homebrew에는 더 새로운 버전만 있고, 이 도구는 5.1만 받습니다.
 
 브라우저가 자동으로 열립니다. 끝낼 때는 터미널에서 Ctrl+C를 누릅니다.
 
@@ -96,7 +99,7 @@ sh run.sh start
 - 빠르게 돌거나, 장면이 바뀌거나, 사람끼리 지나갈 때 따라가던 사람을 놓칠 수 있습니다.
 - 가려진 팔다리와 화면 밖의 발은 추정합니다. 구르기, 거꾸로 도는 동작, 빠른 손목 움직임은 잘못 읽을 수 있습니다.
 - 옷이 비슷한 여러 사람은 번호가 바뀔 수 있습니다. 표시된 구간을 확인해 주세요.
-- 시간이 걸립니다. GTX 1660 SUPER(6 GiB) · Windows에서, 이 PC를 다른 작업과 나눠 쓰며 한 사람 4~10초 구간에 8~33분, 다섯 명 7.5초에 계산만 약 60분이 걸렸습니다.
+- 시간이 걸립니다. GTX 1660 SUPER(6 GiB) · Windows에서, 이 PC를 다른 작업과 나눠 쓰며 한 사람 4~10초 구간에 8~33분, 다섯 명 7.5초에 계산만 약 60분이 걸렸습니다. M3 Pro에서도 다른 작업과 나눠 쓰며 한 사람 2초 구간(60fps)에 약 6분이 걸렸습니다.
 
 [실측 시간](docs/measurements.ko.md)을 참고하세요.
 

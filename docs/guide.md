@@ -8,8 +8,8 @@
 ## Folders and disk
 
 - `setup` installs three separate environments from hash-pinned lists under `env/`: the screen (Python 3.12), person tracking and pose estimation (Python 3.11 each). It runs `uv pip check` and imports the packages. Models are separate. `setup --dry-run` only shows the space it expects to use.
-- The data folder is `%LOCALAPPDATA%\video-to-animation` on Windows and `$XDG_DATA_HOME/video-to-animation` or `~/.local/share/video-to-animation` on Linux. To use another drive, set `VTA_HOME` to a dedicated absolute path outside the source folder before setup, and use the same value every time.
-- The free space figures (14 GiB on Windows, 21 GiB on Linux, 2 GiB for the screen only) are estimates that include packages and temporary caches. `VTA_JOBS_DIR` moves the job folder.
+- The data folder is `%LOCALAPPDATA%\video-to-animation` on Windows and `$XDG_DATA_HOME/video-to-animation` or `~/.local/share/video-to-animation` on Linux and macOS. To use another drive, set `VTA_HOME` to a dedicated absolute path outside the source folder before setup, and use the same value every time.
+- The free space figures (14 GiB on Windows, 21 GiB on Linux, 5 GiB on macOS, 2 GiB for the screen only) are estimates that include packages and temporary caches. `VTA_JOBS_DIR` moves the job folder.
 - If a tool is not found, copy `config.example.json` to `config.json` in the data folder and give its absolute path.
 - On Ubuntu 24.04, MediaPipe needs `libgles2` (`libGLESv2.so.2`) and EGL, and Blender's Workbench render needs OpenGL. Without a display, software rendering can be much slower. Under WSL2, check both the virtual disk and the Windows drive that holds it.
 
@@ -19,7 +19,7 @@ Request access on the [SAM 3D Body model page](https://huggingface.co/facebook/s
 
 - `models` checks the size, SHA-256, source revision and files in the [manifest](../models/manifest.json), downloads only what is missing or damaged, and computes the rest pose locally from the checked MHR file.
 - `models --check-access` confirms that your account may download the pinned checkpoint. `models --public-only` prepares SAM 2 and MediaPipe only. `models --offline` checks files without the network.
-- `doctor` checks the GPU and driver, GPU memory, RAM, disk, models, each environment with CUDA, FFmpeg, and Blender reading and rendering FBX. `doctor --quick` skips the per-environment computation and rendering. `--json` and `--frames 90` are available. The exit code is 2 when something is missing.
+- `doctor` checks the GPU and driver, GPU memory, RAM, disk, models, each environment with CUDA, FFmpeg, and Blender reading and rendering FBX. On a Mac it checks the chip, the macOS version and a small computation on the GPU instead of the driver, GPU memory and CUDA. `doctor --quick` skips the per-environment computation and rendering. `--json` and `--frames 90` are available. The exit code is 2 when something is missing.
 - The screen reads the PC status when it starts, so restart the app after installing something.
 
 ## GPU conversion
@@ -27,6 +27,8 @@ Request access on the [SAM 3D Body model page](https://huggingface.co/facebook/s
 Tracking (SAM 2) and pose estimation (SAM 3D Body) run one after the other in separate processes, and each process ends after its step. 4,096 MiB of free GPU memory is recommended. You can start with less, but conversion may slow down or run out of memory; the screen says so and offers **Test 2 seconds**. The older `--experimental-gpu` option is still accepted.
 
 Tracking computes in FP32. In the pose model only weights that can be restored exactly are stored in 16 bits. With native BF16, some linear layers multiply the rounded input and the remainder separately in BF16 and add them in FP32; without it they compute in FP32.
+
+On a Mac both models compute in FP32 on the GPU, and the MHR body model runs on the CPU because it needs FP64. The GPU shares the Mac's memory, so close other large apps first. The result is not identical to that of a Windows PC, because FFmpeg reads and writes the video a little differently there. In our test most joints were within 2 cm, but a limb that was hard to read differed by up to 19 cm for a few frames.
 
 ## Preparing the video
 
