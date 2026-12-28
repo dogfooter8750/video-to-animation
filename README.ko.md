@@ -37,7 +37,7 @@
 - RAM 16 GB 이상.
 - 여유 저장 공간: 설치에 Windows 약 14 GiB 또는 Linux 약 21 GiB, 모델과 소스에 약 3.8 GiB, 600장 작업에 약 16 GiB와 임시 공간.
 - 본인 Hugging Face 계정으로 승인받은 [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) 접근 권한. 먼저 [모델 이용 조건](THIRD_PARTY_NOTICES.md)을 읽어 주세요.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), [libx264를 포함한 FFmpeg와 ffprobe](https://ffmpeg.org/download.html), [Blender 5.1](https://www.blender.org/download/).
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), [libx264를 포함한 FFmpeg와 ffprobe](https://ffmpeg.org/download.html), [Blender 5.1](https://download.blender.org/release/Blender5.1/).
 
 GTX 1660 SUPER를 단 Windows 11 x64와 WSL2의 Ubuntu 24.04, NVIDIA L4를 단 Linux 컨테이너에서 시험했습니다. RTX 카드를 단 Windows와 별도 Linux 데스크톱 PC는 시험하지 않았습니다. 이전 빌드에서는 PyTorch의 그래픽 메모리를 4 GiB로 제한한 NVIDIA A10에서도 GPU 단계 두 개가 끝까지 돌았습니다.
 

@@ -37,7 +37,7 @@ The source footage comes from Mixkit.
 - 16 GB of RAM or more.
 - Free disk space: about 14 GiB on Windows or 21 GiB on Linux for setup, 3.8 GiB for models and sources, and about 16 GiB for a 600-frame job plus temporary space.
 - Approved access to [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) with your own Hugging Face account. Read the [model terms](THIRD_PARTY_NOTICES.md) first.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), [FFmpeg with libx264 and ffprobe](https://ffmpeg.org/download.html) and [Blender 5.1](https://www.blender.org/download/).
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), [FFmpeg with libx264 and ffprobe](https://ffmpeg.org/download.html) and [Blender 5.1](https://download.blender.org/release/Blender5.1/).
 
 Tested on Windows 11 x64 and on Ubuntu 24.04 under WSL2 with a GTX 1660 SUPER, and in a Linux container with an NVIDIA L4. Windows with an RTX card and a separate Linux desktop are untested. In an earlier build, both GPU steps also finished on an NVIDIA A10 with PyTorch limited to 4 GiB of GPU memory.
 
