@@ -5,6 +5,7 @@
 """No network or GPU required. Exercise the worker boundaries and resumption checks."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -338,7 +339,8 @@ def test_the_files_of_a_real_blender_do_not_say_it_either(tmp_path, monkeypatch)
         found = subprocess.run([export.find_blender(), "--version"], capture_output=True, timeout=60).stdout
     except (export.BlenderError, OSError, subprocess.SubprocessError):
         found = b""
-    if not found.startswith(b"Blender 5."):
+    version = re.match(rb"Blender (\d+)\.(\d+)", found)
+    if not version or tuple(map(int, version.groups())) < (5, 1):
         pytest.skip("needs Blender 5.1 or later")
     home = tmp_path / "홍 길동" / "video to animation"
     shutil.copytree(paths.ROOT / "blender", home / "blender")
@@ -402,7 +404,7 @@ def test_windows_finds_every_blender_from_5_1_on(tmp_path, monkeypatch):
     (tmp_path / "Blender Foundation" / "Blender 5.4").mkdir()                   # what is left of one that was removed
     with pytest.raises(FileNotFoundError):
         tool_paths.find_media_tool("blender")
-    for name in ("Blender 5.10", "Blender 5.2", "Blender 5.1"):                 # the oldest of them, whatever comes later
+    for name in ("Blender 6.0", "Blender 5.10", "Blender 5.2", "Blender 5.1"):  # the oldest of them, whatever comes later
         exe = install(name)
         assert tool_paths.find_media_tool("blender") == exe
 

@@ -163,7 +163,7 @@
   "tests/test_ik.py": "07be7154788c8f28c884e199c9b1e62b4c1d9cc7248e29f2fe5ec71bcda8c0c4",
   "tests/test_io.py": "6feaee356ce18a3c855ecfb59cfdc795541ccac307861cbfb158b2f58057997a",
   "tests/test_launcher.py": "5e245dcb5557f62beaf82a85c16cb9d9939eafe6f17ab1edc7fd2511edfc5b16",
-  "tests/test_local.py": "fd1a9d320ddfa639f431a3be8c61957aee2aa9359bd3d38b8aaa7d9cf258f9e7",
+  "tests/test_local.py": "7e2878536a8323ddd10ebb2ef8345b0edfb9384069923c86f6f6ed2fb06d68b6",
   "tests/test_loss.py": "f355eb6879141f216fe6a9217cb29968753cd118c2662b1a198f1b37fae761a0",
   "tests/test_mac.py": "b40bbdd56158eb21e9e883b184aeea2632f13591708bf0af93f4b7bc8df10101",
   "tests/test_model_setup.py": "968c08983b68dddc1c30d4b3635e14c559085bfc29b5222c03261cf53378f5d2",
