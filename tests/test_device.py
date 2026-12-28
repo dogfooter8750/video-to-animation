@@ -8,10 +8,14 @@ import sys
 import threading
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
-from motion.backends import body, compat, device, people, tracking, worker
+from motion.backends import body, compat, device, people, sam2_frames, tracking, worker
+from motion.group import layout
+from motion.io import write_json
 from motion.jobs import Job
+from test_glance import no_model  # noqa: F401  (a fixture)
 
 MIB = 2 ** 20
 STAGES = {"track": (tracking, "run"), "body": (body, "run"), "gtrack": (people, "track")}
@@ -164,6 +168,23 @@ def test_too_little_memory_is_told_apart_from_other_errors(monkeypatch, work, sy
         work("body", torch, compute, report)
     assert report.get("error") == ("memory" if memory else None)
     assert report["allocated_mib"] and report["reserved_mib"] and "compute_s" not in report
+
+
+@pytest.mark.parametrize("name,frames,moved", [("cuda", 400, False), ("cuda", 401, True), ("mps", 401, False)])
+def test_only_an_nvidia_card_moves_what_it_remembers_of_many_people(
+        tmp_path, monkeypatch, no_model, name, frames, moved):  # noqa: F811
+    built, torch = no_model
+    built.append(None)
+
+    def init_state(predictor, folder, **options):
+        raise KeyError(options["offload_state_to_cpu"])
+    monkeypatch.setattr(sam2_frames, "init_state", init_state)
+    monkeypatch.setattr(people.video, "frames", lambda *a: (np.zeros((12, 16, 3), np.uint8) for _ in range(frames)))
+    write_json(tmp_path / "clip.json", {"width": 16, "height": 12, "frames": frames, "rate": "30", "sha256": "0" * 64})
+    write_json(layout.group_dir(tmp_path) / "prompts.json", {"frame": 0, "people": [{}] * 3})
+    with pytest.raises(KeyError) as asked:
+        people.track({"folder": str(tmp_path), "control": str(tmp_path)}, None, torch, "fp32", name)
+    assert asked.value.args == (moved,)
 
 
 def test_a_cuda_call_of_the_body_model_goes_to_the_device_in_use():

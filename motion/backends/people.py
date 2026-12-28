@@ -157,7 +157,9 @@ def track(request, progress, torch, dtype, device):
                 raise ValueError("decode")
             data.tofile(folder / f"{i:05d}.jpg")
         with torch.inference_mode(), torch.autocast(device, dtype=dtype, enabled=dtype != torch.float32):
-            state = sam2_frames.init_state(predictor, folder, offload_state_to_cpu=n * count > OFFLOAD_ABOVE)
+            # Not on a Mac: it has one memory for both, and SAM 2 does not wait for a copy that Metal has yet to make.
+            state = sam2_frames.init_state(predictor, folder,
+                                           offload_state_to_cpu=device == "cuda" and n * count > OFFLOAD_ABOVE)
             try:
                 picker = None
                 for k, row in enumerate(people, start=1):
