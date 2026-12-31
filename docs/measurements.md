@@ -50,7 +50,7 @@ On the same PC, reading the expression took 0.07 seconds per frame. That is abou
 
 ## On a Mac
 
-On a MacBook Pro with an M3 Pro (18-core GPU, 36 GB of memory) and macOS 27.2.1, also with other tasks running, a 2 second range at 60 fps (120 frames) with one person took about 6 minutes, and a 0.5 second range (15 frames) with two people about 3 minutes. Blender was 5.2.2.
+On a MacBook Pro with an M3 Pro (18-core GPU, 36 GB of memory) and macOS 27.2.1, also with other tasks running, a 2 second range at 60 fps (120 frames) with one person took about 6 minutes, and a 0.5 second range (15 frames) with two people about 3 minutes. With fingers and face, a 2 second range at 24 fps (48 frames) with one person took about 5 minutes. Blender was 5.2.2.
 
 ## Three people
 

@@ -48,7 +48,7 @@
 - 본인 Hugging Face 계정으로 승인받은 [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) 접근 권한. 먼저 [모델 이용 조건](THIRD_PARTY_NOTICES.md)을 읽어 주세요.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), [libx264를 포함한 FFmpeg와 ffprobe](https://ffmpeg.org/download.html), [Blender 5.1 이상](https://www.blender.org/download/). Mac에서는 [Homebrew](https://brew.sh/ko/)의 `brew install uv ffmpeg`로 앞의 두 가지를 설치할 수 있습니다. Blender는 응용 프로그램 폴더에 넣은 뒤 한 번 열었다가 닫으세요. 인터넷에서 받은 앱은 처음 열 때 macOS가 열어도 되는지 묻습니다.
 
-Windows 11 x64와 WSL2(Ubuntu 24.04)는 GTX 1660 SUPER가 달린 PC에서 시험했고, Linux 컨테이너는 NVIDIA L4가 달린 환경에서 시험했습니다. RTX 카드가 달린 Windows와 별도의 Linux 데스크톱 PC에서는 시험하지 않았습니다. 이전 빌드에서는 PyTorch의 그래픽 메모리를 4 GiB로 제한한 NVIDIA A10에서도 GPU 작업 두 단계가 끝까지 돌아갔습니다. Mac은 M3 Pro(18코어 GPU, 메모리 36 GB) MacBook Pro와 macOS 27.2.1에서 시험했습니다. 다른 칩이 달렸거나 메모리가 더 적은 Mac에서는 시험하지 않았습니다. Windows에서 Blender 5.1.1, 5.2.6, 5.3.1로 만든 FBX는 애니메이션 결과가 서로 같았습니다. Mac에서는 Blender 5.2.2를 썼습니다. 손가락과 표정은 Windows에서만 시험했습니다.
+Windows 11 x64와 WSL2(Ubuntu 24.04)는 GTX 1660 SUPER가 달린 PC에서 시험했고, Linux 컨테이너는 NVIDIA L4가 달린 환경에서 시험했습니다. RTX 카드가 달린 Windows와 별도의 Linux 데스크톱 PC에서는 시험하지 않았습니다. 이전 빌드에서는 PyTorch의 그래픽 메모리를 4 GiB로 제한한 NVIDIA A10에서도 GPU 작업 두 단계가 끝까지 돌아갔습니다. Mac은 M3 Pro(18코어 GPU, 메모리 36 GB) MacBook Pro와 macOS 27.2.1에서 시험했습니다. 다른 칩이 달렸거나 메모리가 더 적은 Mac에서는 시험하지 않았습니다. Windows에서 Blender 5.1.1, 5.2.6, 5.3.1로 만든 FBX는 애니메이션 결과가 서로 같았습니다. Mac에서는 Blender 5.2.2를 썼습니다. 손가락과 표정은 Windows와 이 Mac에서 시험했습니다.
 
 ## 받기
 

@@ -48,7 +48,7 @@
 - ご自身のHugging Faceアカウントでアクセス承認を受けた[SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3)の利用権限。事前に[モデルの利用条件](THIRD_PARTY_NOTICES.md)をお読みください。
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)、[libx264を含むFFmpegとffprobe](https://ffmpeg.org/download.html)、[Blender 5.1以降](https://www.blender.org/download/)。Macでは[Homebrew](https://brew.sh/ja/)を使って`brew install uv ffmpeg`を実行すると最初の2つをインストールできます。Blenderは「アプリケーション」フォルダーに入れたあと、一度起動して閉じてください。インターネットからダウンロードしたアプリを初めて開く際、macOSの確認ダイアログが表示されるためです。
 
-Windows 11 x64とWSL2（Ubuntu 24.04）はGTX 1660 SUPER搭載PCで、LinuxコンテナはNVIDIA L4環境で動作確認を行いました。RTXシリーズ搭載のWindowsや、単体のLinuxデスクトップPCでは未検証です。以前のビルドでは、PyTorchのGPUメモリ上限を4 GiBに制限したNVIDIA A10環境でも2段階のGPU処理を最後まで完了できました。MacはM3 Pro（18コアGPU、メモリ36 GB）搭載のMacBook Pro、macOS 27.2.1で検証しています。他のチップやメモリが少ないMacでは確認していません。Windows環境においてBlender 5.1.1、5.2.6、5.3.1で書き出したFBXのアニメーション結果はすべて同一でした。Mac環境ではBlender 5.2.2を使用しています。指と表情の抽出は、Windowsでのみ動作を確認しています。
+Windows 11 x64とWSL2（Ubuntu 24.04）はGTX 1660 SUPER搭載PCで、LinuxコンテナはNVIDIA L4環境で動作確認を行いました。RTXシリーズ搭載のWindowsや、単体のLinuxデスクトップPCでは未検証です。以前のビルドでは、PyTorchのGPUメモリ上限を4 GiBに制限したNVIDIA A10環境でも2段階のGPU処理を最後まで完了できました。MacはM3 Pro（18コアGPU、メモリ36 GB）搭載のMacBook Pro、macOS 27.2.1で検証しています。他のチップやメモリが少ないMacでは確認していません。Windows環境においてBlender 5.1.1、5.2.6、5.3.1で書き出したFBXのアニメーション結果はすべて同一でした。Mac環境ではBlender 5.2.2を使用しています。指と表情の抽出は、WindowsとこのMacで動作を確認しています。
 
 ## ダウンロード
 

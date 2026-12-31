@@ -48,7 +48,7 @@
 - 以個人 Hugging Face 帳號取得授權的 [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) 存取權限。請先閱讀[模型使用條款](THIRD_PARTY_NOTICES.md)。
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)、[含 libx264 的 FFmpeg 與 ffprobe](https://ffmpeg.org/download.html)、[Blender 5.1 以上](https://www.blender.org/download/)。在 Mac 上可透過 [Homebrew](https://brew.sh/zh-tw/) 執行 `brew install uv ffmpeg` 安裝前兩項。請將 Blender 放入「應用程式」資料夾後開啟一次再關閉；從網路下載的應用程式首次開啟時，macOS 會詢問是否允許執行。
 
-Windows 11 x64 與 WSL2（Ubuntu 24.04）已在配備 GTX 1660 SUPER 的電腦上測試，Linux 容器已在配備 NVIDIA L4 的環境測試。尚未在配備 RTX 顯示卡的 Windows 或獨立的 Linux 桌上型電腦上測試。在先前的建置版本中，將 PyTorch 的顯示記憶體限制為 4 GiB 時，在 NVIDIA A10 上也能跑完兩個階段的 GPU 運算。Mac 已在配備 M3 Pro（18 核心 GPU、36 GB 記憶體）與 macOS 27.2.1 的 MacBook Pro 上測試，尚未測試其他晶片或記憶體較小的 Mac。在 Windows 上，以 Blender 5.1.1、5.2.6、5.3.1 產出的 FBX 動畫結果完全一致；Mac 測試則使用 Blender 5.2.2。手指與表情功能目前僅在 Windows 上測試過。
+Windows 11 x64 與 WSL2（Ubuntu 24.04）已在配備 GTX 1660 SUPER 的電腦上測試，Linux 容器已在配備 NVIDIA L4 的環境測試。尚未在配備 RTX 顯示卡的 Windows 或獨立的 Linux 桌上型電腦上測試。在先前的建置版本中，將 PyTorch 的顯示記憶體限制為 4 GiB 時，在 NVIDIA A10 上也能跑完兩個階段的 GPU 運算。Mac 已在配備 M3 Pro（18 核心 GPU、36 GB 記憶體）與 macOS 27.2.1 的 MacBook Pro 上測試，尚未測試其他晶片或記憶體較小的 Mac。在 Windows 上，以 Blender 5.1.1、5.2.6、5.3.1 產出的 FBX 動畫結果完全一致；Mac 測試則使用 Blender 5.2.2。手指與表情功能已在 Windows 與這台 Mac 上測試。
 
 ## 下載
 
