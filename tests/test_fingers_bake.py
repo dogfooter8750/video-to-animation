@@ -282,16 +282,17 @@ def test_an_elbow_makes_half_of_the_bend_and_half_of_the_twist():
     assert same_turns(got[:, 32], np.tile([1., 0, 0, 0], (n, 1)))                # the other arm did nothing
 
 
-def test_the_sleeves_bend_with_the_upper_arm_and_take_a_part_of_its_twist():
+def test_the_sleeves_hang_from_the_upper_arm_and_undo_a_part_of_its_twist():
+    """Unity leaves them still in a Humanoid rig. Hanging from the shoulder they stayed in the T-pose then, and the arm looked bent."""
     n, x, y = 25, np.array([1., 0, 0]), np.array([0., 1, 0])
     bend, twist = np.linspace(0, 1.4, n), np.linspace(-2.2, 2.2, n)              # 126 degrees to each side
     q = np.tile([1., 0, 0, 0], (n, 26, 1))
-    q[:, BODY.i("LeftArm")] = R.quat_mul(R.quat_from_axis_angle(x, bend), R.quat_from_axis_angle(y, twist))
+    q[:, BODY.i("LeftArm")] = arm = R.quat_mul(R.quat_from_axis_angle(x, bend), R.quat_from_axis_angle(y, twist))
     whole, got = export.add_followers(BODY, q, np.tile([1., 0, 0, 0], (n, 5, 1)))
-    assert [whole.bones[whole.parent[whole.i(b)]] for b in FOLLOWERS[SLEEVES]] == ["LeftShoulder"] * 2 + ["RightShoulder"] * 2
+    assert [whole.bones[whole.parent[whole.i(b)]] for b in FOLLOWERS[SLEEVES]] == ["LeftArm"] * 2 + ["RightArm"] * 2
     for k in (1, 2):
         want = R.quat_mul(R.quat_from_axis_angle(x, bend), R.quat_from_axis_angle(y, twist * k / 3))
-        assert same_turns(got[:, whole.i(f"LeftSleeve{k}")], want)
+        assert same_turns(R.quat_mul(arm, got[:, whole.i(f"LeftSleeve{k}")]), want)
         assert same_turns(got[:, whole.i(f"RightSleeve{k}")], np.tile([1., 0, 0, 0], (n, 1)))
     # They turn about the joint of the upper arm. Anywhere else the sleeve would break off when the arm is lifted.
     for side in ("Left", "Right"):

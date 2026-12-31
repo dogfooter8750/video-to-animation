@@ -44,7 +44,7 @@ TOOL_DIR = Path(__file__).resolve().parents[2]
 BLENDER_DIR = TOOL_DIR / "blender"
 
 
-BAKE_VERSION = 5  # 묶은 머리의 뼈와 그림이 FBX 에 든다. 앞 판이 구운 파일을 이어서 하는 작업이 다시 내주지 않게
+BAKE_VERSION = 6  # 소매의 뼈가 위팔에 달린다. 앞 판이 구운 파일을 이어서 하는 작업이 다시 내주지 않게
 
 #: 6.3절: 방위 정규화에 쓰는 처음 구간 · 제자리 경로 평활
 HEADING_WINDOW_S = 0.2
@@ -323,10 +323,11 @@ def half_turn(q):
 
 
 def part_twist(q, share):
-    """로컬 회전 `[N,4]` 의 굽힘은 그대로 두고 비틀림(뼈 축 Y 둘레)만 `share` 만큼으로 줄인다."""
+    """위팔에 달린 소매 뼈의 로컬 회전 `[N,4]`. 위팔의 비틀림(뼈 축 Y 둘레)을 되돌려 `share` 만큼만 남긴다. 굽힘은 위팔을 그대로 따른다.
+
+    유니티의 사람형은 이 뼈를 움직이지 않는다. 위팔에 달려 있어야 그때도 소매가 팔을 따라간다(어깨에 달면 T 자세로 남아 팔이 휜다)."""
     twist = R.quat_normalize(q * np.array([1., 0, 1, 0]))
-    bend = R.quat_mul(q, R.quat_inv(twist))
-    return R.hemisphere(R.quat_mul(bend, R.slerp(R.quat_identity((len(q),)), twist, share)))
+    return R.hemisphere(R.quat_inv(R.slerp(R.quat_identity((len(q),)), twist, 1 - share)))
 
 
 def add_followers(T, q, swing):

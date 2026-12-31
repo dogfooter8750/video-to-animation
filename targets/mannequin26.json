@@ -980,7 +980,7 @@
  "rolls": [
   {
    "name": "LeftSleeve1",
-   "parent": "LeftShoulder",
+   "parent": "LeftArm",
    "head": [
     0.165,
     0.0,
@@ -1011,7 +1011,7 @@
   },
   {
    "name": "LeftSleeve2",
-   "parent": "LeftShoulder",
+   "parent": "LeftArm",
    "head": [
     0.165,
     0.0,
@@ -1042,7 +1042,7 @@
   },
   {
    "name": "RightSleeve1",
-   "parent": "RightShoulder",
+   "parent": "RightArm",
    "head": [
     -0.165,
     0.0,
@@ -1073,7 +1073,7 @@
   },
   {
    "name": "RightSleeve2",
-   "parent": "RightShoulder",
+   "parent": "RightArm",
    "head": [
     -0.165,
     0.0,
