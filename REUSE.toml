@@ -13,6 +13,7 @@ path = [
     "assets/mannequin/bones.txt",
     "assets/mannequin/bones_followers.txt",
     "assets/mannequin/bones_hands.txt",
+    "assets/room/room.json",
     "config.example.json",
     "mappings/face.json",
     "mappings/mhr_to_mannequin26.json",

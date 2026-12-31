@@ -32,6 +32,7 @@ from mathutils import Matrix
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import room  # noqa: E402
 import studio  # noqa: E402
 
 
@@ -366,13 +367,12 @@ def render(spec, arrays):
     scene.render.fps = int(round(f))
     scene.render.fps_base = scene.render.fps / f
     hide_sword(rig)
-    suns = studio.setup()
-    floor_grid(spec["floor"])
-    studio.spare(suns, scene.objects["Floor"], scene.objects["Grid"])
+    cs = spec["camera"]
+    suns, around = room.furnish(lambda: floor_grid(spec["floor"]), room.stood(rig, spec["bones"][0], arrays["hips_loc"]),
+                                -np.array(cs["matrix"])[None, :3, 2])
     people = make_people(rig, spec["people"])
     for (_, meshes), person in zip(people, spec["people"]):
         dress(meshes, person["rgb"])
-    cs = spec["camera"]
     cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
     scene.collection.objects.link(cam)
     cam.data.clip_start, cam.data.clip_end = 0.05, 400
@@ -409,7 +409,7 @@ def render(spec, arrays):
         scene.render.filepath = str(out_dir / f"{i:05d}.png")
         bpy.ops.render.render(write_still=True)
         drawn += 1
-    return {"mode": "render", "frames": drawn, "people": len(people), "setup_seconds": setup,
+    return {"mode": "render", "frames": drawn, "people": len(people), "room": around, "setup_seconds": setup,
             "seconds": time.perf_counter() - t0}
 
 

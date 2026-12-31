@@ -40,6 +40,7 @@ mhr_face.json
 !assets/mannequin/mannequin.fbx
 !assets/mannequin/mannequin_hands.blend
 !assets/mannequin/mannequin_hands.fbx
+!assets/room/*.jpg
 *.tmp
 *.part
 *.log

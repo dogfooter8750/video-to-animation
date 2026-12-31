@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 dogfooter and contributors
+# AGPL section 7(b) attribution applies. See NOTICE.
+version = 1
+
+# Computed by tools/make_room.py. REUSE does not read the licence inside a JPEG, so it is here too.
+[[annotations]]
+path = "*.jpg"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 dogfooter and contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"

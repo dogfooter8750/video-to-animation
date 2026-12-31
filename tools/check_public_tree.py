@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORD = "tools/public-files.json"
 BINARY = {"assets/mannequin/mannequin.blend": b"BLENDER", "assets/mannequin/mannequin.fbx": b"Kaydara FBX Binary",
           "assets/mannequin/mannequin_hands.blend": b"BLENDER", "assets/mannequin/mannequin_hands.fbx": b"Kaydara FBX Binary"}
+# The pictures of the room behind the mannequin, worked out by tools/make_room.py.
+KNOWN = {**BINARY, **{f"assets/room/{name}.jpg": b"\xff\xd8\xff" for name in ("ceiling", "front", "left", "right", "sweep")}}
 # Reviewed files that were deleted since. The Git history still holds them, and their contents are still scanned there.
 DELETED = {"web/sample.js", "assets/mannequin/face.py", "assets/mannequin/make_mannequin.py"}
 # Result videos for the project page. They keep their source licenses and stay out of the source zip.
@@ -142,8 +144,8 @@ def scan(name: str, data: bytes) -> set[str]:
         return issues
     if FORBIDDEN.search(name):
         issues.add("forbidden-file")
-    if name in BINARY or b"\0" in data:
-        if name not in BINARY or not data.startswith(BINARY[name]):
+    if name in KNOWN or b"\0" in data:
+        if name not in KNOWN or not data.startswith(KNOWN[name]):
             issues.add("unknown-binary")
         # Published BLEND is uncompressed. Reject a replacement compressed file.
         # Inspect printable byte strings and both alignments of wide strings.
@@ -228,7 +230,7 @@ def checkout(root, pins, refresh=False):
             if not refresh and data != canonical(pins):
                 issues.append((name, "noncanonical"))
         elif actual != pins[name]:
-            if refresh and name not in BINARY and not is_media(name):
+            if refresh and name not in KNOWN and not is_media(name):
                 pins[name] = actual
             else:
                 issues.append((name, "unreviewed-change"))
@@ -290,7 +292,7 @@ def main():
     for name, tag in sorted(issues):
         label = name if not findings(name) else "<redacted>"
         print(f"{tag}: {label}")
-    print(f"Release: {len(pins)+1} files, {len(BINARY)} binaries, {sum(map(is_media, pins))} result videos, "
+    print(f"Release: {len(pins)+1} files, {len(KNOWN)} binaries, {sum(map(is_media, pins))} result videos, "
           f"{len(issues)} findings")
     return 1 if issues else 0
 

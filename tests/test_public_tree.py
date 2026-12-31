@@ -58,6 +58,10 @@ def test_approved_and_forbidden_patterns():
         assert "forbidden-file" in gate.scan(name, b"")
     assert not gate.scan("mappings/face.json", b"{}")
     assert "unknown-binary" in gate.scan("readme.md", b"\0")
+    # The pictures of the room are known by their names, and only as JPEG files.
+    assert not gate.scan("assets/room/sweep.jpg", b"\xff\xd8\xff\xe0\0\x10JFIF\0")
+    assert "unknown-binary" in gate.scan("assets/room/sweep.jpg", b"RIFF\0")
+    assert "unknown-binary" in gate.scan("assets/room/another.jpg", b"\xff\xd8\xff\0")
     assert "unknown-binary" in gate.scan("assets/mannequin/mannequin.blend", b"wrong")
 
 

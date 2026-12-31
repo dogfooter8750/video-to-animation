@@ -11,7 +11,7 @@
 - 시점 `reference`: 프레임마다 카메라 행렬(`cam_matrix[N,4,4]`, 카메라 → 세계 `R_wc·diag(1,−1,−1)`)·렌즈 · 시프트.
 - 시점 `ortho`: 고정 정사영 카메라(행렬 · `ortho_scale`).
 - 시점마다 선택 칸 `frames`(번호 목록)가 있으면 그 프레임만 그린다(T27 판단 재료가 키 · 사건마다 다른 창을 한 번에 그리려고 더한 칸. 없으면 `frame_list` 전부).
-- 바닥(큰 판 + 0.5 m 격자) · 배경 · 조명은 `studio.py`(EEVEE). 렌더 결과는 `<out_dir>/<프레임 번호 5자리>.png`.
+- 조명은 `studio.py`(EEVEE), 배경은 `room.py` 의 햇빛 드는 스튜디오. `assets/room/room.json` 이 없으면 바닥(큰 판 + 0.5 m 격자)과 남색 배경. 렌더 결과는 `<out_dir>/<프레임 번호 5자리>.png`.
 """
 import json
 import sys
@@ -27,6 +27,7 @@ from mathutils import Matrix
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import room  # noqa: E402
 import studio  # noqa: E402
 
 
@@ -137,9 +138,10 @@ def main():
         scene.frame_start, scene.frame_end = 0, spec["frames"] - 1
         if spec.get("hide_sword"):
             hide_sword(rig)
-        suns = studio.setup()
-        floor_grid(spec["floor"]["target"], spec["floor"]["half_m"])
-        studio.spare(suns, scene.objects["Floor"], scene.objects["Grid"])
+        cam_matrix = arrays.get("cam_matrix")
+        looks = np.zeros((0, 3)) if cam_matrix is None else -cam_matrix[:, :3, 2]
+        suns, out["room"] = room.furnish(lambda: floor_grid(spec["floor"]["target"], spec["floor"]["half_m"]),
+                                         room.stood(rig, spec["bones"][0], arrays["hips_loc"]), looks)
         cams = {v["name"]: make_camera(v) for v in spec["views"]}
         for v in spec["views"]:
             Path(v["out_dir"]).mkdir(parents=True, exist_ok=True)
@@ -150,7 +152,6 @@ def main():
         driven = [i for i, d in enumerate(spec["driven"]) if d]
         q_local = arrays["q_local"].astype(np.float64)
         hips_loc = arrays["hips_loc"].astype(np.float64)
-        cam_matrix = arrays.get("cam_matrix")
         face = arrays.get("face")
         if face is not None:
             keys = next(o.data.shape_keys for o in scene.objects if o.type == "MESH" and o.data.shape_keys).key_blocks

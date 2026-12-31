@@ -27,8 +27,9 @@ BOXES = ((52, 34, 26, 24, 2.4, (1.0, 0.975, 0.94), 18), (-8, 14, 8, 34, 0.5, (1.
 DOME = (0.022, 0.022, 0.026), (0.030, 0.040, 0.060)                 # the dark around them, below and above
 
 
-def around(width=1024):
-    """The studio in all directions as one picture (equirectangular, linear), for a camera that looks along +Y."""
+def around(hand=1, width=1024):
+    """The studio in all directions as one picture (equirectangular, linear), for a camera that looks along +Y.
+    With `hand` -1 it is the other way around: what is on the right comes from the left."""
     high = width // 2
     up, right = np.meshgrid((np.arange(high) + 0.5) / high * np.pi - np.pi / 2,
                             (0.75 - (np.arange(width) + 0.5) / width) * 2 * np.pi, indexing="ij")      # Blender's order of the columns
@@ -36,7 +37,7 @@ def around(width=1024):
     share = (way[..., 2:] + 1) / 2
     seen = np.array(DOME[0]) * (1 - share) + np.array(DOME[1]) * share
     for yaw, pitch, half, tall, strength, rgb, soft in BOXES:
-        a, b = np.radians((yaw, pitch))
+        a, b = np.radians((hand * yaw, pitch))
         ahead = np.array([np.cos(b) * np.sin(a), np.cos(b) * np.cos(a), np.sin(b)])
         side = np.array([np.cos(a), -np.sin(a), 0.0])
         over = way @ ahead
@@ -77,9 +78,9 @@ def round_off(part):
         m.show_viewport = on
 
 
-def setup():
+def setup(hand=1):
     """The renderer, the world, the lights and how the hair takes them. Call it after the .blend is open. Returns the lights
-    for `aim`."""
+    for `aim`. With `hand` -1 the light on the face comes from the left."""
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE"
     scene.eevee.taa_render_samples, scene.eevee.shadow_ray_count = SAMPLES, 4
@@ -95,9 +96,9 @@ def setup():
     scene.world.use_nodes = True
     tree = scene.world.node_tree
     pick, ray = tree.nodes.new("ShaderNodeMix"), tree.nodes.new("ShaderNodeLightPath")
-    pick.data_type = "RGBA"
+    pick.data_type, pick.name = "RGBA", "Backdrop"
     where, turn, boxes = (tree.nodes.new("ShaderNode" + kind) for kind in ("TexCoord", "Mapping", "TexEnvironment"))
-    turn.name, boxes.image = "Turn", around()
+    turn.name, boxes.image = "Turn", around(hand)
     tree.links.new(where.outputs["Generated"], turn.inputs["Vector"])
     tree.links.new(turn.outputs["Vector"], boxes.inputs["Vector"])
     tree.links.new(boxes.outputs["Color"], pick.inputs["A"])
@@ -110,11 +111,12 @@ def setup():
     eevee.use_raytracing, eevee.ray_tracing_method = True, "PROBE"             # needed for the next line: the nostrils and the corners of the eyes get dark
     eevee.use_fast_gi, eevee.fast_gi_method, eevee.fast_gi_distance = True, "AMBIENT_OCCLUSION_ONLY", 0.25
     suns = []
-    for _, _, strength, rgb, shadow, width, shine in SUNS:
+    for yaw, _, strength, rgb, shadow, width, shine in SUNS:
         lamp = bpy.data.lights.new("Sun", "SUN")
         lamp.energy, lamp.color, lamp.use_shadow = strength, rgb, shadow
         lamp.angle, lamp.specular_factor = np.radians(width), shine
         suns.append(bpy.data.objects.new("Sun", lamp))
+        suns[-1]["yaw"] = hand * yaw
         scene.collection.objects.link(suns[-1])
     for part in scene.objects:
         if "Strands" in part.name:                        # the shadow of a single strand looks like a scar on the cheek
@@ -142,8 +144,8 @@ def aim(suns, camera):
     ahead = camera.matrix_world.to_3x3() @ Vector((0, 0, -1))
     turn = np.arctan2(-ahead.x, ahead.y)
     bpy.context.scene.world.node_tree.nodes["Turn"].inputs["Rotation"].default_value = (0, 0, -turn)
-    for lamp, (yaw, pitch, *_) in zip(suns, SUNS):
-        lamp.rotation_euler = (np.radians(90 - pitch), 0, np.radians(yaw) + turn)
+    for lamp, (_, pitch, *_) in zip(suns, SUNS):
+        lamp.rotation_euler = (np.radians(90 - pitch), 0, np.radians(lamp["yaw"]) + turn)
 
 
 def hide_folders(fbx):
