@@ -7,7 +7,7 @@
 
 在自己的電腦上將影片裡的人物動作轉成 Humanoid（人形）FBX 動畫。
 
-可選取一個人，或在同一鏡頭內選取最多 9 人。每個人都會產出含位移 FBX 與原地 FBX；選取多人時，還會額外輸出一份保留原有隊形的舞台 FBX。
+可選取一個人，或在同一鏡頭內選取最多 9 人。每個人都會產出含位移 FBX 與原地 FBX；選取多人時，還會額外輸出一份保留原有隊形的舞台 FBX。選擇**身體、手指、表情**時，輸出的 FBX 會包含手指動作與臉部表情，並另附一份表情 CSV。
 
 ## 成果影片
 
@@ -20,6 +20,14 @@
 [![五人練舞畫面與五個人偶](docs/media/bigstar-group.webp)](docs/media/bigstar-group.mp4)
 
 原始影片：["달빛소나타 안무 연습 영상 - 빅스타"](https://www.youtube.com/watch?v=T4vr8mA4hoY) · Brave Entertainment · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · 已移除音訊、裁切片段，並與人偶影片並排呈現。
+
+### 手指與表情
+
+[![像在唱歌般跳舞的人，以及連表情都相同的人偶](docs/media/face-song.webp)](docs/media/face-song.mp4)
+
+[![跳舞的人，以及連手指形狀都相同的人偶](docs/media/fingers-dance.webp)](docs/media/fingers-dance.mp4)
+
+選擇**身體、手指、表情**轉換的結果。為看清手部與臉部，已將畫面裁切放大。原始影片取自 Mixkit。
 
 ### 其他動作
 
@@ -40,7 +48,7 @@
 - 以個人 Hugging Face 帳號取得授權的 [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) 存取權限。請先閱讀[模型使用條款](THIRD_PARTY_NOTICES.md)。
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)、[含 libx264 的 FFmpeg 與 ffprobe](https://ffmpeg.org/download.html)、[Blender 5.1 以上](https://www.blender.org/download/)。在 Mac 上可透過 [Homebrew](https://brew.sh/zh-tw/) 執行 `brew install uv ffmpeg` 安裝前兩項。請將 Blender 放入「應用程式」資料夾後開啟一次再關閉；從網路下載的應用程式首次開啟時，macOS 會詢問是否允許執行。
 
-Windows 11 x64 與 WSL2（Ubuntu 24.04）已在配備 GTX 1660 SUPER 的電腦上測試，Linux 容器已在配備 NVIDIA L4 的環境測試。尚未在配備 RTX 顯示卡的 Windows 或獨立的 Linux 桌上型電腦上測試。在先前的建置版本中，將 PyTorch 的顯示記憶體限制為 4 GiB 時，在 NVIDIA A10 上也能跑完兩個階段的 GPU 運算。Mac 已在配備 M3 Pro（18 核心 GPU、36 GB 記憶體）與 macOS 27.2.1 的 MacBook Pro 上測試，尚未測試其他晶片或記憶體較小的 Mac。在 Windows 上，以 Blender 5.1.1、5.2.6、5.3.1 產出的 FBX 動畫結果完全一致；Mac 測試則使用 Blender 5.2.2。
+Windows 11 x64 與 WSL2（Ubuntu 24.04）已在配備 GTX 1660 SUPER 的電腦上測試，Linux 容器已在配備 NVIDIA L4 的環境測試。尚未在配備 RTX 顯示卡的 Windows 或獨立的 Linux 桌上型電腦上測試。在先前的建置版本中，將 PyTorch 的顯示記憶體限制為 4 GiB 時，在 NVIDIA A10 上也能跑完兩個階段的 GPU 運算。Mac 已在配備 M3 Pro（18 核心 GPU、36 GB 記憶體）與 macOS 27.2.1 的 MacBook Pro 上測試，尚未測試其他晶片或記憶體較小的 Mac。在 Windows 上，以 Blender 5.1.1、5.2.6、5.3.1 產出的 FBX 動畫結果完全一致；Mac 測試則使用 Blender 5.2.2。手指與表情功能目前僅在 Windows 上測試過。
 
 ## 下載
 
@@ -79,6 +87,8 @@ sh run.sh start
 
 若想在下載模型前先看看操作畫面，請依序執行 `setup --ui-only` 與 `start`，再點選**開啟範例**。
 
+更新至新版後，請再執行一次 `models`，程式只會下載新增的必要檔案。
+
 若使用寫程式的 AI 代理工具（Coding Agent），請讓它讀取 [AGENT_SETUP.md](AGENT_SETUP.md)。資料夾位置、登入方式與檢查步驟請見[使用指南](docs/guide.zh-TW.md)。
 
 ## 轉換影片
@@ -86,8 +96,9 @@ sh run.sh start
 1. 點選**選擇檔案**，或拖曳有使用權限的影片放入。支援 5 分鐘以內、512 MiB 以下的 MP4、MOV、WebM、MKV、OGV 檔案。
 2. 拖曳時間軸兩側的控制點選取要轉換的片段，接著點選**選取人物**。單次轉換上限為 20 秒或 600 個影格。
 3. 點選要追蹤的人；若要同時轉換多人，請接著點選其他人。如果在點選位置找不到人物，開始前系統會詢問要重新選取還是直接轉換。
-4. 可先點選**試轉 2 秒**測試，或直接點選**開始轉換**。轉換期間畫面會顯示進度百分比與剩餘時間。
-5. 比對原始影片與轉換結果，檢查標記的影格後儲存檔案。
+4. 若也需要手指與表情，請選擇**身體、手指、表情**。轉換時間約會增加為兩倍。
+5. 可先點選**試轉 2 秒**測試，或直接點選**開始轉換**。轉換期間畫面會顯示進度百分比與剩餘時間。
+6. 比對原始影片與轉換結果，檢查標記的影格後儲存檔案。
 
 詳細說明請參考[準備影片](docs/guide.zh-TW.md#準備影片)與[轉換多人](docs/guide.zh-TW.md#轉換多人)。
 
@@ -96,8 +107,10 @@ sh run.sh start
 - 短促跳躍的高度會比實際動作低。
 - 快速旋轉、鏡頭切換或人物交錯而過時，可能會跟丟追蹤對象。
 - 被遮擋的四肢與超出畫面外的腳部位置皆為推估結果。翻滾、倒立翻轉或快速轉動手腕的動作，姿勢可能會失準。
+- 被袖子或身體遮擋、因快速移動而模糊，或在畫面中太小的手，可能無法讀到手指。這些區間會用大致的手形補上。
+- 臉部在畫面中太小、轉向側面或背面，或被手或手臂遮擋的區間，無法讀到表情。舌頭的動作不會讀取。
 - 若有多人穿著相似，中途人物編號可能會互換。請務必檢查畫面上標示的區間。
-- 運算相當耗時。在配備 GTX 1660 SUPER（6 GiB）的 Windows 電腦上，於同時執行其他工作的情況下，轉換單人 4 至 10 秒的片段耗時 8 至 33 分鐘；五人 7.5 秒的片段光運算就花了約 60 分鐘。在同樣有其他背景作業的 M3 Pro 上，轉換單人 2 秒片段（60 fps）約需 6 分鐘。
+- 運算相當耗時。在配備 GTX 1660 SUPER（6 GiB）的 Windows 電腦上，於同時執行其他工作的情況下，轉換單人 4 至 10 秒的片段耗時 8 至 33 分鐘；五人 7.5 秒的片段光運算就花了約 60 分鐘。若一併擷取手指與表情，所需時間約為兩倍。在同樣有其他背景作業的 M3 Pro 上，轉換單人 2 秒片段（60 fps）約需 6 分鐘。
 
 請參考[實測時間](docs/measurements.zh-TW.md)。
 
@@ -120,6 +133,7 @@ sh run.sh start
   >
   > https://github.com/dogfooter8750/video-to-animation
 
-- `blender/` 與 `assets/mannequin/make_mannequin.py` 適用 [GNU GPL 3.0 以上版本](LICENSES/GPL-3.0-or-later.txt)。另行下載的模型與套件則適用[各提供者的條款](THIRD_PARTY_NOTICES.md)。
+- `blender/` 適用 [GNU GPL 3.0 以上版本](LICENSES/GPL-3.0-or-later.txt)。`unity/` 適用 [Apache-2.0](LICENSES/Apache-2.0.txt)。另行下載的模型與套件則適用[各提供者的條款](THIRD_PARTY_NOTICES.md)。
 - 使用本工具產出的一般 FBX 與影片成果，不受上述公開原始碼與標示作者義務的約束。使用他人的影片、角色或模型時，請自行確認該素材的權利與使用條款。
+- 轉換出的 FBX 內含人偶。頭部以 Google 的 [GNM Head](https://github.com/google/gnm)（Apache-2.0）為基礎製作，雙手以 Meta 的 [MHR](https://github.com/facebookresearch/MHR)（Apache-2.0）為基礎製作。臉部由 AI 生成，並非真實人物。散布該人偶時，請一併附上 [NOTICE](NOTICE) 所載的 Apache-2.0 聲明。套用至自有角色的動作與表情數值則不受此限。
 - 本頁上方的成果影片不適用 AGPL 授權，詳情請見 [CREDITS.md](CREDITS.md)。

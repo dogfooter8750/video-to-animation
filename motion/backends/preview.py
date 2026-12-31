@@ -16,8 +16,10 @@ import numpy as np
 
 from ..core import camera as cam, rot as R, skeleton as sk
 from ..io import write_json, write_npz
-from ..m5.export import (BLENDER_DIR, TOOL_DIR, BlenderError, Refined, load_refined,
+from ..m5 import tail
+from ..m5.export import (BLENDER_DIR, TOOL_DIR, BlenderError, Refined, add_fingers, add_followers, load_refined,
                          local_rotations, run_blender)
+from ..m5.face_csv import SHAPES
 from ..paths import child_env, patience
 from ..tool_paths import find_media_tool
 
@@ -116,10 +118,14 @@ def write_render_input(job, folder, views=VIEWS, frames=None, refined: Refined |
     unknown = [v for v in views if v not in VIEWS]
     if unknown:
         raise ValueError(f"알 수 없는 시점: {unknown} (가능: {', '.join(VIEWS)})")
-    q = local_rotations(T, refined.rot_w).astype(np.float32)
+    q = local_rotations(T, refined.rot_w)
+    if refined.fingers is not None:
+        q = add_fingers(q, refined.fingers)
     loc = sk.hips_channel(T, refined.root_w).astype(np.float32)
     heads, tips = pose_points(refined, T)
-    arrays = {"q_local": q, "hips_loc": loc}
+    arrays = {"hips_loc": loc}
+    if refined.face is not None:
+        arrays["face"] = refined.face["value"]
     vspecs = []
     if "match" in views:
         rv = reference_views(refined)
@@ -136,13 +142,18 @@ def write_render_input(job, folder, views=VIEWS, frames=None, refined: Refined |
         target = np.array([refined.root_w[:, 0].mean(), refined.root_w[:, 1].mean(), 0.0])
     if hide_sword is None:  # `weapon = none` 이면 미리보기에서 칼 메시를 숨긴다
         hide_sword = refined.clip.get("weapon") == "none"
+    if refined.fingers is not None:  # 카메라는 위에서 26뼈로 정했다. 손가락과 묶은 머리가 화면을 바꾸지 않는다
+        T = sk.load_target("mannequin56")
+    T, q = add_followers(T, q, tail.sway(refined.rot_w, refined.root_w, refined.fps))
+    arrays["q_local"] = q.astype(np.float32)
     write_npz(job.path("m6", "render-in.npz"), **arrays)
     p = job.path("m6", "render-in.json")
     write_json(p, {
-        "schema": "renderin/1", "blend": (TOOL_DIR / sk.load_target().blend).as_posix(), "npz": job.path("m6", "render-in.npz").as_posix(),
+        "schema": "renderin/1", "blend": (TOOL_DIR / T.blend).as_posix(), "npz": job.path("m6", "render-in.npz").as_posix(),
         "fps": {"num": refined.fps_num, "den": refined.fps_den}, "frames": n, "frame_list": frame_list,
         "bones": list(T.bones), "driven": [bool(d) for d in T.driven], "views": vspecs,
         "floor": {"target": [float(target[0]), float(target[1]), 0.0], "half_m": 10.0}, "hide_sword": bool(hide_sword),
+        **({} if refined.face is None else {"shapes": list(SHAPES)}),
     }, indent=1)
     return p
 
@@ -192,7 +203,7 @@ def make_previews(job, root, control, *, retry=False):
         try:
             spec = write_render_input(job, folder, refined=refined)
             run_blender(BLENDER_DIR / "render_preview.py",
-                        ["--input", spec, "--result", folder / "result.json"], timeout=1500)
+                        ["--input", spec, "--result", folder / "result.json"], timeout=2000)
             for view, output in (("match", "compare"), ("side", "side")):
                 encode(job, folder / view, refined, folder / f"{output}.mp4", view == "match")
             # Fallback footage has its own name. Until verified.json switches

@@ -7,8 +7,11 @@
 
 입력 JSON(`bakein/1`)은 `m5/export.py` 의 `write_bake_input` 이 쓴다. 로컬 회전 · `Hips` 위치 채널은 numpy 로 미리 계산해 `npz` 에 있고
 (`q_local[N,26,4]` `[w,x,y,z]` · `hips_loc[N,3]` · `heads[N,26,3]`), 여기서는 계산하지 않고 키만 넣는다(`motion` 패키지를 불러오지 않는다).
+표정이 있는 작업은 `shapes`(셰이프키 이름)와 `npz` 의 `face[N,52]` 가 더 있다.
 
 - 키: 움직이는 뼈 22개의 회전 + `Hips` 위치만(크기 · 다른 뼈 위치 키 없음). 보간 LINEAR. 액션 이름 = 작업 슬러그. 장면 프레임 = 프레임 번호 `i`(0부터).
+- -1 프레임은 T 포즈다. 거기에 서서 내보내 FBX 의 기본 자세(동작이 없는 뼈가 놓일 자세)로 적는다. 동작은 0 프레임부터라 섞이지 않는다.
+- 표정: 같은 프레임에 셰이프키의 값도 키로 넣는다. 표정이 없으면 셰이프키만 있고 곡선은 없다.
 - 자기 점검: 0 · 가운데 · 끝 프레임에서 Blender 가 평가한 뼈 머리 위치가 numpy FK 와 `check_tol_m`(1e-5 m) 안에서 같아야 한다.
 - 입력이 여럿이면 한 번 띄운 Blender 에서 차례로 처리한다(파일마다 `.blend` 를 다시 열어 장면을 깨끗이 한다).
 """
@@ -21,6 +24,10 @@ from pathlib import Path
 import numpy as np
 
 import bpy
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import studio  # noqa: E402
 
 
 def parse_args():
@@ -54,6 +61,11 @@ def find_rig():
     return rigs[0]
 
 
+def skinned(rig):
+    return [o for o in bpy.context.scene.objects
+            if o.type == "MESH" and any(m.type == "ARMATURE" and m.object == rig for m in o.modifiers)]
+
+
 def set_clock(scene, fps, frames):
     """`set_clock`: fps = round(f), fps_base = round(f)/f. 프레임 번호 = i(0부터)."""
     f = fps["num"] / fps["den"]
@@ -63,6 +75,19 @@ def set_clock(scene, fps, frames):
     scene.frame_end = frames - 1
     scene.unit_settings.system = "METRIC"
     scene.unit_settings.scale_length = 1.0
+
+
+def linear(action):
+    """액션의 모든 키를 LINEAR 로. 곡선의 수를 돌려준다."""
+    curves = 0
+    for layer in action.layers:
+        for strip in layer.strips:
+            for bag in strip.channelbags:
+                for curve in bag.fcurves:
+                    curves += 1
+                    for key in curve.keyframe_points:
+                        key.interpolation = "LINEAR"
+    return curves
 
 
 def key_rig(rig, spec, arrays):
@@ -83,24 +108,36 @@ def key_rig(rig, spec, arrays):
         pb.location = (0.0, 0.0, 0.0)
     keyed = [i for i, d in enumerate(driven) if d]
     hips = pbs[0]
-    for f in range(n):
-        hips.location = hips_loc[f]
+    for f in range(-1, n):                                # -1 은 위의 쉼 자세 그대로
+        if f >= 0:
+            hips.location = hips_loc[f]
         hips.keyframe_insert("location", frame=float(f), group="Hips")
         for b in keyed:
             pb = pbs[b]
-            pb.rotation_quaternion = q_local[f, b]
+            if f >= 0:
+                pb.rotation_quaternion = q_local[f, b]
             pb.keyframe_insert("rotation_quaternion", frame=float(f), group=pb.name)
     action = rig.animation_data.action
     action.name = spec["action"]
-    curves = 0
-    for layer in action.layers:
-        for strip in layer.strips:
-            for bag in strip.channelbags:
-                for curve in bag.fcurves:
-                    curves += 1
-                    for key in curve.keyframe_points:
-                        key.interpolation = "LINEAR"
-    return curves
+    return linear(action)
+
+
+def key_face(rig, spec, face):
+    """표정 `face[N,52]` 를 셰이프키의 값에 키로 넣는다. 늘 0 인 셰이프에는 넣지 않는다."""
+    keys = next((o.data.shape_keys for o in skinned(rig) if o.data.shape_keys), None)
+    if face is None:
+        if keys:
+            keys.use_relative = False  # 내보내기가 셰이프키는 쓰고 값의 곡선은 쓰지 않는다
+        return 0
+    if face.shape != (spec["frames"], len(spec["shapes"])) or [k.name for k in keys.key_blocks[1:]] != spec["shapes"]:
+        raise ValueError(f"표정의 모양이나 셰이프키의 이름이 다르다: {face.shape}")
+    for name, values in zip(spec["shapes"], face.T.astype(np.float64)):
+        if values.any():
+            key = keys.key_blocks[name]
+            for f, value in enumerate([0.0, *values], -1):
+                key.value = value
+                key.keyframe_insert("value", frame=float(f))
+    return linear(keys.animation_data.action) if keys.animation_data else 0
 
 
 def self_check(rig, spec, arrays):
@@ -136,20 +173,17 @@ def check_rest(rig, spec):
 def export_fbx(rig, spec):
     bpy.ops.object.select_all(action="DESELECT")
     rig.select_set(True)
-    for obj in bpy.context.scene.objects:
-        if obj.type == "MESH" and any(m.type == "ARMATURE" and m.object == rig for m in obj.modifiers):
-            obj.select_set(True)
+    for obj in skinned(rig):
+        obj.select_set(True)
     bpy.context.view_layer.objects.active = rig
     args = dict(spec["fbx_args"])
     for k in ("bake_anim_step", "bake_anim_simplify_factor"):
         if k in args:
             args[k] = float(args[k])
     Path(spec["fbx"]).parent.mkdir(parents=True, exist_ok=True)
+    bpy.context.scene.frame_set(-1)                       # T 포즈
     bpy.ops.export_scene.fbx(filepath=str(spec["fbx"]), use_selection=True, object_types={"ARMATURE", "MESH"}, **args)
-    # Blender 는 열어 둔 .blend 의 전체 경로를 FBX 에 적는다(`ApplicationNativeFile`). 파일을 받는 사람에게 설치 폴더와
-    # 사용자 이름이 보이지 않게 빈칸으로 덮는다. 바이트 수가 같아 파일 안의 자리표는 그대로다.
-    fbx, path = Path(spec["fbx"]), bpy.data.filepath.encode("utf-8")
-    fbx.write_bytes(fbx.read_bytes().replace(path, b" " * len(path)))
+    studio.hide_folders(spec["fbx"])
 
 
 def bake_one(path):
@@ -165,6 +199,7 @@ def bake_one(path):
     set_clock(bpy.context.scene, spec["fps"], spec["frames"])
     t_key = time.perf_counter()
     curves = key_rig(rig, spec, arrays)
+    face_curves = key_face(rig, spec, arrays.get("face"))
     key_s = time.perf_counter() - t_key
     fk_err = self_check(rig, spec, arrays)
     t_exp = time.perf_counter()
@@ -173,7 +208,7 @@ def bake_one(path):
     fbx = Path(spec["fbx"])
     return {
         "variant": spec["variant"], "fbx": str(fbx), "bytes": fbx.stat().st_size, "frames": spec["frames"],
-        "fps": spec["fps"], "action": spec["action"], "fcurves": curves, "rest_err_m": rest_err, "fk_check_err_m": fk_err,
+        "fps": spec["fps"], "action": spec["action"], "fcurves": curves, "face_curves": face_curves, "rest_err_m": rest_err, "fk_check_err_m": fk_err,
         "seconds": time.perf_counter() - t0, "key_seconds": key_s, "export_seconds": export_s,
     }
 

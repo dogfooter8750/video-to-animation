@@ -155,7 +155,7 @@ def test_the_notices_give_the_same_terms_in_english_and_korean():
 
 def test_each_video_is_explained_in_english_too():
     sections = read("CREDITS.md").split("\n## ")[1:]
-    assert len(sections) == 5
+    assert len(sections) == 7
     for section in sections:
         lines = [line for line in section.splitlines() if line.startswith("- In English:")]
         assert len(lines) == 1 and "Changes:" in lines[0], section[:40]

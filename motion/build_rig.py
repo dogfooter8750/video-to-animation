@@ -2,10 +2,14 @@
 # Copyright 2026 dogfooter and contributors
 # AGPL section 7(b) attribution applies. See NOTICE.
 # AGPL section 7 additional permission for specified Meta components. See NOTICE.
-"""Derive rest-pose data privately from the exact approved MHR asset."""
+"""Derive rest-pose data and the face privately from the exact approved MHR asset."""
+import json
+import operator
+
 from . import mhr_table
-from .models import BODY, MHR, PreparationError, atomic_json, state
-from .paths import PINS, model_root, rig_file
+from .build_face import BUFFERS, face_arrays
+from .models import BODY, FACE_TABLE, MHR, PreparationError, atomic_json, digest, state
+from .paths import PINS, face_file, model_root, rig_file
 
 
 def build():
@@ -26,6 +30,13 @@ def build():
     if record["status"] != "ok":
         raise PreparationError("rig")
     atomic_json(rig_file(), record)
+    try:
+        buffers = {key: operator.attrgetter(name)(module).detach().cpu().numpy() for key, name in BUFFERS.items()}
+    except AttributeError:
+        return                          # the skeleton is good without a face. `models.generate_rig` tells what is missing
+    source = {"mhr_model_sha256": PINS["files"][MHR]["sha256"], "table_sha256": digest(FACE_TABLE)}
+    table = json.loads(FACE_TABLE.read_text(encoding="utf-8"))
+    atomic_json(face_file(), {"schema": "mhr-face/1", "source": source, **face_arrays(buffers, table)}, indent=None)
 
 
 if __name__ == "__main__":

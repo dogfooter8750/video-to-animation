@@ -20,11 +20,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import mhr_table
-from .paths import PINS, ROOT, VERSION, child_env, env_python, model_root, remaining, replace_file, rig_file
+from .paths import PINS, ROOT, VERSION, child_env, env_python, face_file, model_root, remaining, replace_file, rig_file
 
 HF = "huggingface.co"
 BODY = "sam-3d-body-dinov3"
 MHR = BODY + "/assets/mhr_model.pt"
+FACE_TABLE = ROOT / "mappings" / "face.json"
 BLOCK = 1024 ** 2
 READ = 16 * BLOCK         # in one go: a hard drive that other programs use too then gives twice as much a second as with 1 MiB
 RESERVE = 256 * BLOCK
@@ -108,6 +109,23 @@ def rig_state() -> str:
     return "damaged"
 
 
+def face_state() -> str:
+    """The face of the body model (`build_face.py`). It also goes stale with our table of its points and shapes."""
+    if not face_file().is_file():
+        return "missing"
+    try:
+        data = json.loads(face_file().read_text(encoding="utf-8"))
+        if (data["schema"] == "mhr-face/1"
+                and data["source"] == {"mhr_model_sha256": PINS["files"][MHR]["sha256"], "table_sha256": digest(FACE_TABLE)}
+                and len(data["rest"]) == len(data["normal"]) == 478
+                and [len(rows) for rows in data["move"]] == [478] * 72
+                and [len(rows) for rows in data["form"]] == [478] * 20):
+            return "ready"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return "damaged"
+
+
 CHECKED = "checked.json"          # size and time of the model files whose hash has been confirmed
 
 
@@ -165,6 +183,7 @@ def inventory(*, public_only=False, quick=False, on_hash=None) -> dict[str, str]
             result[key] = source_state(source_dir(key), spec)
     if not public_only:
         result["rig"] = rig_state()
+        result["face"] = face_state()
     return result
 
 
@@ -330,6 +349,7 @@ def install_source(key: str, spec: dict) -> None:
 
 
 def generate_rig() -> None:
+    """The skeleton and the face of the body model, both from one opening of it."""
     python = env_python("body")
     if not python.is_file():
         raise PreparationError("setup")
@@ -337,7 +357,11 @@ def generate_rig() -> None:
                             env=child_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
     if result.returncode == mhr_table.COUNT_ERROR_EXIT:
         raise PreparationError("rig_count")
-    if result.returncode or rig_state() != "ready":
+    if rig_state() != "ready":
+        raise PreparationError("rig")
+    if face_state() != "ready":
+        raise PreparationError("face")
+    if result.returncode:
         raise PreparationError("rig")
 
 
@@ -352,7 +376,7 @@ def prepare(*, offline=False, public_only=False, on_inventory=None) -> dict[str,
         raise PreparationError("disk")
     token = check_access() if any(name.startswith(BODY + "/") for name in todo) else None
     for name in todo:
-        if name == "rig":
+        if name in ("rig", "face"):
             continue
         print(f"  {name}", flush=True)
         if name in PINS["sources"]:
@@ -366,7 +390,7 @@ def prepare(*, offline=False, public_only=False, on_inventory=None) -> dict[str,
                     remember(str(exc))
                 raise
     del token
-    if not public_only and ("rig" in todo or MHR in todo):
+    if not public_only and any(name in todo for name in ("rig", "face", MHR)):
         generate_rig()
     final = inventory(public_only=public_only)
     if all(v == "ready" for v in final.values()):

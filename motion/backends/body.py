@@ -21,13 +21,13 @@ from ..paths import PINS, VERSION, model_root
 from ..rig import F_MHR_TO_CAMERA
 from .compat import cuda_calls, on_processor, without_compiler
 from .glance import Glance, joints, outline
-from .tracking import unpack_masks
+from .tracking import followed, unpack_masks
 from .worker import check_file, checked_sources
 
 CHUNK = 20
 SHAPES = {"joint_pos_c": (mhr_table.JOINT_COUNT, 3), "joint_rot_c": (mhr_table.JOINT_COUNT, 3, 3),
-          "kp70_c": (70, 3), "kp70_2d": (70, 2)}
-OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 3}
+          "kp70_c": (70, 3), "kp70_2d": (70, 2), "hand_box": (2, 4)}
+OPTIONS = {"inference": "body", "mask": True, "inclusive_box": True, "chunk": CHUNK, "revision": 4}
 RANDOM = ("kaiming_uniform_", "normal_", "trunc_normal_", "uniform_")
 # Not in the checkpoint. The model sets them itself, and not at random. (MHR has a file of its own.)
 UNSAVED = {"backbone.encoder.mask_token", "head_pose.hand_pose_comps_ori", "head_pose_hand.hand_pose_comps_ori"}
@@ -183,9 +183,10 @@ def infer_frame(bundle, torch, rgb, box, mask, K, device):
         batch = move(prepare(rgb, estimator.transform, boxes, masks, np.ones(1, np.float32)), device)
         model._initialize_batch(batch)
         batch["cam_int"] = torch.from_numpy(K.astype(np.float32)[None]).to(batch["img"])
-        out = model.run_inference(rgb, batch, inference_type=OPTIONS["inference"],
-                                  transform_hand=estimator.transform_hand,
-                                  thresh_wrist_angle=estimator.thresh_wrist_angle)["mhr"]
+        pose = model.run_inference(rgb, batch, inference_type=OPTIONS["inference"],
+                                   transform_hand=estimator.transform_hand,
+                                   thresh_wrist_angle=estimator.thresh_wrist_angle)
+        out, hand_box = pose["mhr"], np.concatenate(model._get_hand_box(pose, batch))      # left, right
         _, _, _, rotations = model.head_pose.mhr_forward(
             global_trans=torch.zeros_like(out["global_rot"]), global_rot=out["global_rot"],
             body_pose_params=out["body_pose"], hand_pose_params=out["hand"], scale_params=out["scale"],
@@ -199,10 +200,11 @@ def infer_frame(bundle, torch, rgb, box, mask, K, device):
         return {"joint_pos_c": array(out["pred_joint_coords"]) + offset,
                 "joint_rot_c": np.asarray(F_MHR_TO_CAMERA) @ array(rotations),
                 "kp70_c": array(out["pred_keypoints_3d"]) + offset,
-                "kp70_2d": array(out["pred_keypoints_2d"])}
+                "kp70_2d": array(out["pred_keypoints_2d"]), "hand_box": hand_box.astype(np.float32)}
 
 
-def load_part(path, key, count):
+def load_part(path, key, count, shapes=SHAPES, done="valid", each=()):
+    """A stored part, or None when it has to be made again. `done`: what says which frames (and `each` of what) were found."""
     try:
         if path.is_symlink() or not path.is_file():
             return None
@@ -210,9 +212,9 @@ def load_part(path, key, count):
         if marker != {"key": key, "part": path.stem, "sha256": models.digest(path)}:
             return None
         data = read_npz(path)
-        if data["valid"].shape != (count,) or data["valid"].dtype != np.bool_:
+        if data[done].shape != (count, *each) or data[done].dtype != np.bool_:
             return None
-        for name, shape in SHAPES.items():
+        for name, shape in shapes.items():
             if data[name].shape != (count, *shape) or not np.isfinite(data[name]).all():
                 return None
         return data
@@ -233,7 +235,7 @@ def run(job, request, progress, torch, dtype, device):
     clip = read_clip(job)
     track = read_json(job.path("m1/track.json"))
     mask_file = job.path("m1/masks.npz")
-    if (track["clip"] != clip["clip_sha256"] or track["selection"] != request["selection"] or
+    if (track["clip"] != clip["clip_sha256"] or track["selection"] != followed(request["selection"]) or
             models.digest(mask_file) != track["masks_sha256"] or
             models.digest(job.path("clip.mp4")) != clip["clip_sha256"]):
         raise ValueError("stale tracking")
@@ -253,6 +255,13 @@ def run(job, request, progress, torch, dtype, device):
     blocks = []
     reused = 0
     glance = Glance(request["folder"], n, "joints")
+
+    def opened():
+        nonlocal bundle, bf16_layers
+        if bundle is None:
+            bundle, bf16_layers = load_model(torch, dtype, device)
+        return bundle
+
     for index, bgr in enumerate(iter_frames(job)):
         start = index // CHUNK * CHUNK
         size = min(CHUNK, n - start)
@@ -266,10 +275,8 @@ def run(job, request, progress, torch, dtype, device):
             else:
                 reused += size
         if missing and boxes[index] is not None:
-            if bundle is None:
-                bundle, bf16_layers = load_model(torch, dtype, device)
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-            values = infer_frame(bundle, torch, rgb, boxes[index], masks[index], K, device)
+            values = infer_frame(opened(), torch, rgb, boxes[index], masks[index], K, device)
             for name, a in values.items():
                 if name in ("joint_pos_c", "joint_rot_c") and a.shape[:1] != (mhr_table.JOINT_COUNT,):
                     raise mhr_table.JointCountError(f"{name} shape {a.shape}, expected {mhr_table.JOINT_COUNT} joints")
@@ -289,5 +296,10 @@ def run(job, request, progress, torch, dtype, device):
             progress(index + 1, n, step="pose", **glance.told(), **({"reused": True} if reused else {}))
     merged = {k: np.concatenate([b[k] for b in blocks]) for k in (*SHAPES, "valid")}
     write_npz(job.path("m2/raw-sam3dbody.npz"), **merged)
+    hands = {}
+    if request["selection"].get("fingers"):
+        from . import fingers
+
+        hands = fingers.run(job, clip, merged, masks, K, key, opened, glance, progress, torch, device)
     return {"frames": n, "valid": int(merged["valid"].sum()), "reused": reused, "key": key,
-            "bf16_layers_loaded": bf16_layers}
+            "bf16_layers_loaded": bf16_layers, **hands}

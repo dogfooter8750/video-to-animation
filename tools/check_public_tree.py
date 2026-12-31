@@ -17,12 +17,15 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORD = "tools/public-files.json"
-BINARY = {"assets/mannequin/mannequin.blend": b"BLENDER", "assets/mannequin/mannequin.fbx": b"Kaydara FBX Binary"}
+BINARY = {"assets/mannequin/mannequin.blend": b"BLENDER", "assets/mannequin/mannequin.fbx": b"Kaydara FBX Binary",
+          "assets/mannequin/mannequin_hands.blend": b"BLENDER", "assets/mannequin/mannequin_hands.fbx": b"Kaydara FBX Binary"}
 # Reviewed files that were deleted since. The Git history still holds them, and their contents are still scanned there.
-DELETED = {"web/sample.js"}
+DELETED = {"web/sample.js", "assets/mannequin/face.py", "assets/mannequin/make_mannequin.py"}
 # Result videos for the project page. They keep their source licenses and stay out of the source zip.
 MEDIA = re.compile(r"docs/media/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:mp4|webp)")
 PICTURE_LIMIT, MEDIA_LIMIT = 5_000_000, 25_000_000
+# Any other file, and the four files of the mannequin, which hold the pictures of its skin and its clothes.
+FILE_LIMIT, MODEL_LIMIT = 10 * 1024 ** 2, 48 * 1024 ** 2
 # Allowed children of the MP4 boxes that can describe the movie, such as the encoder name.
 MOVIE_BOXES = {b"moov": {b"mvhd", b"trak", b"udta"}, b"udta": {b"meta"}, b"meta": {b"hdlr", b"ilst"},
                b"ilst": {b"\xa9too"}}
@@ -33,6 +36,9 @@ PRIVATE = re.compile(
 PERSONAL = re.compile(r"(?<![a-z0-9])(?:[A-Za-z]:[\\/]+(?=[\w. ~-])|"
                       r"[/\\](?:users|home|mnt|media|volumes|private/var|root|tmp)[\\/]+[\w.-]+|"
                       r"\\\\[a-zA-Z0-9_.-]+\\[\w$.-]+|file:///[a-z]:|(?:[\w.-]+\.)+ts\.net\b)", re.I)
+# The packed numbers of a model spell a drive and a slash about once a megabyte. In a binary file
+# that is a path only when five more characters of one follow, as in the Windows home folder.
+CHANCE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]+(?![\\/\w. ~-]{5})", re.ASCII)
 SECRETS = [
     re.compile(r"\b(?:gh[porsu]_|github_pat_|hf_|xox[baprs]-|sk-(?:proj-)?|AKIA|ASIA|AIza|glpat-)[\w-]{12,}"),
     re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
@@ -45,7 +51,7 @@ SECRETS = [
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
 ]
 FORBIDDEN = re.compile(r"(?i)(?:^|/)(?:\.env(?:\.|$)|\.git/|config\.owner|work/|\.venv/|"
-                       r"mhr_rig\.json|[^/]+\.(?:pt|ckpt|safetensors|task|pem|pfx|key|npz|mp4|blend1)$)")
+                       r"mhr_(?:rig|face)\.json|[^/]+\.(?:pt|ckpt|safetensors|task|pem|pfx|key|npz|mp4|blend1)$)")
 
 
 def findings(text: str) -> set[str]:
@@ -143,7 +149,7 @@ def scan(name: str, data: bytes) -> set[str]:
         # Inspect printable byte strings and both alignments of wide strings.
         for pattern in (rb"[\x20-\x7e]{4,}", rb"(?:[\x20-\x7e]\x00){4,}", rb"(?:\x00[\x20-\x7e]){4,}"):
             for m in re.finditer(pattern, data):
-                issues.update(findings(m.group().replace(b"\0", b"").decode("ascii")))
+                issues.update(findings(CHANCE.sub(" ", m.group().replace(b"\0", b"").decode("ascii"))))
         return issues
     try:
         issues.update(findings(data.decode("utf-8")))
@@ -169,7 +175,8 @@ def manifest(root=ROOT):
 
 def listed_file(root, name):
     p = root / name
-    if p.is_symlink() or not p.is_file() or p.resolve() != root.resolve() / name or p.stat().st_size > 10 * 1024 ** 2:
+    limit = MODEL_LIMIT if name in BINARY else FILE_LIMIT
+    if p.is_symlink() or not p.is_file() or p.resolve() != root.resolve() / name or p.stat().st_size > limit:
         raise ValueError("unsafe path")
     return p.read_bytes()
 

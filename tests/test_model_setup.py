@@ -246,6 +246,164 @@ def test_count_mismatch_reaches_launcher(monkeypatch, capsys):
     assert not models.rig_file().exists()
 
 
+# ---- the model that came later, and the face of the body model --------------------------------------------------------
+FACE_MODEL = "mediapipe/face_landmarker.task"
+
+
+def test_a_later_model_does_not_move_the_folder_of_the_others():
+    manifest = json.loads(paths.MANIFEST.read_text(encoding="utf-8"))["files"]
+    added = json.loads((paths.ROOT / "models" / "added.json").read_text(encoding="utf-8"))
+    assert paths.VERSION == "d514e277fbbc1aef" == paths.model_root().name       # another one, and everyone downloads 3.5 GB again
+    assert set(added) == {"files"} and set(added["files"]) == {FACE_MODEL} and FACE_MODEL not in manifest
+    assert paths.PINS["files"] == manifest | added["files"]
+    spec = added["files"][FACE_MODEL]
+    assert spec["bytes"] == 3758596 and spec["license"] == "Apache-2.0" and set(spec) == set(manifest["mediapipe/hand_landmarker.task"])
+    assert spec["sha256"] == "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """MHR as `build_rig` opens it: `opened.module` has what a test needs of the buffers, `opened.times` how often."""
+    from contextlib import nullcontext
+    import sys
+    from types import SimpleNamespace
+    import numpy as np
+    from motion import build_face, build_rig, mhr_table, rig
+    from motion.backends import compat
+
+    rng, state = np.random.default_rng(0), SimpleNamespace(times=0)
+    table = json.loads(models.FACE_TABLE.read_text(encoding="utf-8"))
+    corners = 1 + np.max(table["points"]["corners"])
+    faces = np.stack([np.arange(corners - 2), np.arange(1, corners - 1), np.arange(2, corners)], 1)
+    values = {"rest": rng.normal(size=(corners, 3)), "faces": faces, "form": rng.normal(size=(45, corners, 3)),
+              "move": rng.normal(size=(72, corners, 3))}
+
+    class Tensor:
+        def __init__(self, a):
+            self.a = a
+
+        detach = cpu = lambda self: self
+
+        def numpy(self):
+            return self.a
+
+    def module(names=build_face.BUFFERS):
+        root = SimpleNamespace()
+        for key, name in names.items():
+            *folders, last = name.split(".")
+            at = root
+            for folder in folders:
+                if not hasattr(at, folder):
+                    setattr(at, folder, SimpleNamespace())
+                at = getattr(at, folder)
+            setattr(at, last, Tensor(values[key]))
+        return root
+
+    def load(*args, **options):
+        state.times += 1
+        return SimpleNamespace(eval=lambda: state.module)
+
+    pos, names = np.zeros((127, 3)), mhr_table.load()[0]
+    pos[names.index("l_wrist"), 0], pos[names.index("r_wrist"), 0], pos[names.index("c_head"), 1] = 1, -1, 1
+    state.module, state.make = module(), module
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(jit=SimpleNamespace(load=load)))
+    monkeypatch.setattr(compat, "torchscript", lambda _: nullcontext())
+    monkeypatch.setattr(build_rig, "state", lambda *args: "ready")
+    monkeypatch.setattr(rig, "zero_rest", lambda *args: (pos, np.tile(np.eye(3), (127, 1, 1))))
+    return state
+
+
+def test_the_face_is_made_with_the_skeleton(tmp_path, monkeypatch, opened):
+    from motion import build_face, build_rig
+
+    assert models.face_state() == "missing"
+    build_rig.build()
+    assert opened.times == 1 and models.rig_state() == models.face_state() == "ready"
+    data = paths.face_file().read_bytes()
+    record = json.loads(data)
+    assert data.strip().count(b"\n") == 0 and list(record) == ["schema", "source", "rest", "move", "form", "normal"]
+    assert record["source"] == {"mhr_model_sha256": models.PINS["files"][models.MHR]["sha256"],
+                                "table_sha256": hashlib.sha256(models.FACE_TABLE.read_bytes()).hexdigest()}
+    assert set(json.loads(models.rig_file().read_bytes())["source"]) == {"mhr_model_sha256", "revision"}
+    for name, value in (("schema", "mhr-face/2"), ("rest", record["rest"][1:]), ("move", record["move"][1:]),
+                        ("form", record["form"][:-1]), ("normal", []), ("rest", None)):
+        models.atomic_json(paths.face_file(), record | {name: value})
+        assert models.face_state() == "damaged", name
+    paths.face_file().write_bytes(data)
+    assert models.face_state() == "ready"
+    # Another table makes the face old, and only the face.
+    table = tmp_path / "face.json"
+    table.write_bytes(models.FACE_TABLE.read_bytes() + b"\n")
+    monkeypatch.setattr(models, "FACE_TABLE", table)
+    assert models.face_state() == "damaged" and models.rig_state() == "ready"
+    # A body model without the buffers of the face still gives the skeleton.
+    paths.face_file().unlink()
+    models.rig_file().unlink()
+    opened.module = opened.make({k: v for k, v in build_face.BUFFERS.items() if k != "move"})
+    build_rig.build()
+    assert models.rig_state() == "ready" and models.face_state() == "missing"
+
+
+def installed(monkeypatch):
+    """What someone has who installed before the face came: every file but the face model, and the skeleton."""
+    files = {name: spec | pin(name.encode(), "https://example.org/" + name) for name, spec in models.PINS["files"].items()}
+    monkeypatch.setitem(models.PINS, "files", files)
+    monkeypatch.setitem(models.PINS, "sources", {})
+    for name in files:
+        if name != FACE_MODEL:
+            path = models.model_root() / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+    return files
+
+
+def test_an_older_installation_gets_the_small_file_and_no_question(monkeypatch, capsys, opened):
+    from motion import build_rig
+
+    installed(monkeypatch)
+    build_rig.build()
+    paths.face_file().unlink()
+    asked, made = [], []
+
+    def get(url, token=None, method="GET"):
+        assert token is None and method == "GET"
+        asked.append(url)
+        return io.BytesIO(url.removeprefix("https://example.org/").encode())
+
+    def generate():
+        made.append(1)
+        build_rig.build()
+
+    monkeypatch.setattr(models, "remote", get)
+    monkeypatch.setattr(models, "check_access", lambda *a, **k: pytest.fail("asked for a login"))
+    monkeypatch.setattr(models, "generate_rig", generate)
+    before = models.inventory()
+    assert {name for name, state in before.items() if state != "ready"} == {FACE_MODEL, "face"}
+    assert cli.main(["models"]) == 0
+    assert asked == ["https://example.org/" + FACE_MODEL] and made == [1]
+    assert set(models.inventory().values()) == {"ready"}
+    assert cli.main(["models"]) == 0 and len(asked) == len(made) == 1            # and nothing is left to do
+    for lost in (paths.face_file(), models.rig_file()):
+        lost.unlink()
+        assert cli.main(["models"]) == 0
+    assert len(asked) == 1 and made == [1] * 3 and set(models.inventory().values()) == {"ready"}
+
+
+@pytest.mark.parametrize("korean,words", [(True, "인체 모델의 얼굴을 읽지 못했어요"), (False, "Could not read the face of the body model")])
+def test_a_face_that_cannot_be_made_is_said(monkeypatch, capsys, opened, korean, words):
+    from types import SimpleNamespace
+    from motion import build_rig
+
+    installed(monkeypatch)
+    (models.model_root() / FACE_MODEL).write_bytes(FACE_MODEL.encode())
+    opened.module = opened.make({})
+    monkeypatch.setattr(paths, "korean", lambda: korean)
+    monkeypatch.setattr(models, "env_python", lambda group: Path(__file__))
+    monkeypatch.setattr(models.subprocess, "run", lambda *a, **kw: build_rig.build() or SimpleNamespace(returncode=0))
+    assert cli.main(["models"]) == 2
+    assert words in capsys.readouterr().err and models.rig_state() == "ready"
+
+
 def test_source_cache_is_outside_checkout(monkeypatch):
     monkeypatch.setenv("VTA_HOME", str(paths.ROOT / "local"))
     assert cli.main(["models", "--offline"]) == 2

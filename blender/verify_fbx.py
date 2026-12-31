@@ -9,6 +9,7 @@
   - FBX 머리말: 프레임률 · `UnitScaleFactor = 100` · `UpAxis = 1`(1.5절)
   - 키 개수 = 프레임 수, 키 간격 = 1/fps
   - 다시 들인 뿌리 뼈대 한 개 · 뼈 이름이 계약과 같음(26개) · `Sword` 의 부모 · 스킨 메시 · 액션 1개 · 액션 길이
+  - 표정이 있는 작업(`shapes`)은 셰이프키의 이름과 차례, 프레임마다의 값이 기대값(`face`)과 `face_tol` 안
   - 프레임마다 모든 뼈 머리 위치(Hips 포함)가 기대값(`heads`, numpy FK)과 `tol_m`(1 mm) 안
   - 뼈 길이가 프레임을 따라 변하지 않음(`bone_len_dev_m`), 위팔 길이 0.28 ± 0.003
   - 크기 키 · `Hips` 밖의 위치 키가 시간에 따라 변하지 않음(내보내기가 모든 뼈에 상수 키를 넣어도 값이 일정하면 통과 — 6.6절 3번)
@@ -76,6 +77,7 @@ def verify_one(path):
     fbx = Path(spec["fbx"])
     with np.load(spec["npz"], allow_pickle=False) as z:
         expect = z["heads"].astype(np.float64)
+        face = z["face"].astype(np.float64) if "shapes" in spec else None
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -121,10 +123,15 @@ def verify_one(path):
     meshes = [o for o in scene.objects if o.type == "MESH" and any(m.type == "ARMATURE" and m.object == rig for m in o.modifiers)]
     if not meshes:
         errors.append("스킨 메시가 없다")
-    if len(bpy.data.actions) != 1:
-        errors.append(f"액션이 하나여야 한다({len(bpy.data.actions)}개)")
-    info.update(bones=len(rig.data.bones), skinned_meshes=len(meshes), actions=len(bpy.data.actions))
-    if errors and not (imported == set(names) and bpy.data.actions):
+    actions = [a for a in bpy.data.actions if a.slots[0].target_id_type != "KEY"]  # 셰이프키의 곡선은 다른 액션으로 들어온다
+    if len(actions) != 1:
+        errors.append(f"액션이 하나여야 한다({len(actions)}개)")
+    info.update(bones=len(rig.data.bones), skinned_meshes=len(meshes), actions=len(actions))
+    shapes = [k for o in meshes if o.data.shape_keys for k in o.data.shape_keys.key_blocks[1:]]
+    if face is not None and [k.name for k in shapes] != spec["shapes"]:
+        errors.append(f"셰이프키 이름이 계약과 다르다({len(shapes)}개)")
+        face = None
+    if errors and not (imported == set(names) and actions):
         return {**info, "ok": False, "errors": errors, "seconds": time.perf_counter() - t0}
 
     action = rig.animation_data.action
@@ -138,6 +145,7 @@ def verify_one(path):
     got = np.zeros((frames, len(names), 3))
     scale = np.ones((frames, len(names), 3))
     loc = np.zeros((frames, len(names), 3))
+    shown = np.zeros((frames, len(shapes)))
     for i in range(frames):
         frame = start + i * step
         scene.frame_set(int(np.floor(frame + 1e-9)), subframe=float(frame - np.floor(frame + 1e-9)))
@@ -146,6 +154,7 @@ def verify_one(path):
             got[i, j] = list(rig.matrix_world @ pb.head)
             scale[i, j] = list(pb.scale)
             loc[i, j] = list(pb.location)
+        shown[i] = [k.value for k in shapes]
     err = np.linalg.norm(got - expect, axis=2)
     worst = float(err.max())
     worst_bone = names[int(np.unravel_index(np.argmax(err), err.shape)[1])]
@@ -153,6 +162,12 @@ def verify_one(path):
     tol = spec["tol_m"]
     if worst > tol:
         errors.append(f"뼈 머리 위치 왕복 오차 {worst * 1000:.3f} mm > {tol * 1000:.3f} mm (뼈 {worst_bone})")
+    if face is not None:
+        off = np.abs(shown - face)
+        info["max_face_err"] = float(off.max())
+        if off.max() > spec["face_tol"]:
+            i, j = np.unravel_index(np.argmax(off), off.shape)
+            errors.append(f"표정 값이 다르다: {spec['shapes'][j]} 프레임 {i} 에서 {off.max():.4f} > {spec['face_tol']}")
     # 뼈 길이 편차(굽기 뒤 길이가 변하지 않아야 한다)
     parent_idx = spec["parent"]
     child = [j for j in range(len(names)) if parent_idx[j] >= 0]

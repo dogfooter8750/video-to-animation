@@ -303,7 +303,7 @@ def test_a_program_that_a_step_waits_for_gets_longer_too(tmp_path, monkeypatch, 
     monkeypatch.setattr(subprocess, "run", media)
     with pytest.raises(ValueError, match="preview timeline"):
         preview.encode(job, tmp_path, export.load_refined(job), tmp_path / "side.mp4", False)
-    assert given == {"bake_fbx": 900 * times, "render_preview": 1500 * times, "stage": 3000 * times,
+    assert given == {"bake_fbx": 900 * times, "render_preview": 2000 * times, "stage": 3000 * times,
                      "ffmpeg": 180 * times, "ffprobe": 90 * times}
     # Each gives up before its step does. Otherwise nobody would learn which program was too slow.
     limits = {step: limit * times for step, limit in local.TIMEOUTS.items()}
@@ -312,17 +312,26 @@ def test_a_program_that_a_step_waits_for_gets_longer_too(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize("script", ["bake_fbx", "stage"])
 def test_an_fbx_does_not_say_where_this_is_installed(tmp_path, monkeypatch, script):
-    """Blender writes the full path of the open .blend into every FBX. Here `bpy` is a stand-in that does the same."""
+    """Blender writes the full path of the open .blend into every FBX, and the folder of the FBX in front of the names of the
+    pictures in it. Here `bpy` is a stand-in that does the same."""
     blend = str(tmp_path / "홍 길동" / "video to animation" / "mannequin.blend")
-    before = b"Kaydara ApplicationNativeFile S" + blend.encode() + b" GlobalSettings"
-    bpy, fbx = MagicMock(), tmp_path / "m5" / "motion.fbx"
+    fbx = tmp_path / "홍 길동" / "work" / "motion.fbx"
+    folder = str(fbx.parent) + os.sep
+    before = "".join(["Kaydara ApplicationNativeFile S", blend, " GlobalSettings", " Filename S", folder, "skin.jpg",
+                      " RelativeFilename Sskin.jpg Filename S", folder, "hair.jpg", " Content"]).encode()
+    bpy = MagicMock()
     bpy.data.filepath = blend
     bpy.ops.export_scene.fbx = lambda filepath, **options: Path(filepath).write_bytes(before)
     for name, module in (("bpy", bpy), ("bmesh", MagicMock()), ("mathutils", MagicMock())):
         monkeypatch.setitem(sys.modules, name, module)
-    source = (paths.ROOT / "blender" / f"{script}.py").read_text(encoding="utf-8")
-    code = {}
-    exec(compile(source.removesuffix("\nmain()\n"), script, "exec"), code)          # its functions, and nothing runs yet
+    monkeypatch.setattr(sys, "path", list(sys.path))                                # the script looks for studio.py beside it
+    monkeypatch.delitem(sys.modules, "studio", raising=False)
+    file = paths.ROOT / "blender" / f"{script}.py"
+    source, code = file.read_text(encoding="utf-8"), {"__file__": str(file)}
+    try:
+        exec(compile(source.removesuffix("\nmain()\n"), script, "exec"), code)      # its functions, and nothing runs yet
+    finally:
+        sys.modules.pop("studio", None)                                            # it holds the stand-in
     spec = {"fbx": str(fbx), "fbx_args": {}, "blend": blend, "fps": None, "frames": 3, "people": []}
     if script == "bake_fbx":
         code["export_fbx"](MagicMock(), spec)
@@ -330,8 +339,13 @@ def test_an_fbx_does_not_say_where_this_is_installed(tmp_path, monkeypatch, scri
         code.update(dict.fromkeys(("find_rig", "check_rest", "set_clock", "key_rig", "self_check"), MagicMock()),
                     make_people=lambda rig, people: [(MagicMock(), MagicMock())])
         code["bake"](spec, MagicMock())
-    # As many blanks as the path had bytes, which is more than it has letters. All else is as Blender wrote it.
-    assert fbx.read_bytes() == before.replace(blend.encode(), b" " * len(blend.encode()))
+    # As many bytes as the paths had, which is more than they have letters. All else is as Blender wrote it.
+    after, blank = fbx.read_bytes(), b" " * len(blend.encode())
+    assert len(after) == len(before) and b"NativeFile S" + blank + b" GlobalSettings Filename S./" in after
+    shown = re.fullmatch(rb"(.*Filename S)([./]+)(skin.jpg Relative.*Filename S)([./]+)(hair.jpg Content)", after)
+    assert shown and len(shown[2]) == len(shown[4]) == len(folder.encode())
+    for secret in ("홍 길동", "work", "video to animation", tmp_path.name, "mannequin.blend"):
+        assert secret.encode() in before and secret.encode() not in after
 
 
 def test_the_files_of_a_real_blender_do_not_say_it_either(tmp_path, monkeypatch):
@@ -371,7 +385,7 @@ def test_the_files_of_a_real_blender_do_not_say_it_either(tmp_path, monkeypatch)
 @pytest.mark.parametrize("version,taken", [((4, 5, 3), False), ((5, 0, 1), False), ((5, 1, 0), True), ((5, 3, 1), True),
                                            ((6, 0, 0), True)])
 def test_the_diagnostic_takes_blender_5_1_and_later(monkeypatch, capsys, version, taken):
-    bones = {"Hips": None} | {str(i): None for i in range(25)}
+    bones = {"Hips": None} | {str(i): None for i in range(36)}
     bpy, rig = MagicMock(), SimpleNamespace(type="ARMATURE", data=SimpleNamespace(bones=bones))
     bpy.app.version, bpy.context.scene.objects, bpy.ops.render.render.return_value = version, [rig], {"FINISHED"}
     monkeypatch.setitem(sys.modules, "bpy", bpy)

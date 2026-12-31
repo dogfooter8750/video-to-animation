@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "models" / "manifest.json"
 PINS = json.loads(MANIFEST.read_text(encoding="utf-8"))
 VERSION = hashlib.sha256(MANIFEST.read_bytes()).hexdigest()[:16]
+# The hash of the manifest names the folder of the models. A model that came later is pinned beside it, or everyone who has
+# the others would download them again.
+PINS["files"].update(json.loads((ROOT / "models" / "added.json").read_text(encoding="utf-8"))["files"])
 ENVIRONMENTS = {"ui": "3.12", "track": "3.11", "body": "3.11"}
 GIB = 1024 ** 3
 
@@ -79,6 +82,10 @@ def rig_file() -> Path:
     return model_root() / "mhr_rig.json"
 
 
+def face_file() -> Path:
+    return model_root() / "mhr_face.json"
+
+
 def work_root() -> Path:
     return Path(os.getenv("VTA_JOBS_DIR") or home() / "work" / "jobs")
 
@@ -93,7 +100,7 @@ def job_bytes(frames: int) -> int:
 # Several people are converted one after another and each finished person's working files are deleted, so the peak is
 # one person's working set (`job_bytes`) plus what every finished person keeps: two FBX files, the contacts record, the
 # solved motion for the stage, and a cropped clip of the person.
-PERSON_FIXED_BYTES = 32 * 1024 * 1024
+PERSON_FIXED_BYTES = 48 * 1024 * 1024
 PERSON_FRAME_BYTES = 192 * 1024
 
 

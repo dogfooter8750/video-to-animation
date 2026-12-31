@@ -9,7 +9,7 @@ import {sameRange, shorterRange} from "./part.mjs";
 import {Player} from "./player.js";
 import {RangePicker} from "./range.js";
 import {active, canSave, converting, foundPeople, groupNeed, groupOf, groupShort, maxPeople, modes, nearest, palette,
-  personWarnings, picks, preferred, request, screenFor, unseen} from "./stage.mjs";
+  personFiles, personRead, personWarnings, picks, preferred, request, resultRead, screenFor, unseen} from "./stage.mjs";
 import {estimate, lasting, moment, takes} from "./times.mjs";
 import {Waiting} from "./waiting.js";
 
@@ -18,11 +18,12 @@ const text = (id, value) => { $(id).textContent = value };
 const write = (id, value) => { if ($(id).textContent !== value) text(id,value) };      // read out only when it is new
 const visible = (id, show) => { $(id).hidden = !show };
 const pressed = (id, value) => $(id).setAttribute("aria-pressed",String(value));
-const keys = ["motion","inplace","contacts"];
+const keys = ["motion","inplace","contacts"];       // every result has these. A face is there only when one was read
 const panels = ["selection","progress","recover","results"];
 let copy, diagnostics, status, job, selection, pendingDelete, timer, found, tableKey;
 let screen = "opening", view = "", excluding = false, busy = false, generation = 0, errorKey, misses = 0, finding = false;
 let settled = false;      // the part of the video is chosen, and who to follow comes next
+let fingers = false;      // whether the fingers are taken as well. It stays for the next video
 let since = 0;            // when the job got in line
 let sending = null;       // the file being copied: how far it got and the way to stop it
 let asking = null;        // the question before converting: nobody was found at some of the picked spots
@@ -221,7 +222,13 @@ function showSelection() {
   const ready = !busy && picked && selectable && job.available;
   $("convert").disabled = !ready || short() || (crowd && groupShort(job.space,count));
   text("convert",count > 1 ? t("convertPeople",{n:count}) : t("next"));
-  text("estimate",job.available ? estimate(t,takes(job.rate,job.frames,count)) : "");
+  // Each choice says how long it takes, once a conversion on this PC has told.
+  const people = Math.max(1,count), hands = job.estimate?.hands, spent = takes(job.rate,job.frames,people);
+  text("estimate",job.available && !spent ? estimate(t,null) : "");
+  text("body-time",spent ? estimate(t,spent,"estimateShort") : "");
+  text("fingers-time",spent && hands ? estimate(t,takes(job.rate,job.frames,people,hands),"estimateShort") : t("fingersLonger"));
+  $(fingers ? "fingers" : "body-only").checked = true;
+  $("fingers").disabled = $("body-only").disabled = busy;
   showPeople(picked,selectable);
   // Memory that a running conversion holds says nothing about this one. It waits until that one is over.
   const next = !!follower.job && follower.job.id !== job.id;
@@ -240,6 +247,7 @@ function showSelection() {
   const asked = asking = question();      // any change of the pick answers it
   visible("ask",!!asked);
   visible("pick-row",!asked);
+  visible("fingers-row",!asked && selectable && job.available);
   if (asked) {
     visible("trial",false);
     text("ask-text",selection.points.length > 1 ? t("askNobodyPeople",{list:listed(asked.missing)}) : t("askNobody"));
@@ -482,11 +490,16 @@ function results() {
   visible("group-downloads",!sample && !!group);
   visible("save-help",!sample);
   visible("mannequin",sample);
+  const read = sample ? [] : resultRead(group ? group.people : [job],!!group);
+  visible("fingers-read",read.length > 0);
+  // Japanese and Chinese have no space between two sentences.
+  write("fingers-read",read.map(([key,values]) => t(key,values)).join(/^(ja|zh)/.test($("lang").value) ? "" : " "));
   if (sample) return;
   const everything = group ? job.files.some(name => /^p\d+-/.test(name)) && job.files.includes("all") :
     keys.every(k => canSave(job,k));
   text("save-help",t(everything ? "permission" : "unverified"));
-  for (const name of keys) $(name).disabled = busy || !canSave(job,name);
+  for (const name of [...keys,"face"]) $(name).disabled = busy || !canSave(job,name);
+  visible("face",canSave(job,"face"));
   if (group) crowdResults(group,made);
 }
 
@@ -506,13 +519,18 @@ function crowdResults(group, made) {
       state.textContent = person.state === "failed" ? t("personFailed",{reason:failReason(person)}) :
         person.state !== "done" ? t("personWait") : marks ? t("peopleWarn",{n:marks}) : t("peopleOk");
       if (person.state === "failed") state.className = "bad";
+      for (const [key,values] of personRead(person)) {
+        const read = document.createElement("small");
+        read.textContent = t(key,values);
+        state.append(read);
+      }
       if (person.state === "done") {
         const saves = document.createElement("div");
         saves.className = "saves";
-        for (const [name,label] of [["motion","motion"],["inplace","inplace"],["contacts","contactsShort"]]) {
+        for (const {name,label,file} of personFiles(job,person.n)) {
           const button = document.createElement("button");
-          button.className = name === "contacts" ? "small ghost" : "small";
-          button.dataset.file = `p${person.n}-${name}`;
+          button.className = ["contacts","face"].includes(name) ? "small ghost" : "small";
+          button.dataset.file = file;
           button.textContent = t(label);
           button.onclick = () => saveFile(button.dataset.file);
           saves.append(button);
@@ -701,6 +719,7 @@ async function accept(data) {
   const watched = waits() && active(job) && data.state === "done" && data.stage !== "preview" && data.views.includes("compare");
   if (data.state === "queued" && job?.state !== "queued") since = performance.now();
   job = data;
+  if (job.picked) fingers = !!job.picked.fingers;
   screen = watched ? "progress" : screenFor(job,settled);
   remember();
   follower.see(job);
@@ -882,7 +901,7 @@ function convert(trial) {
     let missing;
     try {missing = await unfoundPicks()} finally {checking = null}
     if (missing.length) asking = {key:askKey(), missing, trial};
-    else await send("select",request(selection,trial));
+    else await send("select",request(selection,trial,[],fingers));
   }).then(() => {if (question()) $("ask-again").focus()});
 }
 
@@ -1079,8 +1098,9 @@ function bind() {
     const asked = question();
     if (!asked) return;
     asking = null;
-    action("select",request(selection,asked.trial,asked.missing));
+    action("select",request(selection,asked.trial,asked.missing,fingers));
   };
+  $("fingers-row").onchange = () => {fingers = $("fingers").checked; render()};
   $("find").onclick = findPeople;
   $("hide-boxes").onclick = () => {found = null; render(); $("target").focus()};
   $("undo").onclick = () => {clearChoice(true); render(); $("target").focus()};
@@ -1122,7 +1142,7 @@ function bind() {
     player.pause();
     await media(view === "side" ? "compare" : "side",player.frame);
   });
-  for (const name of keys) {
+  for (const name of [...keys,"face"]) {
     $(name).onclick = () => {
       if (!canSave(job,name)) return;
       perform(() => download(job,name));

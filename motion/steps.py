@@ -41,9 +41,11 @@ KINDS = {
     "joints": Kind(True, OPEN, 10, .1),
     "open_body": Kind(False, OPEN, 150),         # from starting the program to the first finished pose
     "pose": Kind(True, MODEL, 1, 1.25),
+    "hands": Kind(True, MODEL, 1, 2.6),          # only with fingers: both hands of each frame of `hand_frames`
     "smooth": Kind(False, OWN, 25),
+    "face": Kind(True, OWN, 2, .06, 2),          # only with fingers: every frame is read, and then solved
     "export": Kind(False, OWN, 13),              # the FBX files and their check
-    "preview": Kind(True, OWN, 12, .06, 2),      # two pictures a frame, then two videos
+    "preview": Kind(True, OWN, 12, .27, 2),      # two pictures a frame, then two videos
     # Several people. The steps above then run once for each of them, without the preview.
     "people_look": Kind(True, OPEN, 25, .015),
     "people_open": Kind(False, OPEN, 150),
@@ -51,15 +53,15 @@ KINDS = {
     "people_crop": Kind(True, OWN, 2, .05, 2),   # the camera, then one clip a person
     "stage": Kind(False, OWN, 3),
     "stage_export": Kind(False, OWN, 8),
-    "stage_preview": Kind(True, OWN, 5, .05, 2),
+    "stage_preview": Kind(True, OWN, 5, .2, 2),
 }
 ONE = ("look", "open_track", "follow", "recheck", "joints", "open_body", "pose", "smooth", "export", "preview")
 PERSON = ONE[:-1]
 BEFORE = ("people_look", "people_open", "people_follow", "people_crop")
 AFTER = ("stage", "stage_export", "stage_preview")
-# The result of a step is on the disk once the step on the right has begun. A job that goes on only reads it.
-STORED = {"open_track": "joints", "follow": "joints", "recheck": "joints", "joints": "open_body",
-          "open_body": "smooth", "pose": "smooth"}
+# The result of a step is on the disk once one on the right has begun. A job that goes on only reads it.
+STORED = {"open_track": ("joints",), "follow": ("joints",), "recheck": ("joints",), "joints": ("open_body",),
+          "open_body": ("smooth",), "pose": ("hands", "smooth"), "hands": ("smooth",)}
 # The same work under another name, for a step this PC has not done yet.
 LIKE = {"recheck": "follow", "people_look": "look", "people_open": "open_track", "people_follow": "follow"}
 MAX = 99                 # after everyone, whose numbers go up to 9
@@ -70,6 +72,11 @@ WINDOW = 60              # and its pace is that of the last minute: another prog
 CALM = 60                # seconds of "as usual" mixed into the pace of the opening steps, which say little when short
 SLOW = 1.5               # and one that took far longer makes the next at most this much longer: its files were not cached
 LATE = 60                # seconds a step may run over before the time left can be unknown (see `remaining`)
+
+
+def hand_frames(frames, fps):
+    """The frames whose hands are read. Every second one is enough for a clip above 40 fps."""
+    return range(0, frames, 2 if fps > 40 else 1)
 
 
 def weight(key, people=1):
@@ -161,7 +168,8 @@ def chance(key, known):
 def rate(known):
     """Seconds for a clip of any length on this PC: `fixed + frame * frames`, each quick and slow. None without a record.
 
-    `one` is a conversion of one person. Several people take `group` once and `person` for each of them."""
+    `one` is a conversion of one person. Several people take `group` once and `person` for each of them.
+    `hands` comes on top for each person with fingers, the face included, and its `frame` is one whose hands are read."""
     if not known:
         return None
 
@@ -192,34 +200,40 @@ def rate(known):
     person = both(PERSON)
     person["frame"] = [round(a + b, 4) for a, b in zip(person["frame"], follow)]
     group = both((*BEFORE, *AFTER), shared=lambda key: nobody if key == "people_follow" else 1)
-    return {"one": both(ONE), "group": group, "person": person}
+    return {"one": both(ONE), "group": group, "person": person, "hands": both(["hands", "face"])}
 
 
-def estimate(frames, known):
-    """The same for a clip of `frames`: seconds, quick and slow."""
+def estimate(frames, known, hands=0):
+    """The same for a clip of `frames`, of which `hands` have their hands read: seconds, quick and slow."""
     found = rate(known)
-    return found and {name: [round(fixed + frame * frames) for fixed, frame in zip(part["fixed"], part["frame"])]
-                      for name, part in found.items()}
+    return found and {name: [round(fixed + frame * (hands if name == "hands" else frames))
+                             for fixed, frame in zip(part["fixed"], part["frame"])] for name, part in found.items()}
 
 
 # ---- one conversion ----------------------------------------------------------------------------------------------
-def plan(frames, known=(), *, people=None, number=True, count=1, only=None, before=()):
+def plan(frames, known=(), *, people=None, number=True, count=1, only=None, before=(), hands=0):
     """The rows of a conversion. Each gets its part of the whole now and keeps it, so the percentage never goes back.
 
     `people`: the numbers still to convert, `number`: whether they are to be told apart first, `count`: everyone.
-    `before`: the rows of the run that this one goes on from."""
+    `before`: the rows of the run that this one goes on from.
+    `hands`: the frames of each person whose hands are read, 0 without fingers."""
+    def one(keys):
+        with_fingers = {"pose": ("pose", "hands"), "smooth": ("smooth", "face")} if hands else {}
+        return tuple(part for key in keys for part in with_fingers.get(key, (key,)))
+
     if only:
         keys = [(key, None) for key in only]
     elif people is None:
-        keys = [(key, None) for key in ONE]
+        keys = [(key, None) for key in one(ONE)]
     else:
-        keys = [*((key, None) for key in BEFORE if number), *((key, n) for n in people for key in PERSON),
+        keys = [*((key, None) for key in BEFORE if number), *((key, n) for n in people for key in one(PERSON)),
                 *((key, None) for key in AFTER)]
     rows = []
     for key, person in keys:
         still, each = usual(key, known)
         each *= weight(key, count) * KINDS[key].per
-        row = {"key": key, "still": round(still, 3), "each": round(each, 5), "expected": round(still + each * frames, 3),
+        row = {"key": key, "still": round(still, 3), "each": round(each, 5),
+               "expected": round(still + each * (hands if key == "hands" else frames), 3),
                "chance": round(chance(key, known), 3)}
         rows.append(row if person is None else {**row, "person": person})
     rows = taken_up(rows, before)
@@ -238,7 +252,7 @@ def taken_up(rows, before):
     was = {name(row): (row, item(row)) for row in before
            if (over(row) or "kept" in row) and row["key"] not in AFTER}
     for row in rows:
-        stored = (STORED.get(row["key"]), row.get("person")) in begun
+        stored = any((key, row.get("person")) in begun for key in STORED.get(row["key"], ()))
         if stored:
             row["stored"] = True
         shown = was.pop(name(row), (None, {}))[1]

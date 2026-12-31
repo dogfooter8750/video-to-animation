@@ -67,6 +67,38 @@ export function skeleton(ctx, points, map, width, sides = SIDE) {
   dots(ctx,points,map,width * .95);
 }
 
+// Each finger is one line from its tip to the wrist: four points for each of the five, and the wrist is the last one.
+function fingers(ctx, hands, map, width, sides) {
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (const over of [false,true]) hands.forEach((points,hand) => {
+    if (!points) return;
+    ctx.strokeStyle = over ? sides[hand + 1] : DARK;
+    ctx.lineWidth = over ? width : width * 1.9;
+    ctx.beginPath();
+    for (let tip = 0; tip < 20; tip += 4) {
+      ctx.moveTo(...map(points[tip]));
+      for (const i of [tip + 1,tip + 2,tip + 3,20]) ctx.lineTo(...map(points[i]));
+    }
+    ctx.stroke();
+  });
+}
+
+// The left eye, the right one, the eyebrows in the same order, the lips from outside and from inside: the side of each line,
+// and whether it ends where it began.
+const FACE = [[1,true],[2,true],[1,false],[2,false],[0,true],[0,true]];
+
+function features(ctx, lines, map, width, sides) {
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (const over of [false,true]) FACE.forEach(([side,closed],i) => {
+    ctx.strokeStyle = over ? sides[side] : DARK;
+    ctx.lineWidth = over ? width : width * 1.9;
+    ctx.beginPath();
+    lines[i].forEach((point,k) => k ? ctx.lineTo(...map(point)) : ctx.moveTo(...map(point)));
+    if (closed) ctx.closePath();
+    ctx.stroke();
+  });
+}
+
 function badge(ctx, n, [x,y], radius, fill) {
   ctx.beginPath();
   ctx.arc(x,y - radius * 1.25,radius,0,7);
@@ -79,23 +111,25 @@ function badge(ctx, n, [x,y], radius, fill) {
   ctx.fillText(n,x,y - radius * 1.2);
 }
 
-// `picture` fills `box`. `people`: {n, outline, marks, joints, point}, each only when it is known.
+// `picture` fills `box`. `people`: {n, outline, marks, joints, hands, face, point}, each only when it is known. A face
+// that was looked for and not found is null.
 export function scene(ctx, box, picture, people, many) {
   const put = () => {if (picture) ctx.drawImage(picture,box.x,box.y,box.w,box.h)};
   const map = p => [box.x + p[0] * box.w,box.y + p[1] * box.h];
   ctx.imageSmoothingQuality = "high";
   put();
   if (!people.length) return;
-  const unit = Math.max(2,box.h / 190), posed = people.some(p => p.joints);
+  const unit = Math.max(2,box.h / 190), posed = people.some(p => p.joints || p.hands || p.face !== undefined);
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.x,box.y,box.w,box.h);
   ctx.clip();
-  if (people.some(p => p.outline || p.marks || p.joints)) {
+  if (posed || people.some(p => p.outline || p.marks)) {
     ctx.fillStyle = posed ? "#0a0b0ea8" : "#0a0b0e7d";
     ctx.fillRect(box.x,box.y,box.w,box.h);
   }
-  for (const {n,outline,marks,joints} of people) {
+  for (const {n,outline,marks,joints,hands,face} of people) {
+    const sides = many ? Array(3).fill(color(n,many)) : SIDE;
     if (outline?.length > 2) {
       ctx.save();                                    // the person stays bright, and a little less under the bones
       trace(ctx,outline,map);
@@ -113,11 +147,13 @@ export function scene(ctx, box, picture, people, many) {
         }
       }
     }
-    if (joints) skeleton(ctx,joints,map,unit * 1.25,many ? Array(3).fill(color(n,many)) : SIDE);
+    if (joints) skeleton(ctx,joints,map,unit * 1.25,sides);
     else if (marks) dots(ctx,marks,map,unit * 1.5);
+    if (hands) fingers(ctx,hands,map,unit * .65,sides);
+    if (face) features(ctx,face,map,Math.max(1,unit * .4),sides);
   }
-  for (const {n,outline,marks,joints,point} of people) {
-    const shape = [outline,joints,marks].find(points => points?.length);
+  for (const {n,outline,marks,joints,hands = [],face,point} of people) {
+    const shape = [outline,joints,marks,...hands,...(face || [])].find(points => points?.length);
     const radius = Math.max(8,box.h * .026);
     if (shape && many) badge(ctx,n,map(shape.reduce((a,b) => b[1] < a[1] ? b : a)),radius,color(n,many));
     if (shape || !point) continue;

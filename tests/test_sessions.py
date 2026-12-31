@@ -18,7 +18,7 @@ import time
 
 import pytest
 
-from motion import paths, scenes, server, sessions, transfer, web_media
+from motion import paths, scenes, server, sessions, steps, transfer, web_media
 from motion.models import atomic_json, digest
 from motion.tool_paths import find_media_tool
 from motion.web_media import interval, inspect_video
@@ -55,7 +55,7 @@ class FakeBackend:
             atomic_json(folder / "verified.json", {
                 "run": run, "ok": True, "clip": digest(folder / "clip.mp4"),
                 "terms": digest(folder / "terms.txt"), "draft": digest(folder / "draft.json"),
-                "files": {key: digest(folder / name) for key, (name, _) in sessions.OUTPUTS.items()},
+                "files": {key: digest(folder / name) for key, (name, _) in sessions.OUTPUTS.items() if key != "face"},
             })
         progress(2, 2)
 
@@ -224,7 +224,7 @@ def test_a_job_of_an_older_version_opens_and_saves(tmp_path, movie, old):
         file.write_bytes(old)
         api.call(f"jobs/{key}/select", PICK)
         files = api.wait(key, "done")["files"]
-        assert set(files) == sessions.OUTPUTS.keys()
+        assert set(files) == sessions.OUTPUTS.keys() - {"face"}
     with running(tmp_path, backend) as api:                     # opened again later
         view = api.call("jobs/" + key)
         assert (view["state"], view["files"]) == ("done", files) and not {"confirmed", "kind"} & view.keys()
@@ -614,6 +614,166 @@ def test_short_trial_preserves_picked_frame_and_original_range(tmp_path, movie):
         assert fake.calls == ["track", "convert"]
 
 
+def with_shares(fake, shares):
+    """What the real program writes into its report when it has read the hands."""
+    process = fake.process
+
+    def wrapped(stage, folder, run, selection, progress, cancel):
+        process(stage, folder, run, selection, progress, cancel)
+        if stage == "convert" and (selection.get("fingers") or shares != [.8, .25]):
+            atomic_json(folder / "verified.json", sessions.read(folder, "verified.json") | {"fingers": shares})
+    fake.process = wrapped
+    return fake
+
+
+def test_fingers_are_a_field_of_the_selection_only_when_they_are_on(tmp_path, movie):
+    fake = with_shares(FakeBackend(expected=None), [.8, .25])
+    given, process = [], fake.process
+    fake.process = lambda stage, folder, run, selection, *rest: (
+        given.append(selection), process(stage, folder, run, selection, *rest))
+    with running(tmp_path, fake) as api:
+        key = api.create(movie)
+        route = f"jobs/{key}/"
+        for wrong in (1, 0, "true", None, []):
+            assert api.call(route + "select", PICK | {"fingers": wrong}, 400)["error"] == "fields"
+        picked = {"frame": 0, "points": [PICK["point"]]}
+        view = api.call("jobs/" + key)
+        assert view["picked"] is None and view["fingers"] is None and view["state"] == "needs_user" and given == []
+        for fingers, selection, shares in ((True, PICK | {"fingers": True}, [.8, .25]), (False, PICK, None),
+                                           (True, PICK | {"fingers": True}, [.8, .25])):
+            given.clear()
+            api.call(route + "select", PICK | {"fingers": fingers})
+            done = api.wait(key, "done")
+            assert given == [selection] * 2 == [sessions.read(api.app.sessions.jobs / key, "session.json")["selection"]] * 2
+            assert done["picked"] == picked | ({"fingers": True} if fingers else {}) and done["fingers"] == shares
+            assert [s["key"] for s in done["progress"]["steps"]].count("hands") == fingers
+        given.clear()
+        api.call(route + "select", PICK)                     # nothing said about them is the same as off
+        assert api.wait(key, "done")["fingers"] is None and given == [PICK] * 2
+
+
+def with_face(fake, face):
+    """A program that reads a face into `face` of the frames, and leaves its file only when it did, as the real one."""
+    process = fake.process
+
+    def wrapped(stage, folder, run, selection, progress, cancel):
+        process(stage, folder, run, selection, progress, cancel)
+        if stage == "convert":
+            report = sessions.read(folder, "verified.json")
+            (folder / "face.csv").unlink(missing_ok=True)
+            if selection.get("fingers"):
+                report["face"] = face
+                if face:
+                    (folder / "face.csv").write_bytes(b"Timecode\n")
+                    report["files"]["face"] = digest(folder / "face.csv")
+            atomic_json(folder / "verified.json", report)
+    fake.process = wrapped
+    return fake
+
+
+def test_a_face_is_a_file_and_a_share_of_the_result(tmp_path, movie):
+    with running(tmp_path, with_face(FakeBackend(expected=None), .661)) as api:
+        key = api.create(movie)
+        route, root = f"jobs/{key}/", api.app.sessions.jobs / key
+        assert api.call("jobs/" + key)["face"] is None
+        api.call(route + "select", PICK | {"fingers": True})
+        on = api.wait(key, "done")
+        assert on["face"] == .661 and set(on["files"]) == set(sessions.OUTPUTS)
+        assert [s["key"] for s in on["progress"]["steps"]][-4:-1] == ["smooth", "face", "export"]
+        assert api.call(route + "files/face") == b"Timecode\n"
+        conn = http.client.HTTPConnection(api.app.address, timeout=PATIENCE)
+        try:
+            conn.request("GET", f"/api/{route}files/face", headers={"Origin": "http://" + api.app.address, "X-VTA-Request": "1"})
+            reply = conn.getresponse()
+            assert reply.getheader("Content-Type").startswith("text/csv") and "face.csv" in reply.getheader("Content-Disposition")
+        finally:
+            conn.close()
+        stopped = sessions.read(root, "session.json") | {"stage": "preview"}      # while the preview was drawn
+        assert sessions.verified_export(root, stopped)
+        (root / "face.csv").write_bytes(b"changed")
+        assert not sessions.verified_export(root, stopped)
+        view = api.call("jobs/" + key)
+        assert "face" not in view["files"]
+        api.call(route + "files/face", status=403)
+        api.call(route + "select", PICK)                     # off again: nothing of it is shown or given out
+        off = api.wait(key, "done")
+        assert off["face"] is None and off["fingers"] is None and set(off["files"]) == sessions.OUTPUTS.keys() - {"face"}
+        assert "face" not in [s["key"] for s in off["progress"]["steps"]] and not (root / "face.csv").exists()
+        api.call(route + "files/face", status=403)
+
+
+def test_a_result_whose_face_does_not_match_its_record_is_no_result(tmp_path, movie):
+    fake = with_face(FakeBackend(expected=None), .5)
+    process = fake.process
+
+    def spoiled(stage, folder, *rest):
+        process(stage, folder, *rest)
+        if stage == "convert":
+            (folder / "face.csv").write_bytes(b"of another conversion")
+    fake.process = spoiled
+    with running(tmp_path, fake) as api:
+        key = api.create(movie)
+        api.call(f"jobs/{key}/select", PICK | {"fingers": True})
+        failed = api.wait(key, "failed")
+        assert failed["files"] == [] and failed["face"] is None
+
+
+@pytest.mark.parametrize("face,shown", [(0, 0), (1, 1), (True, None), (1.5, None), (-.1, None), ("1", None), ([.5], None)])
+def test_a_strange_share_of_the_face_is_not_shown(tmp_path, movie, face, shown):
+    with running(tmp_path, with_face(FakeBackend(expected=None), face)) as api:
+        key = api.create(movie)
+        api.call(f"jobs/{key}/select", PICK | {"fingers": True})
+        done = api.wait(key, "done")
+        assert done["face"] == shown and type(done["face"]) is type(shown) and ("face" in done["files"]) == bool(face)
+
+
+def test_a_stopped_job_goes_on_with_its_fingers(tmp_path, movie):
+    fake = FakeBackend(PICK | {"fingers": True})             # it refuses any other selection
+    fake.hold.set()
+    with running(tmp_path, fake) as api:
+        key = api.create(movie)
+        api.call(f"jobs/{key}/select", PICK | {"fingers": True})
+        assert fake.entered.wait(5)
+        api.call(f"jobs/{key}/cancel", {})
+        assert api.wait(key, "canceled")["picked"]["fingers"] is True
+        fake.hold.clear()
+        fake.error = True
+        api.call(f"jobs/{key}/resume", {})
+        api.wait(key, "failed")
+        fake.error = False
+        api.call(f"jobs/{key}/resume", {})
+        assert api.wait(key, "done")["picked"]["fingers"] is True
+
+
+def test_a_short_trial_has_fingers_too(tmp_path, movie):
+    pick = PICK | {"frame": 58, "fingers": True}
+    with running(tmp_path, FakeBackend(pick)) as api:
+        key = long_job(api, three_seconds(tmp_path, movie))
+        api.call(f"jobs/{key}/select", pick | {"trial": True, "frame": 88})
+        data = api.wait(key, "done")
+        assert data["frames"] == 60 and data["picked"] == {"frame": 58, "points": [PICK["point"]], "fingers": True}
+
+
+@pytest.mark.parametrize("shares", [[.5], [.5, .5, .5], [.5, 1.5], [-.1, .5], [True, .5], [None, .5], ["1", "1"], {"L": 1}, .5])
+def test_a_strange_share_of_read_hands_is_not_shown(tmp_path, movie, shares):
+    with running(tmp_path, with_shares(FakeBackend(expected=None), shares)) as api:
+        key = api.create(movie)
+        api.call(f"jobs/{key}/select", PICK | {"fingers": True})
+        done = api.wait(key, "done")
+        assert done["fingers"] is None and set(done["files"]) == sessions.OUTPUTS.keys() - {"face"}
+
+
+def test_the_page_is_told_what_fingers_cost_before_they_are_on(tmp_path, movie):
+    with running(tmp_path, FakeBackend()) as api:
+        key = api.create(movie)
+        assert api.call("jobs/" + key)["estimate"] is None                                # nothing is known about this PC
+        steps.speed_file().parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(steps.speed_file(), {"schema": steps.SPEED, "runs": [
+            {"people": 1, "steps": {"pose": {"still": 1, "each": 1.25}}}]})
+        view = api.call("jobs/" + key)
+        assert view["estimate"]["hands"] == [round(1 + 2.6 * 24 + 2 + .12 * 24)] * 2 and set(view["rate"]) == set(view["estimate"])
+
+
 def test_ogg_theora_upload_is_cut_like_other_videos(tmp_path, tmp_path_factory):
     # Keyframes only: FFmpeg 8's own decoder rejects some inter frames of its libtheora encoder.
     data = ogg(tmp_path_factory, "-f", "lavfi", "-i", "testsrc2=s=192x108:r=30:d=1",
@@ -740,7 +900,8 @@ def test_the_failure_log_carries_no_paths(tmp_path, movie):
         api.call("jobs/" + key + "/select", PICK)
         api.wait(key, "failed")
         folder = api.app.sessions.jobs / key
-        stage = {"error": "processing", "failure": "RuntimeError", "trace": [["body.py", "run", 10]], "note": str(folder)}
+        stage = {"error": "processing", "failure": "RuntimeError", "trace": [["body.py", "run", 10]], "hands_read": 31,
+                 "face_read": 20, "note": str(folder)}
         atomic_json(folder / "timings.json", {"run": "x", "stages": {"body": stage}})
         atomic_json(folder / "people/p2/timings.json", {"run": "x", "stages": {"track": {"error": "memory"}}})
         raw = api.call("jobs/" + key + "/files/log")

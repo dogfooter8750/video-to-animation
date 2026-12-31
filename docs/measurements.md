@@ -7,6 +7,8 @@ English · [한국어](measurements.ko.md) · [日本語](measurements.ja.md) ·
 
 Times depend on the clip and the PC. Try a short range first.
 
+The conversion times on this page were measured before the mannequin was replaced. The current mannequin is drawn more like a real person, so creating the result video takes longer. When converting a 101-frame video on a GTX 1660 SUPER, the final step of saving the FBX and drawing the result video went from 32 to 88 seconds.
+
 ## One three second clip
 
 The same mannequin video (384 × 512, 30 fps, 90 frames) was converted once on each system, up to the finished preview.
@@ -24,6 +26,27 @@ On one Windows PC, processing the same pose estimates with 1, 2, 4, 8 or 12 CPU 
 ## Single-person action clips
 
 On a Windows PC with a GTX 1660 SUPER (6 GiB) while other tasks were running, converting one person in a 4 to 10 second clip (101 to 378 frames) took 8 to 33 minutes. The time follows the number of frames more than the seconds. When the person is lost in some frames or may have been swapped with someone else, the clip is tracked once more in the opposite direction as a check, which takes longer. The 33 minutes were for 6.3 seconds at 60 frames per second (378 frames), and 19 of them went into tracking it both ways.
+
+## Fingers
+
+Measured on a Windows PC with a GTX 1660 SUPER (6 GiB) while other tasks were running. Reading both hands of one person took 2.5 to 3.2 seconds per frame. That is about the time a frame takes without fingers, so the whole conversion takes about twice as long. PyTorch used 2.7 GiB of graphics memory for pose estimation and 3.6 GiB while reading the hands.
+
+| Video | Left hand read | Right hand read |
+| --- | ---: | ---: |
+| A dance with wide arm movements (1280×720, 24 fps, 134 frames) | 87% | 80% |
+| A kick in a karate uniform, then crossed arms (360×640, 24 fps, 103 frames) | 65% | 30% |
+
+When the FBX files of both videos were loaded back into Blender, bone positions were off by 0.002 mm or less.
+
+## Face
+
+On the same PC, reading the expression took 0.07 seconds per frame. That is about 3% of the time for the fingers, and it does not use the graphics card.
+
+| Video | Face read |
+| --- | ---: |
+| Singing and dancing with a mop, upper body (1080×1920, 24 fps, 147 frames) | 82% |
+| A dance with wide arm movements (1280×720, 24 fps, 134 frames) | 80% |
+| A kick in a karate uniform, then crossed arms (360×640, 24 fps, 103 frames) | 66% |
 
 ## On a Mac
 

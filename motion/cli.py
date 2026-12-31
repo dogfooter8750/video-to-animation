@@ -43,6 +43,8 @@ MESSAGES = {
     "rig_count": ("모델 출력과 관절표의 관절 수가 맞지 않아요. 모델과 관절표가 모두 관절 127개를 쓰는 버전인지 확인해 주세요.",
                   "The model output and the joint table have different joint counts. Use versions of both "
                   "with 127 joints."),
+    "face": ("인체 모델의 얼굴을 읽지 못했어요. doctor 명령으로 설치 상태를 확인해 주세요.",
+             "Could not read the face of the body model. Run the doctor command to check the installation."),
     "uv": ("uv를 설치한 뒤 다시 실행해 주세요.", "Install uv, then run this again."),
     "platform": ("Windows 11 x64, Linux x86-64 또는 애플 칩 맥에서 실행해 주세요.",
                  "Run this on Windows 11 x64, Linux x86-64 or a Mac with Apple silicon."),

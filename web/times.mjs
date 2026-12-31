@@ -29,15 +29,17 @@ export function clockTime(t, language, date) {
 }
 
 // Quick and slow seconds of a conversion on this PC. `rate` in docs/local-api.md. null while it is not known.
-export function takes(rate, frames, people = 1) {
+// `hands`: what the fingers of each person take on top, also quick and slow.
+export function takes(rate, frames, people = 1, hands = null) {
   if (!rate) return null;
+  if (hands) return takes(rate, frames, people).map((seconds, i) => seconds + people * hands[i]);
   const part = ({fixed, frame}) => [0, 1].map(i => fixed[i] + frame[i] * frames);
   if (people < 2) return part(rate.one);
   const [group, person] = [part(rate.group), part(rate.person)];
   return group.map((seconds, i) => seconds + people * person[i]);
 }
-export function estimate(t, seconds) {
+export function estimate(t, seconds, one = "estimateOne") {
   if (!seconds) return t("firstTime");
   const [quick, slow] = seconds, [a, b] = seconds.map(s => roughly(t, s));
-  return slow - quick <= .2 * slow || a === b ? t("estimateOne", {t: roughly(t, (quick + slow) / 2)}) : t("estimateRange", {a, b});
+  return slow - quick <= .2 * slow || a === b ? t(one, {t: roughly(t, (quick + slow) / 2)}) : t("estimateRange", {a, b});
 }

@@ -284,6 +284,116 @@ def test_starting_again_after_everyone_failed_tries_them_again(tmp_path, movie, 
         assert (("people", 0) in fake.calls) == (step == "people")    # finished numbering is reused
 
 
+class FingerGroup(FakeGroup):
+    """Person 1 has the left hand read more than the right one, and so on."""
+
+    def do_convert(self, folder, run, selection, progress, cancel, who):
+        super().do_convert(folder, run, selection, progress, cancel, who)
+        if selection.get("fingers"):
+            for name in layout.KEEP_RUN[2:]:
+                (folder / "pipeline" / run / name).write_bytes(b"hands")
+            atomic_json(folder / "verified.json", sessions.read(folder, "verified.json") | {"fingers": [.1 * who, .9]})
+
+
+def test_everyone_in_a_group_gets_fingers_and_a_share_of_their_own(tmp_path, movie):
+    fake = FingerGroup()
+    fake.fail[2] = RuntimeError("private diagnostic")
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        for wrong in (1, "yes", None):
+            assert api.call(prefix + "select", GROUP | {"fingers": wrong}, 400)["error"] == "fields"
+        api.call(prefix + "select", GROUP | {"fingers": True})
+        first = api.wait(key, "done")
+        assert first["picked"] == GROUP | {"fingers": True} and first["fingers"] is None
+        assert [p["fingers"] for p in first["group"]["people"]] == [[.1, .9], None, [pytest.approx(.3), .9]]
+        assert [s["key"] for s in first["progress"]["steps"]].count("hands") == 3
+        assert {k for _, s in fake.selections for k in s} == {"frame", "point", "exclude", "preview", "fingers"}
+        kept = layout.run_dir(layout.person_dir(root, 0)) / "m3"
+        assert sorted(p.name for p in kept.iterdir()) == [
+            "face.json", "face.npz", "fingers.json", "fingers.npz", "refined.json", "refined.npz"]
+        # The person who failed is converted again, with fingers as well.
+        fake.fail.clear()
+        fake.selections.clear()
+        api.call(prefix + "retry", {})
+        second = api.wait(key, "done")
+        assert [(who, s["fingers"]) for who, s in fake.selections] == [(2, True)] * 2
+        assert [p["fingers"][0] for p in second["group"]["people"]] == pytest.approx([.1, .2, .3])
+        assert sessions.read(root, "verified.json")["group"]["fingers"]["2"] == [.2, .9]
+        # A report that was damaged says nothing about the hands, and the files stay.
+        report = sessions.read(root, "verified.json")
+        report["group"]["fingers"] = {"1": [2, .5], "3": [.3, .9]}
+        atomic_json(root / "verified.json", report)
+        view = api.call("jobs/" + key)
+        assert [p["fingers"] for p in view["group"]["people"]] == [None, None, [.3, .9]] and view["files"] == second["files"]
+        # And without fingers there is no word about them.
+        fake.selections.clear()
+        api.call(prefix + "select", GROUP | {"fingers": False})
+        third = api.wait(key, "done")
+        assert third["picked"] == GROUP and [p["fingers"] for p in third["group"]["people"]] == [None] * 3
+        assert not any("fingers" in s for _, s in fake.selections)
+        assert "fingers" not in sessions.read(root, "verified.json")["group"]
+        assert "hands" not in [s["key"] for s in third["progress"]["steps"]]
+
+
+class FaceGroup(FingerGroup):
+    """Person 1 has a face, nothing was read of person 2's, and person 3's folder has an old file nobody vouches for."""
+
+    def do_convert(self, folder, run, selection, progress, cancel, who):
+        super().do_convert(folder, run, selection, progress, cancel, who)
+        if selection.get("fingers"):
+            report = sessions.read(folder, "verified.json")
+            if who != 2:
+                (folder / "face.csv").write_bytes(b"face of %d\n" % who)
+            if who == 1:
+                report["files"]["face"] = digest(folder / "face.csv")
+            atomic_json(folder / "verified.json", report | {"face": [.75, 0, 0][who - 1]})
+        else:
+            (folder / "face.csv").unlink(missing_ok=True)
+
+
+def test_a_face_belongs_to_the_person_it_was_read_from(tmp_path, movie):
+    fake = FaceGroup()
+    with running(tmp_path, fake) as api:
+        key, prefix, root = start(api, movie)
+        api.call(prefix + "select", GROUP | {"fingers": True})
+        done = api.wait(key, "done")
+        people = done["group"]["people"]
+        assert done["face"] is None and [p["face"] for p in people] == [.75, 0, 0]
+        assert [sorted(p["files"]) for p in people] == [["contacts", "face", "inplace", "motion"]] + [["contacts", "inplace", "motion"]] * 2
+        assert [name for name in done["files"] if name.endswith("face")] == ["p1-face"]
+        steps = [s["key"] for s in done["progress"]["steps"]]
+        assert steps.count("face") == 3 and steps.index("face") == steps.index("export") - 1
+        assert api.call(prefix + "files/p1-face") == b"face of 1\n"
+        for name in ("p2-face", "p3-face", "face"):
+            api.call(prefix + "files/" + name, status=403)
+        with zipfile.ZipFile(io.BytesIO(api.call(prefix + "files/all"))) as packed:
+            assert [name for name in packed.namelist() if "face" in name] == ["p1-face.csv"]
+            assert packed.read("p1-face.csv") == b"face of 1\n"
+        path = layout.person_dir(root, 0) / "face.csv"
+        assert path.exists()                                          # kept when the intermediates went
+        path.write_bytes(b"changed")
+        api.call(prefix + "files/p1-face", status=403)
+        path.write_bytes(b"face of 1\n")
+        report = sessions.read(root, "verified.json")
+        atomic_json(root / "verified.json", report | {"group": report["group"] | {"face": {"1": 2, "2": True, "3": .5}}})
+        view = api.call("jobs/" + key)
+        assert [p["face"] for p in view["group"]["people"]] == [None, None, .5] and view["files"] == done["files"]
+        # Without fingers nothing of it is left.
+        api.call(prefix + "select", GROUP)
+        off = api.wait(key, "done")
+        assert [p["face"] for p in off["group"]["people"]] == [None] * 3 and not [n for n in off["files"] if "face" in n]
+        assert "face" not in [s["key"] for s in off["progress"]["steps"]] and "face" not in sessions.read(root, "verified.json")["group"]
+        assert not list(root.rglob("face.csv"))
+        api.call(prefix + "files/p1-face", status=403)
+        # And one person alone starts without what the group left.
+        api.call(prefix + "select", GROUP | {"fingers": True})
+        api.wait(key, "done")
+        (root / "face.csv").write_bytes(b"old")
+        api.call(prefix + "select", {"frame": 0, "points": POINTS[:2]})
+        api.wait(key, "done")
+        assert not list(root.rglob("face.csv"))
+
+
 def test_canceled_job_resumes_without_redoing_finished_people(tmp_path, movie):
     fake = FakeGroup()
     gate = threading.Event()

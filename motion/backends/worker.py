@@ -29,6 +29,14 @@ def check_file(name):
         raise models.PreparationError("damaged")
 
 
+def check_face():
+    """What only a conversion with fingers needs. Looked at first: it is used a quarter of an hour later."""
+    from ..m2.kp2d import FACE_MODEL
+    check_file("mediapipe/" + FACE_MODEL)
+    if models.face_state() != "ready":
+        raise models.PreparationError("damaged")
+
+
 def peak_mib():
     if os.name != "nt":
         import resource

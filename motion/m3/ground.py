@@ -16,7 +16,7 @@ DEFAULTS = {"enabled": True, "tau_s": 0.25, "hold": 1.0, "base_weight": 0.02,
             "pen_weight": 10.0, "air_weight": 1.0, "land_s": 0.15, "len_ref_s": 0.5,
             "min_anchor_s": 0.2, "iters": 12, "uneven_m": 0.25}
 
-# assets/mannequin/make_mannequin.py의 쉼 자세 치수. 모든 조각은 뼈 하나에 붙는다.
+# 몸을 이루는 조각의 쉼 자세 치수. 관절은 assets/mannequin/bones.txt 의 자리다. 모든 조각은 뼈 하나에 붙는다.
 SURFACE = []  # (조각 이름, 뼈, 종류, 쉼 자세의 세계 좌표 치수)
 
 
@@ -48,12 +48,12 @@ def _ell(name, bone, center, radii, n=14):
 for side, s in (("Left", 1), ("Right", -1)):
     def P(p):
         return (p[0] * s, p[1], p[2])
-    _cyl(side + "Shoulder", side + "Shoulder", P((0.04, 0, 1.41)), P((0.17, 0, 1.41)), 0.035, 0.04)
-    _sphere(side + "Arm.ball", side + "Arm", P((0.19, 0, 1.41)), 0.052)
-    _cyl(side + "Arm", side + "Arm", P((0.19, 0, 1.41)), P((0.47, 0, 1.41)), 0.048, 0.040)
-    _sphere(side + "ForeArm.ball", side + "ForeArm", P((0.47, 0, 1.41)), 0.041)
-    _cyl(side + "ForeArm", side + "ForeArm", P((0.47, 0, 1.41)), P((0.73, 0, 1.41)), 0.040, 0.031)
-    _box(side + "Hand", side + "Hand", P((0.785, 0, 1.40)), (0.11, 0.09, 0.055))
+    _cyl(side + "Shoulder", side + "Shoulder", P((0.04, 0, 1.41)), P((0.145, 0, 1.41)), 0.035, 0.04)
+    _sphere(side + "Arm.ball", side + "Arm", P((0.165, 0, 1.41)), 0.052)
+    _cyl(side + "Arm", side + "Arm", P((0.165, 0, 1.41)), P((0.445, 0, 1.41)), 0.048, 0.040)
+    _sphere(side + "ForeArm.ball", side + "ForeArm", P((0.445, 0, 1.41)), 0.041)
+    _cyl(side + "ForeArm", side + "ForeArm", P((0.445, 0, 1.41)), P((0.705, 0, 1.41)), 0.040, 0.031)
+    _box(side + "Hand", side + "Hand", P((0.76, 0, 1.40)), (0.11, 0.09, 0.055))
     _sphere(side + "UpLeg.ball", side + "UpLeg", P((0.09, 0, 0.93)), 0.075)
     _cyl(side + "UpLeg", side + "UpLeg", P((0.09, 0, 0.93)), P((0.09, 0, 0.50)), 0.075, 0.055)
     _sphere(side + "Leg.knee", side + "Leg", P((0.09, 0, 0.50)), 0.056)

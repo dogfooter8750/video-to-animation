@@ -42,6 +42,7 @@ OUTPUTS = {
     "motion": ("motion.fbx", "application/octet-stream"),
     "inplace": ("inplace.fbx", "application/octet-stream"),
     "contacts": ("contacts.json", "application/json"),
+    "face": ("face.csv", "text/csv"),                # only when a face was read
     "compare": ("compare.mp4", "video/mp4"),
 }
 # Several people: one FBX with everyone, and one ZIP of every file. A one person job never has these.
@@ -51,7 +52,7 @@ STAGE_OUTPUTS = {
 }
 KNOWN = {**OUTPUTS, **STAGE_OUTPUTS}
 SAVED = {"compare": "compare.mp4", "all": "people.zip"}      # what the user gets, where that is not the file's own name
-PERSON_FILE = re.compile(r"p([1-9])-(motion|inplace|contacts)")
+PERSON_FILE = re.compile(r"p([1-9])-(motion|inplace|contacts|face)")
 MIN_GAP = 0.02   # picked points closer than this (share of the frame) are one person clicked twice
 ACTIVE = {"queued", "running", "canceling"}
 FILMED = {"joints": "marked", "pose": "posed"}       # steps that go through one person at a time, and what they count
@@ -122,6 +123,11 @@ class TrackingIssue(Problem):
         self.frame, self.near = frame, near
 
 
+def hands_of(doc):
+    """How many frames of each person have their hands read in this job."""
+    return len(steps.hand_frames(doc["frames"], doc["fps"])) if doc["selection"].get("fingers") else 0
+
+
 def missed_at_once(near, frame, picked):
     """Did tracking lose the spot close to the picked frame? `near` is the distance it reports, when it does."""
     return (near if near is not None else abs(frame - picked)) <= NOBODY_NEAR
@@ -137,7 +143,8 @@ def unfound_numbers(value, count):
 
 # The fields of a stage record that go into the log. The worker keeps no messages or paths in them.
 REPORTED = ("error", "exit", "failure", "trace", "frame", "wall_s", "compute_s", "precision", "torch",
-            "allocated_mib", "reserved_mib", "peak_ram_mib", "free_before_mib", "free_after_mib", "shared_slow")
+            "allocated_mib", "reserved_mib", "peak_ram_mib", "free_before_mib", "free_after_mib", "shared_slow",
+            "hands_read", "face_read")
 
 
 def issue(reason, frame, frames):
@@ -158,6 +165,22 @@ class Backend(Protocol):
 def fields(doc, required, optional=()):
     if not isinstance(doc, dict) or not set(required) <= doc.keys() <= set(required) | set(optional):
         raise Problem("fields")
+
+
+def with_fingers(selection, payload):
+    """The selection, which has the field only when fingers are on: tracking and the poses are the same without."""
+    if type(payload.get("fingers", False)) is not bool:
+        raise Problem("fields")
+    return {**selection, "fingers": True} if payload.get("fingers") else selection
+
+
+def share(value):
+    return value if type(value) in (int, float) and 0 <= value <= 1 else None
+
+
+def hand_shares(value):
+    """In how much of a clip the left and the right hand were read, or None."""
+    return value if isinstance(value, list) and len(value) == 2 and None not in map(share, value) else None
 
 
 def coordinates(pair):
@@ -251,7 +274,7 @@ def verified_export(root, doc):
     try:
         files = verified(root, doc)
         return all(digest(regular(root, OUTPUTS[key][0])) == files[key]
-                   for key in ("motion", "inplace", "contacts"))
+                   for key in ("motion", "inplace", "contacts", *(["face"] if "face" in files else [])))
     except (ValueError, OSError, Problem, TypeError, KeyError):
         return False
 
@@ -427,7 +450,8 @@ class Sessions:
                         trial=data.get("trial"), progress=steps.show(data, awake.now()),
                         issue=data.get("issue"), unfound=data.get("unfound") or [], views=[])
             picked = data.get("selection")
-            safe["picked"] = picked and {"frame": picked["frame"], "points": picked.get("points") or [picked["point"]]}
+            safe["picked"] = picked and {"frame": picked["frame"], "points": picked.get("points") or [picked["point"]],
+                                         **({"fingers": True} if picked.get("fingers") else {})}
             if safe["progress"]:
                 step, now = self.showing.get(key, (None, None))
                 film = data.get("film") or {}
@@ -438,8 +462,8 @@ class Sessions:
             safe.update(rate=steps.rate(known), estimate=None)
             if safe["frames"]:
                 safe["space"] = space(root, safe["frames"])
-                safe["estimate"] = steps.estimate(safe["frames"], known)
-            safe.update(files=[], warnings=[], preview=None, group=None)
+                safe["estimate"] = steps.estimate(safe["frames"], known, len(steps.hand_frames(safe["frames"], safe["fps"])))
+            safe.update(files=[], warnings=[], preview=None, group=None, fingers=None, face=None)
             group = data.get("group")
             if group:
                 safe["group"] = self.group_view(root, data, group)
@@ -454,6 +478,7 @@ class Sessions:
                         safe["views"].append("compare")
                     if report.get("side"):
                         safe["views"].append("side")
+                    safe["fingers"], safe["face"] = hand_shares(report.get("fingers")), share(report.get("face"))
                     warning = report.get("warning")
                     if isinstance(warning, dict):
                         safe["issue"] = issue(warning.get("kind"), warning.get("frame"), data["frames"])
@@ -462,8 +487,11 @@ class Sessions:
                     if group and isinstance(report.get("group"), dict):
                         names = self.person_files(root, report["group"])
                         safe["files"] += [f"p{n}-{key}" for n, key in names]
+                        hands, faces = (report["group"].get(name) for name in ("fingers", "face"))
                         for row in safe["group"]["people"]:
                             row["files"] = [key for n, key in names if n == row["n"]]
+                            row["fingers"] = isinstance(hands, dict) and hand_shares(hands.get(str(row["n"]))) or None
+                            row["face"] = share(faces.get(str(row["n"]))) if isinstance(faces, dict) else None
                 except (OSError, ValueError, TypeError, KeyError, Problem):
                     pass
             return safe
@@ -480,10 +508,10 @@ class Sessions:
 
     def person_files(self, root, report):
         """`(person number, kind)` of every per-person file that still matches the record that was verified."""
-        from .group import layout
+        from .group import flow, layout
         found = []
         for number, row in report["people"].items():
-            for key, name in (("motion", "motion.fbx"), ("inplace", "inplace.fbx"), ("contacts", "contacts.json")):
+            for key, name in flow.files_of(row).items():
                 folder = layout.person_dir(root, int(number) - 1)
                 if self.hashed(regular(folder, name)) == row[key]:
                     found.append((int(number), key))
@@ -493,7 +521,8 @@ class Sessions:
         from .group import flow
         return {"count": group["count"], "step": group["step"], "current": group["current"], "points": group["points"],
                 "frame": data["selection"]["frame"],
-                "people": [{"n": p["n"], "state": p["state"], "error": p["error"], "frame": p["frame"], "files": []}
+                "people": [{"n": p["n"], "state": p["state"], "error": p["error"], "frame": p["frame"], "files": [],
+                            "fingers": None, "face": None}
                            for p in group["people"]],
                 "warnings": [{"kind": kind, "person": person, **span} for (kind, person), span in joined(
                     [((w["kind"], w["person"]), w["start"], w["end"]) for w in group.get("warnings", [])], data["frames"])][:64],
@@ -585,7 +614,7 @@ class Sessions:
                 if isinstance(payload, dict) and "points" in payload:
                     self.select_group(key, doc, root, state, payload)
                     return self.view(key)
-                fields(payload, ("frame", "point"), ("exclude", "trial", "unfound"))
+                fields(payload, ("frame", "point"), ("exclude", "trial", "unfound", "fingers"))
                 if type(payload.get("trial", False)) is not bool:
                     raise Problem("fields")
                 if state not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
@@ -594,8 +623,8 @@ class Sessions:
                 if type(n) is not int or not 0 <= n < doc["frames"] or not isinstance(excluded, list) or len(excluded) > 8:
                     raise Problem("point")
                 unfound = unfound_numbers(payload.get("unfound", []), 1)
-                selection = {"point": coordinates(payload["point"]), "frame": n,
-                             "exclude": [coordinates(x) for x in excluded]}
+                selection = with_fingers({"point": coordinates(payload["point"]), "frame": n,
+                                          "exclude": [coordinates(x) for x in excluded]}, payload)
                 trial = payload.get("trial") and doc["range"]["end"] - doc["range"]["start"] > 2
                 # Refuse before anything of the last result is deleted.
                 if self.backend is None:
@@ -671,7 +700,7 @@ class Sessions:
     def select_group(self, key, doc, root, state, payload):
         """Several people on one frame: `{"frame": n, "points": [[x, y], ...]}`, two to MAX_PEOPLE points."""
         from .group import flow
-        fields(payload, ("frame", "points"), ("unfound",))
+        fields(payload, ("frame", "points"), ("unfound", "fingers"))
         points, n = payload["points"], payload["frame"]
         if state not in {"needs_user", "failed", "canceled", "interrupted", "done"} or "frames" not in doc:
             raise Problem("state", 409)
@@ -683,6 +712,7 @@ class Sessions:
             if any(max(abs(a[0] - b[0]), abs(a[1] - b[1])) < MIN_GAP for b in points[:i]):
                 raise Problem("point")
         unfound = unfound_numbers(payload.get("unfound", []), len(points))
+        selection = with_fingers({"frame": n, "points": points}, payload)
         if self.backend is None:
             raise Problem("backend_unavailable", 503)
         if key in self.active or key in self.previewing:     # a search still looking does not touch these folders
@@ -690,7 +720,7 @@ class Sessions:
         flow.reset(root)
         doc.pop("film", None)
         doc["unfound"] = unfound
-        doc["selection"] = {"frame": n, "points": points}
+        doc["selection"] = selection
         doc["group"] = flow.new_state(doc["selection"])
         self.enqueue(key, doc, "track")
 
@@ -871,7 +901,7 @@ class Sessions:
             known = steps.runs()
             again = doc["stage"] == "preview"
             rows = (steps.again(doc.get("steps"), doc["frames"], known) if again else
-                    steps.plan(doc["frames"], known, before=doc.pop("before", ())))
+                    steps.plan(doc["frames"], known, before=doc.pop("before", ()), hands=hands_of(doc)))
             for stage in ("preview",) if again else ("track", "convert"):
                 with self.lock:
                     if cancel.is_set():
@@ -1015,8 +1045,7 @@ class Sessions:
                     verified(root, doc)
                     number, kind = int(found[1]), found[2]
                     wanted = read(root, "verified.json")["group"]["people"][str(number)][kind]
-                    filename = {"motion": "motion.fbx", "inplace": "inplace.fbx", "contacts": "contacts.json"}[kind]
-                    mime = "application/json" if kind == "contacts" else "application/octet-stream"
+                    filename, mime = OUTPUTS[kind]
                     base = layout.person_dir(root, number - 1)
                     shown = f"person-{number}_{filename}"
                 else:

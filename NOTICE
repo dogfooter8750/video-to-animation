@@ -20,9 +20,10 @@ This term requires no new user interface, advertising, splash screen or
 credit on ordinary generated output. It applies only to the identified
 material for which the authors may impose this term.
 
-The scripts in blender/ and assets/mannequin/make_mannequin.py are under
-GPL-3.0-or-later. See LICENSES/GPL-3.0-or-later.txt. The section 7(b)
-term above does not apply to these scripts or to third-party materials.
+The scripts in blender/ are under GPL-3.0-or-later. See
+LICENSES/GPL-3.0-or-later.txt. The script in unity/ is under Apache-2.0.
+See LICENSES/Apache-2.0.txt. The section 7(b) term above does not apply
+to these scripts or to third-party materials.
 For independently acquired models and packages see THIRD_PARTY_NOTICES.md.
 
 Additional permission under GNU AGPL version 3, section 7
@@ -58,3 +59,36 @@ Modified by dogfooter on 2026-12-20. Only the joint names and parent
 indices from rig.npz were retained and converted to plain text in their
 original order. See LICENSES/Apache-2.0.txt. This license applies to
 the table and does not relicense the separate SAM distribution.
+
+GNM head of the mannequin (Apache-2.0)
+
+assets/mannequin/mannequin.blend
+assets/mannequin/mannequin.fbx
+assets/mannequin/mannequin_hands.blend
+assets/mannequin/mannequin_hands.fbx
+Copyright 2026 Google LLC
+https://github.com/google/GNM/tree/69a73d4e70c0daacdb2af9e71cc8e52260868781
+Modified by dogfooter on 2026-12-31. The skin of the head, the eyeballs,
+the teeth, the tongue and the directions in which expressions move them
+were taken from GNM Head v4. The looks were fitted anew, the shape of the
+eyes was changed, the neck was smoothed, the front teeth were given a
+finer and rounder shape, new pictures were made for the skin, the irises
+and the teeth, and lashes and brows were added. In the two files with
+fingers the expressions were mixed into the 52 values of this tool. The
+other two have no expressions. See LICENSES/Apache-2.0.txt.
+
+MHR hands of the mannequin (Apache-2.0)
+
+The same four files
+Copyright (c) Meta Platforms, Inc. and affiliates.
+https://github.com/facebookresearch/MHR/tree/137525d1f27011afe65e475b9b3071518d43f954
+https://github.com/facebookresearch/MHR/releases/download/v1.2.2/mhr-assets-v1-lod1.zip
+Modified by dogfooter on 2026-12-31. The body was taken from lod1.npz. Its
+pose and lengths were changed to fit the skeleton of this tool, only its
+hands were kept, and new pictures were made for their skin. See
+LICENSES/Apache-2.0.txt.
+
+The clothes, the shoes, the hair and all pictures in these files are this
+project's own. The clothes were made anew over the body above. The
+pictures were made from photos of a face that an AI invented. They are not
+modeled on a real person.

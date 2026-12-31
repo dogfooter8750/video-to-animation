@@ -176,7 +176,23 @@ h2 { font-size:17px; line-height:1.42 }
 #review[open],#preview-recovery { flex:1 0 100% }
 #review-list { display:grid; gap:5px; max-height:162px; overflow:auto; padding:4px }
 #review-list button { text-align:left; justify-content:start; white-space:normal }
-#memory-row,#space-row { flex-basis:100%; justify-content:flex-end }
+#memory-row,#space-row,#fingers-row { flex-basis:100%; justify-content:flex-end }
+#pick-row { justify-content:flex-end }             /* the English line wraps the first time a PC is used */
+#fingers-row { flex-wrap:nowrap; align-items:stretch; gap:0 }
+#fingers-row label { position:relative; display:flex; cursor:pointer }
+#fingers-row input { position:absolute; inset:0; margin:0; opacity:0; pointer-events:none }
+#fingers-row span {
+  display:flex; flex:1; flex-wrap:wrap; align-items:center; justify-content:center; gap:0 9px; min-height:42px; padding:8px 14px;
+  background:var(--paper); border:1px solid var(--line); border-radius:8px 0 0 8px; font-size:14px; line-height:1.35; text-align:center;
+}
+#fingers-row label+label { margin-left:-1px }
+#fingers-row label+label span { border-radius:0 8px 8px 0 }
+#fingers-row b { font-weight:600 }
+#fingers-row small { font-size:12px; color:inherit; opacity:.72 }
+#fingers-row small:empty { display:none }
+#fingers-row :checked+span { position:relative; z-index:1; color:var(--accent); background:var(--soft); border-color:var(--accent) }
+#fingers-row :focus-visible+span { position:relative; z-index:2; outline:3px solid #a7d4ff; outline-offset:3px }
+#fingers-row :disabled+span { opacity:.5; cursor:default }
 #risk,#space { flex:1 1 250px }
 #risk.warn,#space { color:var(--sun) }
 #picked,#amount,#chosen-range,.ok { color:var(--accent); font-weight:600 }
@@ -265,8 +281,10 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   .control { display:grid; gap:12px; justify-content:stretch; grid-template-columns:minmax(0,1fr) }
   .actions button { flex:1 }
   #estimate { flex-basis:100% }
-  #downloads button:last-child { flex-basis:100% }
+  #downloads { align-items:stretch }                 /* a label of two lines beside one of one */
+  #downloads button { flex-basis:40% }
   #picked { flex-basis:100% }
+  #fingers-row label { flex:1 1 auto }
   .alert { font-size:13px; padding:9px 11px }
   footer { padding:15px }
   dialog { padding-inline:14px }
@@ -295,6 +313,7 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
 #group-table td { padding:6px; border-top:1px solid var(--line); vertical-align:middle }
 #group-table b { font-weight:800; margin-left:6px }
 #group-table .bad { color:#ff805d }
+#group-table small { display:block }
 .saves { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end }
 @media(max-width:760px) {
   #find-row,#chips { justify-content:flex-start }
@@ -305,6 +324,7 @@ dl div { display:grid; grid-template-columns:1fr 2fr; gap:10px; font-size:14px }
   #group-table td:last-child { grid-column:1/-1 }
   .saves { justify-content:flex-start }
   .saves button { flex:1 }
+  .saves:has(:nth-child(4)) button { flex-basis:40% }
 }
 
 /* The part to convert (range.js) and the conversion that runs (waiting.js). */

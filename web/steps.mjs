@@ -10,7 +10,8 @@ export const doing = step => ({people_look: "look", people_open: "open_track", p
   stage_export: "export", stage_preview: "preview"})[step] || step || "packing";
 // Steps that belong together under one name.
 export const parts = {look: "following", open_track: "following", follow: "following", recheck: "following",
-  joints: "posing", open_body: "posing", pose: "posing", smooth: "smoothing", export: "making", preview: "drawing",
+  joints: "posing", open_body: "posing", pose: "posing", hands: "hands",
+  smooth: "smoothing", face: "face", export: "making", preview: "drawing",
   people_look: "gathering", people_open: "gathering", people_follow: "gathering", people_crop: "gathering",
   stage: "staging", stage_export: "packing", stage_preview: "packing"};
 
@@ -26,6 +27,12 @@ export function share(step) {
   if (["done", "skipped"].includes(step.state)) return 1;
   if (step.total) return Math.min(1, step.done / step.total);
   return step.expected ? Math.min(.95, step.seconds / step.expected) : 0;
+}
+
+// How many frames are done, in frames of the clip: a few steps go through it twice (`per` in motion/steps.py).
+export function counted(step, frames) {
+  const turns = Math.max(1, Math.round(step.total / frames));
+  return {done: Math.floor(step.done / turns), total: Math.round(step.total / turns)};
 }
 
 const middle = (frame, frames) => (frame + .5) / frames;
@@ -99,7 +106,7 @@ export function picture(job, film) {
       const people = mine(film.people).map(({n, outline, marks}) => ({n, outline: outline[frame], marks: marks[frame]}));
       return people.some(({outline, marks}) => outline || marks) ? {frame, people} : null;
     }
-    case "between": case "follow": case "recheck": case "joints": case "pose": return null;
+    case "between": case "follow": case "recheck": case "joints": case "pose": case "hands": case "face": return null;
     default: return "motion";
   }
 }

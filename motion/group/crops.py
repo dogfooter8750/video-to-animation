@@ -66,10 +66,19 @@ def isolate(image, mask, origin, size, out_size, grow):
 
 
 def interior(mask):
-    """The point of a mask farthest from its edge (x, y), a safe place to click."""
+    """The point of a mask farthest from its edge (x, y), a safe place to click.
+
+    Only the middle half of the body is looked at, measured along its length. With an arm against the head the thickest
+    place can be the face, and a click there follows a face instead of a person."""
     if not mask.any():
         return None
     dist = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+    ys, xs = np.nonzero(mask)
+    spots = np.c_[xs, ys] - [xs.mean(), ys.mean()]
+    along = spots @ np.linalg.eigh(spots.T @ spots)[1][:, 1]
+    ends = np.abs(along - (along.min() + along.max()) / 2) > np.ptp(along) / 4
+    if not ends.all():
+        dist[ys[ends], xs[ends]] = 0
     y, x = np.unravel_index(int(np.argmax(dist)), dist.shape)
     return float(x), float(y)
 

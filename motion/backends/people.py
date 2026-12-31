@@ -30,11 +30,12 @@ from ..group.detect import PoseFinder
 from ..io import read_image, read_json, read_npz, write_json
 from ..m0_input import detect_cuts_info
 from ..m2 import kp2d, person_prompt
-from ..m5 import export
+from ..m5 import export, tail
+from ..m5.face_csv import SHAPES
 from ..paths import PINS, model_root
 from . import FrameIssue, counting, sam2_frames
 from .glance import Glance, outline
-from .worker import check_file, checked_sources
+from .worker import check_face, check_file, checked_sources
 
 PREVIEW_LONG_SIDE = 960
 TOP_HEIGHT_M = 1.7           # the mannequin: the height the horizon fit assumes for everyone
@@ -94,6 +95,8 @@ def prompts(request, progress):
     if cuts:
         raise FrameIssue("cut", cuts[0]["frame"])
     check_file("mediapipe/" + kp2d.POSE_MODEL)
+    if selection.get("fingers"):
+        check_face()
     clicks = [[x * (w - 1), y * (h - 1)] for x, y in points]
     runner = kp2d.MediaPipeRunner(with_hands=False, num_poses=person_prompt.NUM_POSES)
     try:
@@ -277,7 +280,7 @@ def stage_step(request, progress):
     geometry = read_json(out / "scene.json")["stage"]
     T = sk.load_target("mannequin26")
     progress(0, 0, "stage", step="stage")             # frames cannot be counted here
-    placed, report = [], {}
+    placed, fingers, faces, report = [], [], [], {}
     for k in done:
         folder = layout.person_dir(root, k)
         run = layout.run_dir(folder)
@@ -293,8 +296,17 @@ def stage_step(request, progress):
         got, rep = compose.place(T, refined, base, seen, hidden, ground=ground, hops=hops, stage=lift,
                                  contacts=compose.foot_intervals(read_json(contacts)) if contacts.exists() else None)
         placed.append(got)
+        fingers.append(export.load_fingers(run / "m3", len(refined["rot_w"])))
+        faces.append(None if fingers[-1] is None else export.load_face(run / "m3", len(refined["rot_w"])))
         report[str(k + 1)] = rep
-    q_local = np.stack([p["q_local"] for p in placed]).astype(np.float32)
+    q_local = [p["q_local"] for p in placed]
+    swings = [tail.sway(sk.world_from_local(T, q), sk.root_from_channel(T, p["hips_loc"]), float(Fraction(info["rate"])))
+              for q, p in zip(q_local, placed)]
+    if any(f is not None for f in fingers):           # one stage has one skeleton: the others get resting fingers
+        T = sk.load_target("mannequin56")
+        q_local = [export.add_fingers(q, f) for q, f in zip(q_local, fingers)]
+    q_local = np.stack([export.add_followers(T, q, swing)[1] for q, swing in zip(q_local, swings)]).astype(np.float32)
+    T = sk.whole(T)
     hips = np.stack([p["hips_loc"] for p in placed]).astype(np.float32)
     heads = []
     for p in range(len(placed)):
@@ -302,14 +314,18 @@ def stage_step(request, progress):
         root_chk = sk.root_from_channel(T, hips[p].astype(np.float64))
         heads.append(sk.fk_heads(T, rot_chk, root_chk).astype(np.float32))
     heads = np.stack(heads)
-    np.savez_compressed(out / "stage-bake.npz", q_local=q_local, hips_loc=hips, heads=heads)
-    people = [{"name": f"Person{k + 1}", "skin": list(PALETTE[k % len(PALETTE)])} for k in done]
+    arrays, shapes = {"q_local": q_local, "hips_loc": hips, "heads": heads}, {}
+    if any(f is not None for f in faces):             # the others keep a neutral face
+        arrays["face"] = np.stack([np.zeros((n, len(SHAPES)), np.float32) if f is None else f["value"] for f in faces])
+        shapes = {"shapes": list(SHAPES), "face_tol": export.FACE_TOL}
+    np.savez_compressed(out / "stage-bake.npz", **arrays)
+    people = [{"name": f"Person{k + 1}", "rgb": list(PALETTE[k % len(PALETTE)])} for k in done]
     rate = Fraction(info["rate"])
     fps = {"num": rate.numerator, "den": rate.denominator}
     spec = {"schema": "stagein/1", "blend": (export.TOOL_DIR / T.blend).as_posix(), "npz": (out / "stage-bake.npz").as_posix(),
             "fps": fps, "frames": n, "bones": list(T.bones), "driven": [bool(d) for d in T.driven],
             "parent": [int(p) for p in T.parent], "rest_heads": T.rest_head.tolist(), "fbx_args": T.fbx_args,
-            "check_tol_m": 1e-5, "tol_m": export.ROUNDTRIP_TOL_M, "people": people, "fbx": (root / "stage.fbx").as_posix()}
+            "check_tol_m": 1e-5, "tol_m": export.ROUNDTRIP_TOL_M, "people": people, "fbx": (root / "stage.fbx").as_posix(), **shapes}
     script = export.BLENDER_DIR / "stage.py"
 
     def blender(mode, **extra):
@@ -340,8 +356,6 @@ def stage_step(request, progress):
                             "shift_x": 0.0, "shift_y": 0.0, "matrix": camera_matrix(geometry).tolist()},
                     floor={"half_x": float(max(np.abs(extent[:, 0]).max() + 6, 8)), "y0": 0.0,
                            "y1": float(extent[:, 1].max() + 14), "step": 1.0},
-                    style={"world": (0.86, 0.89, 0.93), "floor": (0.97, 0.97, 0.98), "grid": (0.72, 0.75, 0.80),
-                           "outline": True, "studio_light": "outdoor.sl"},
                     frame_list=list(range(n)), out_dir=frames_dir.as_posix())
         writer = video.Writer(root / "compare.mp4", (size[0] * 2, size[1]), rate, crf=20)
         try:

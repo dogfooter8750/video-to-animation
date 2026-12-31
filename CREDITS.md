@@ -35,28 +35,48 @@ The film on the first screen of the app has frames of four videos: Tricking, BIG
 
 - 파일: [docs/media/breaking-white.mp4](docs/media/breaking-white.mp4), [docs/media/breaking-white.webp](docs/media/breaking-white.webp), [docs/media/film-source.webp](docs/media/film-source.webp), [docs/media/film-mannequin.webp](docs/media/film-mannequin.webp)
 - 제목: Man breakdancing
-- 올린 사람: Mixkit 페이지에 표시되지 않음
+- 올린 사람: franklandgrave (Mixkit)
 - 원본: https://mixkit.co/free-stock-video/man-breakdancing-452/
 - 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
 - 바꾼 점: 3.0~12.5초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다. 첫 화면의 필름에는 10프레임과 그 프레임의 마네킹을 360 × 270으로 잘라 넣었습니다.
-- In English: “Man breakdancing” from Mixkit (the page does not name who uploaded it), https://mixkit.co/free-stock-video/man-breakdancing-452/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: cut to 3.0–12.5 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound; ten frames, and the mannequin in them, are cropped to 360 × 270 for the film on the app's first screen.
+- In English: “Man breakdancing” by franklandgrave (Mixkit), https://mixkit.co/free-stock-video/man-breakdancing-452/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: cut to 3.0–12.5 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound; ten frames, and the mannequin in them, are cropped to 360 × 270 for the film on the app's first screen.
 
 ## 분홍 조명 브레이킹 / Breaking in pink light
 
 - 파일: [docs/media/breaking-pink.mp4](docs/media/breaking-pink.mp4), [docs/media/breaking-pink.webp](docs/media/breaking-pink.webp), [docs/media/film-source.webp](docs/media/film-source.webp), [docs/media/film-mannequin.webp](docs/media/film-mannequin.webp)
 - 제목: Dancing break dance in an empty parking lot with a face mask
-- 올린 사람: Mixkit 페이지에 표시되지 않음
+- 올린 사람: rubenvelasco (Mixkit)
 - 원본: https://mixkit.co/free-stock-video/dancing-break-dance-in-an-empty-parking-lot-with-a-8685/
 - 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
 - 바꾼 점: 10.4~14.6초를 변환한 뒤 앞 0.5초를 잘라 10.9~14.6초를 담았습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다. 첫 화면의 필름에는 10프레임과 그 프레임의 마네킹을 360 × 270으로 잘라 넣었습니다.
-- In English: “Dancing break dance in an empty parking lot with a face mask” from Mixkit (the page does not name who uploaded it), https://mixkit.co/free-stock-video/dancing-break-dance-in-an-empty-parking-lot-with-a-8685/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: 10.4–14.6 s was converted and the first 0.5 s then removed, so it shows 10.9–14.6 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound; ten frames, and the mannequin in them, are cropped to 360 × 270 for the film on the app's first screen.
+- In English: “Dancing break dance in an empty parking lot with a face mask” by rubenvelasco (Mixkit), https://mixkit.co/free-stock-video/dancing-break-dance-in-an-empty-parking-lot-with-a-8685/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: 10.4–14.6 s was converted and the first 0.5 s then removed, so it shows 10.9–14.6 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound; ten frames, and the mannequin in them, are cropped to 360 × 270 for the film on the app's first screen.
 
 ## 해변 공중돌기 / Flip on the beach
 
 - 파일: [docs/media/beach-flip.mp4](docs/media/beach-flip.mp4), [docs/media/beach-flip.webp](docs/media/beach-flip.webp)
 - 제목: Man doing a cartwheel on the beach
-- 올린 사람: Mixkit 페이지에 표시되지 않음
+- 올린 사람: franklandgrave (Mixkit)
 - 원본: https://mixkit.co/free-stock-video/man-doing-a-cartwheel-on-the-beach-1019/
 - 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
 - 바꾼 점: 2.0~8.5초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 마네킹을 놓고 크기를 줄였습니다. 소리는 없습니다.
-- In English: “Man doing a cartwheel on the beach” from Mixkit (the page does not name who uploaded it), https://mixkit.co/free-stock-video/man-doing-a-cartwheel-on-the-beach-1019/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: cut to 2.0–8.5 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound.
+- In English: “Man doing a cartwheel on the beach” by franklandgrave (Mixkit), https://mixkit.co/free-stock-video/man-doing-a-cartwheel-on-the-beach-1019/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: cut to 2.0–8.5 s; the source on the left and the mannequin moved by this tool on the right, scaled down; no sound.
+
+## 노래하듯 춤추는 사람 / Dancing as if singing
+
+- 파일: [docs/media/face-song.mp4](docs/media/face-song.mp4), [docs/media/face-song.webp](docs/media/face-song.webp)
+- 제목: Woman Sassy Dancing While Mopping
+- 올린 사람: mixkit (Mixkit)
+- 원본: https://mixkit.co/free-stock-video/woman-sassy-dancing-while-mopping-101068/
+- 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
+- 바꾼 점: 0~6.13초를 변환한 뒤 0.17~3.46초를 담았습니다. 왼쪽에 원본, 오른쪽에 손가락과 표정까지 뽑은 동작을 입힌 마네킹을 놓고, 둘 다 얼굴을 따라가며 정사각형으로 잘랐습니다. 소리는 없습니다. 움직이는 그림은 초당 15프레임입니다.
+- In English: “Woman Sassy Dancing While Mopping” by mixkit (Mixkit), https://mixkit.co/free-stock-video/woman-sassy-dancing-while-mopping-101068/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: 0–6.13 s was converted and 0.17–3.46 s is shown; the source on the left and the mannequin moved by this tool, fingers and face included, on the right, both cropped to a square that follows the face; no sound; the animated picture has 15 frames per second.
+
+## 손가락과 표정까지 뽑은 춤 / Dance with fingers and face
+
+- 파일: [docs/media/fingers-dance.mp4](docs/media/fingers-dance.mp4), [docs/media/fingers-dance.webp](docs/media/fingers-dance.webp)
+- 제목: Boy dancing a lively choreography in the street
+- 올린 사람: mixkit (Mixkit)
+- 원본: https://mixkit.co/free-stock-video/boy-dancing-a-lively-choreography-in-the-street-51320/
+- 라이선스: [Mixkit Stock Video Free License](https://mixkit.co/license/) ([안내](LICENSES/LicenseRef-Mixkit-Stock-Video-Free.txt))
+- 바꾼 점: 17.6~23.2초를 잘랐습니다. 왼쪽에 원본, 오른쪽에 손가락과 표정까지 뽑은 동작을 입힌 마네킹을 놓고, 둘 다 같은 자리를 정사각형으로 잘랐습니다. 소리는 없습니다. 움직이는 그림은 초당 15프레임입니다.
+- In English: “Boy dancing a lively choreography in the street” by mixkit (Mixkit), https://mixkit.co/free-stock-video/boy-dancing-a-lively-choreography-in-the-street-51320/, [Mixkit Stock Video Free License](https://mixkit.co/license/). Changes: cut to 17.6–23.2 s; the source on the left and the mannequin moved by this tool, fingers and face included, on the right, both cropped to the same square; no sound; the animated picture has 15 frames per second.

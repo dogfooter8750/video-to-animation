@@ -6,9 +6,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {boxHit, canSave, converting, fit, foundPeople, groupNeed, groupOf, groupShort, inBox, maxPeople, move, nearest,
-  palette, personWarnings, picks, preferred, request, sampleFrames, savedName, screenFor, unseen} from "../web/stage.mjs";
+  palette, personFiles, personRead, personWarnings, picks, preferred, readPercent, request, resultRead, sampleFrames, savedName,
+  screenFor, unseen} from "../web/stage.mjs";
 import {framesIn, longest, onFrame, pulled, sameRange, shorterRange, ticks, windowAt} from "../web/part.mjs";
-import {doing, filmRows, picture, share, stepNow, tail} from "../web/steps.mjs";
+import {counted, doing, filmRows, parts, picture, share, stepNow, tail} from "../web/steps.mjs";
 import {clockTime, estimate, lasting, moment, roughly, takes, timeLeft} from "../web/times.mjs";
 
 const languages = ["ko", "en", "ja", "zh-Hant"];
@@ -16,6 +17,10 @@ const words = Object.fromEntries(await Promise.all(languages.map(async code =>
   [code, JSON.parse(await readFile(new URL("../web/locales/" + code + ".json", import.meta.url), "utf8"))])));
 const speaker = code => (key, values = {}) => words[code][key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
 const ko = speaker("ko"), en = speaker("en");
+// Node takes a .js file outside a package for the older kind of module, so the drawing is read as text.
+const drawing = await readFile(new URL("../web/draw.js", import.meta.url), "utf8");
+const {scene} = await import("data:text/javascript," + encodeURIComponent(
+  drawing.replace('"./stage.mjs"', JSON.stringify(new URL("../web/stage.mjs", import.meta.url).href))));
 
 test("language matching covers Taiwan and simplified browser preferences", () => {
   for (const code of ["zh-CN","zh-Hans","zh-TW","zh-Hant-HK"]) assert.equal(preferred([code]),"zh-Hant");
@@ -142,8 +147,14 @@ test("how long it takes is told from what earlier conversions took", () => {
   assert.deepEqual(takes(rate,100),[600,750]);
   assert.deepEqual(takes(rate,100,3),[200 + 3 * 500,240 + 3 * 570]);
   assert.equal(takes(null,100),null);
+  // The fingers of each person come on top.
+  assert.deepEqual(takes(rate,100,1,[180,300]),[780,1050]);
+  assert.deepEqual(takes(rate,100,3,[180,300]),[200 + 3 * 680,240 + 3 * 870]);
+  assert.deepEqual(takes(rate,100,3,null),takes(rate,100,3));
+  assert.equal(takes(null,100,1,[180,300]),null);
   assert.equal(estimate(ko,[640,660]),"이 PC에서 약 11분");                      // close together: one time
   assert.equal(estimate(ko,[600,750]),"이 PC에서 약 11분");
+  assert.equal(estimate(ko,[600,750],"estimateShort"),"약 11분");               // on a button
   assert.equal(estimate(ko,[600,1200]),"약 10분~20분");
   assert.equal(estimate(en,[600,1200]),"About 10 min to 20 min");
   assert.equal(estimate(ko,null),"이 PC에서는 처음이라 변환하면서 시간을 재요");
@@ -166,6 +177,13 @@ const single = (running, done, more = {}, extra) => ({state:"running",stage:"con
 const places = [0,17,34,51,68], line = [[.1,.1],[.3,.1],[.3,.9],[.1,.9]];
 const known = (...upTo) => Object.fromEntries(["outline","marks","joints"].map((kind,i) =>
   [kind,Object.fromEntries(places.filter(at => at < (upTo[i] || 0)).map(at => [at,line]))]));
+
+test("frames are counted in those of the clip, also by a step that goes through it twice", () => {
+  assert.deepEqual(counted({done:52,total:106},53),{done:26,total:53});          // the face: read, and then solved
+  assert.deepEqual(counted({done:106,total:106},53),{done:53,total:53});
+  assert.deepEqual(counted({done:7,total:53},53),{done:7,total:53});
+  assert.deepEqual(counted({done:7,total:63},126),{done:7,total:63});            // every second frame of a clip above 40 fps
+});
 
 test("a step counts by its frames, or else by its time", () => {
   assert.equal(share({state:"waiting"}),0);
@@ -286,6 +304,99 @@ test("the large picture shows the frame being worked on", () => {
   assert.equal(picture({...single(null,0),state:"done"},film),"motion");
   const later = crowd("open_track",2,0,["done","running"]);
   assert.deepEqual(picture(later,{places,people:[]}).people.map(person => person.n),[2]);
+});
+
+test("the hands are read after the poses, and the film stays as it is", () => {
+  const film = {places,people:[{n:1,...known(69,69,69)}]}, keys = ONE.toSpliced(ONE.indexOf("smooth"),0,"hands");
+  const reading = (done, now = null) => {
+    const job = single("pose",69,{now});
+    job.progress.steps = steps("hands",done,keys,{hands:{total:35}});
+    return job;
+  };
+  const now = {frame:34,people:[{hands:[Array(21).fill([.3,.5]),null],outline:line}]};
+  assert.equal(stepNow(reading(0).progress).key,"hands");
+  assert.equal(doing("hands"),"hands");
+  assert.equal(parts.hands,"hands");
+  // The last picture stays until a hand was read, and the finished motion does not start over it.
+  assert.equal(picture(reading(0),film),null);
+  assert.equal(picture(reading(18,now),film),now);
+  // Every row is full. Only the mark for the place that is worked on goes through them once more.
+  const [before] = filmRows(reading(0),film.people), [row] = filmRows(reading(18,now),film.people);
+  assert.deepEqual([row.color,row.marks,row.joints],[[0,1],[0,1],[0,1]]);
+  assert.equal(before.at,null);
+  assert.equal(row.at,34.5 / 69);
+  assert.deepEqual({...row,at:null},before);
+  assert.deepEqual(tail(reading(18,now)).map(cell => cell.state),["waiting","waiting","waiting"]);
+});
+
+test("the face is read and solved between the body and the files", () => {
+  const film = {places,people:[{n:1,...known(69,69,69)}]}, keys = ONE.toSpliced(ONE.indexOf("export"),0,"face");
+  const reading = (done, now = null) => {
+    const job = single("smooth",0,{now});
+    job.progress.steps = steps("face",done,keys,{face:{total:138}});
+    return job;
+  };
+  const now = {frame:34,people:[{face:[line,line,line,line,line,line],outline:line}]};
+  assert.equal(stepNow(reading(0).progress).key,"face");
+  assert.equal(doing("face"),"face");
+  assert.equal(parts.face,"face");
+  assert.equal(picture(reading(0),film),null);
+  assert.equal(picture(reading(35,now),film),now);
+});
+
+// Six lines as the server sends them: the eyes, the eyebrows and the lips, each somewhere else in a picture of 1.
+const FACE = [16,16,5,5,20,20].map((length,line) =>
+  Array.from({length}, (_, i) => [.1 + .1 * line + .001 * i,.2 + .002 * (i % 3)]));
+
+// What `scene` puts on a canvas: every line with its colour, its width, its points and whether it is closed.
+function drawn(people, many = false, box = {x:10,y:20,w:640,h:360}) {
+  const lines = [], fills = [];
+  let points = [], closed = false;
+  const ctx = new Proxy({
+    beginPath() {points = []; closed = false},
+    moveTo(...p) {points.push(p)},
+    lineTo(...p) {points.push(p)},
+    closePath() {closed = true},
+    fillRect() {fills.push(this.fillStyle)},
+    stroke() {lines.push({color:this.strokeStyle,width:this.lineWidth,points,closed})}
+  }, {get: (known,name) => name in known ? known[name] : () => {}});
+  scene(ctx,box,null,people,many);
+  return {lines,fills};
+}
+
+test("the six lines of a face are drawn dark first and then in the colours of the hands", () => {
+  const {lines} = drawn([{n:1,face:FACE}]), over = lines.slice(6);
+  assert.equal(lines.length,12);
+  assert.deepEqual(new Set(lines.slice(0,6).map(line => line.color)),new Set(["#0a0b0ecc"]));
+  assert.deepEqual(over.map(line => line.closed),[true,true,false,false,true,true]);
+  // A hand of each side says which colour is the left one and which the right one.
+  const hand = Array(21).fill([.5,.5]), [left,right] = drawn([{n:1,hands:[hand,hand]}]).lines.slice(2);
+  assert.notEqual(left.color,right.color);
+  assert.deepEqual(over.map(line => line.color),[left.color,right.color,left.color,right.color,"#ffffff","#ffffff"]);
+  assert.deepEqual(over.map(line => line.points),FACE.map(line => line.map(([x,y]) => [10 + x * 640,20 + y * 360])));
+  lines.forEach((line,i) => assert.deepEqual([line.points,line.closed],[over[i % 6].points,over[i % 6].closed]));
+});
+
+test("the lines of a face are thinner than those of a hand and never thinner than a pixel", () => {
+  const hands = [Array(21).fill([.5,.5]),null];
+  for (const h of [120,360,1080,2160]) {
+    const box = {x:0,y:0,w:h * 16 / 9,h}, face = drawn([{n:1,face:FACE}],false,box).lines;
+    const width = face.at(-1).width;
+    assert.ok(width >= 1 && width < drawn([{n:1,hands}],false,box).lines.at(-1).width,h + ": " + width);
+    assert.ok(face[0].width > width);
+  }
+});
+
+test("one of several people has the lines of a face in their own colour", () => {
+  const {lines} = drawn([{n:2,face:FACE}],true);
+  assert.deepEqual(new Set(lines.slice(6).map(line => line.color)),new Set([palette[1]]));
+});
+
+test("a frame without a face has no lines, and its picture is as dark as the ones beside it", () => {
+  const outline = [[.4,.1],[.6,.1],[.5,.9]], none = drawn([{n:1,outline,face:null}]), one = drawn([{n:1,outline,face:FACE}]);
+  assert.equal(one.lines.length - none.lines.length,12);
+  assert.deepEqual(none.fills,one.fills);
+  assert.notDeepEqual(none.fills,drawn([{n:1,outline}]).fills);
 });
 
 test("the picker fits the displayed video inside the letterbox", () => {
@@ -449,6 +560,78 @@ test("a conversion of spots without a person says which ones", () => {
   assert.deepEqual(request(one,true,[1]), {frame:3, point:[.6,.5], exclude:[], trial:true, unfound:[1]});
   assert.deepEqual(request({frame:0, points:[[.2,.5],[.6,.5]], exclude:[]},false,[2]),
     {frame:0, points:[[.2,.5],[.6,.5]], unfound:[2]});
+});
+
+test("the fingers are asked for only when they are on", () => {
+  const one = {frame:3, points:[[.6,.5]], exclude:[[.7,.5]]}, many = {frame:3, points:[[.2,.5],[.6,.5]], exclude:[]};
+  // One person, two seconds of them, several people, and anyway although nobody was found.
+  for (const [picked,...rest] of [[one,false,[]], [one,true,[]], [many,false,[]], [one,false,[1]], [one,true,[1]], [many,false,[2]]]) {
+    const off = request(picked,...rest,false);
+    assert.ok(!Object.hasOwn(off,"fingers"));
+    assert.deepEqual(off,request(picked,...rest));
+    assert.deepEqual(request(picked,...rest,true),{...off, fingers:true});
+  }
+});
+
+test("hands that were not read all the time are never at 100%, nor at 0% when they were read once", () => {
+  assert.deepEqual([0,.001,.5,.606,.999,1].map(readPercent),[0,1,50,61,99,100]);
+});
+
+test("the result tells of the fingers and then of the face", () => {
+  const said = (person, code = "en") => resultRead([person],false).map(([key,values]) => speaker(code)(key,values)).join(" ");
+  const read = person => resultRead([person],false);
+  assert.deepEqual(read({fingers:[.97,.6],face:.66}),[["fingersRead",{left:97,right:60}],["fingersFilled"],["faceRead",{n:66}],["faceFilled"]]);
+  assert.deepEqual(read({fingers:[1,1],face:1}),[["fingersRead",{left:100,right:100}],["faceRead",{n:100}]]);
+  assert.deepEqual(read({fingers:[1,1],face:0}),[["fingersRead",{left:100,right:100}],["faceNone"]]);
+  // It was read once, or missed once.
+  assert.deepEqual(read({face:.001}),[["faceRead",{n:1}],["faceFilled"]]);
+  assert.deepEqual(read({face:.999}),[["faceRead",{n:99}],["faceFilled"]]);
+  // Fingers from before there were faces, and a conversion of the body only.
+  for (const face of [null,undefined]) {
+    assert.deepEqual(read({fingers:[1,.5],face}),[["fingersRead",{left:100,right:50}],["fingersFilled"]]);
+    assert.deepEqual(read({fingers:null,face}),[]);
+  }
+  assert.equal(said({face:.66}),
+    "The face was read in 66% of the frames. Where it was hidden or turned away, the expression was bridged or left at rest.");
+  for (const code of languages) for (const face of [0,.5,1]) {
+    const sentence = said({fingers:[1,.5],face},code);
+    assert.doesNotMatch(sentence,/[{}]|undefined/,code + " " + sentence);
+  }
+});
+
+test("several people have the share of their face in the table, and only the rest is said over it", () => {
+  assert.deepEqual(personRead({n:1,fingers:[1,.5],face:.999}),[["fingersShort",{left:100,right:50}],["faceShort",{n:99}]]);
+  assert.deepEqual(personRead({n:1,fingers:[1,.5],face:0}).at(-1),["faceShort",{n:0}]);
+  assert.deepEqual(personRead({n:1,fingers:[1,.5],face:null}),[["fingersShort",{left:100,right:50}]]);
+  assert.deepEqual(personRead({n:1,fingers:null,face:null}),[]);
+  const over = (...faces) => resultRead(faces.map(face => ({fingers:[1,1],face})),true);
+  assert.deepEqual(over(1,.5,.7),[["faceFilled"]]);
+  assert.deepEqual(over(1,null,1),[]);
+  assert.deepEqual(over(0,null,0),[["faceNone"]]);
+  // Whose face it was stands in the table.
+  assert.deepEqual(over(1,0),[]);
+  assert.deepEqual(over(.5,0),[["faceFilled"]]);
+  assert.deepEqual(over(null,null),[]);
+  assert.deepEqual(resultRead([{fingers:[1,.5],face:.5},{fingers:null,face:null}],true),[["fingersFilled"],["faceFilled"]]);
+});
+
+test("everyone gets their own files, and a face only where one was read", () => {
+  const kinds = ["motion","inplace","contacts"], job = {files:[...kinds.map(kind => "p1-" + kind),"p1-face",...kinds.map(kind => "p3-" + kind),"all"]};
+  assert.deepEqual(personFiles(job,1).map(({file,label}) => [file,label]),
+    [["p1-motion","motion"],["p1-inplace","inplace"],["p1-contacts","contactsShort"],["p1-face","faceFile"]]);
+  assert.deepEqual(personFiles(job,3).map(({file}) => file),["p3-motion","p3-inplace","p3-contacts"]);
+});
+
+test("the words about fingers and the face are in every language", () => {
+  const tokens = {whatToTake:[], bodyOnly:[], bodyAndFingers:[], estimateShort:["{t}"], fingersLonger:[], doing_hands:[], short_hands:[], part_hands:[],
+    fingersRead:["{left}","{right}"], fingersFilled:[], fingersShort:["{left}","{right}"],
+    doing_face:[], short_face:[], part_face:[], faceRead:["{n}"], faceFilled:[], faceNone:[], faceShort:["{n}"], faceFile:[]};
+  for (const code of languages) for (const [key,expected] of Object.entries(tokens)) {
+    assert.ok(words[code][key]?.trim(),code + " " + key);
+    assert.deepEqual((words[code][key].match(/\{\w+\}/g) || []).sort(),expected,code + " " + key);
+  }
+  assert.deepEqual(languages.map(code => words[code].bodyAndFingers),
+    ["몸, 손가락, 표정","Body, fingers and face","体・指・表情","身體、手指、表情"]);
 });
 
 test("the question about an empty spot and its warning are written in every language", () => {

@@ -366,6 +366,55 @@ def test_the_time_left_of_a_job_that_goes_on_is_for_what_runs_again(at, again):
     assert steps.remaining(rows, 5000, True) == pytest.approx(left, abs=1)
 
 
+def test_the_hands_and_the_face_are_steps_of_their_own_only_with_fingers():
+    at = steps.ONE.index("pose") + 1
+    with_hands = [*steps.ONE[:at], "hands", "smooth", "face", "export", "preview"]
+    plain, rows = steps.plan(100), steps.plan(100, hands=50)
+    assert [row["key"] for row in plain] == list(steps.ONE) and [row["key"] for row in rows] == with_hands
+    kind, hands, face = steps.KINDS["hands"], rows[at], rows[at + 2]
+    assert hands["expected"] == kind.still + kind.each * 50                          # the frames read, not all of them
+    assert face["expected"] == 2 + .06 * 2 * 100                                     # every frame, read and solved
+    assert [row["expected"] for row in rows if row not in (hands, face)] == [row["expected"] for row in plain]
+    everyone = [(row["key"], row.get("person")) for row in steps.plan(100, people=[1, 3], count=3, hands=50)]
+    assert everyone == [*((key, None) for key in steps.BEFORE), *((key, n) for n in (1, 3) for key in with_hands[:-1]),
+                        *((key, None) for key in steps.AFTER)]
+    # A clip above 40 frames a second has every second one read, also when their number is odd.
+    assert [len(steps.hand_frames(n, fps)) for n, fps in ((7, 30), (7, 40), (7, 40.1), (7, 60), (8, 60), (1, 60))] == [
+        7, 7, 4, 4, 4, 1]
+
+
+def test_a_job_that_stopped_while_the_hands_were_read_goes_on_with_them():
+    old = steps.plan(100, hands=50)
+    for i, key in enumerate(("look", "open_track", "follow", "joints", "open_body", "pose")):
+        steps.note(old, key, 100 * i, done=100, total=100)
+    steps.note(old, "hands", 600)
+    steps.note(old, "hands", 650, done=20, total=50)
+    steps.finish(old, 660, ok=False)
+    rows = steps.plan(100, before=old, hands=50)
+    shown = shown_at(rows, 5000)
+    # The poses are on the disk. The model is opened once more, for the hands alone.
+    assert {s["key"]: s["state"] for s in shown["steps"]} == {
+        **dict.fromkeys(("look", "open_track", "follow", "joints", "open_body", "pose"), "done"), "recheck": "skipped",
+        **dict.fromkeys(("hands", "smooth", "face", "export", "preview"), "waiting")}
+    assert steps.remaining(rows, 5000, True) == pytest.approx(
+        sum(row["expected"] for row in rows if row["key"] in ("look", "open_body", "hands", "smooth", "face", "export", "preview")),
+        abs=1)
+    seen = [shown["percent"]]
+    for now, key, done, reused in ((5000, "look", 0, False), (5004, "look", 100, False), (5012, "follow", 100, True),
+                                   (5015, "joints", 100, True), (5016, "open_body", 0, False), (5017, "pose", 100, True),
+                                   (5018, "hands", 0, False), (5060, "hands", 20, True), (5120, "hands", 50, False),
+                                   (5121, "smooth", 0, False)):
+        steps.note(rows, key, now, done=done, total=(50 if key == "hands" else 100) if done else 0, reused=reused)
+        shown = shown_at(rows, now)
+        assert shown["step"] == key
+        seen.append(shown["percent"])
+    assert seen == sorted(seen) and seen[-1] > steps.percent(old, 660)
+    # Stopped once more after that, the hands are on the disk as well.
+    steps.finish(rows, 5125, ok=False)
+    again = {row["key"]: row for row in steps.plan(100, before=rows, hands=50)}
+    assert again["hands"]["stored"] and again["pose"]["stored"] and "stored" not in again["smooth"]
+
+
 def test_stopping_twice_loses_nothing_that_was_finished():
     first = steps.plan(100, before=stopped("smooth"))
     steps.note(first, "look", 5000)
@@ -400,6 +449,14 @@ LONG = real(378, (7.3, 1.7, .5), 1133.9, 22, (38.1, 3, .5), 157, 34.6, 12.7, (60
 SHORT = real(69, (103.7, 40, 8), 548.9, 34, (46.2, 30, 5), 286, 29.7, 15.5, (21.5, 5, 4))
 
 
+def with_hands(record, seconds):
+    """The same conversion with fingers. Its video has 60 frames a second, so half of the frames are read."""
+    at = next(i for i, part in enumerate(record) if part[0] == "pose") + 1
+    count = len(steps.hand_frames(record[0][4], 60))
+    face = ("face", 2 + .12 * record[0][4], 2, 0, 2 * record[0][4])
+    return [*record[:at], ("hands", count * seconds, seconds, 0, count), record[at], face, *record[at + 1:]]
+
+
 def words(record):
     """Every word of the worker as `(second, step, done, total)`, and how long it all took."""
     now, found = 0, []
@@ -417,7 +474,8 @@ def play(record, known=()):
     """The conversion again, looked at once a second."""
     said, end = words(record)
     frames = record[0][4]
-    doc = {"state": "running", "steps": steps.plan(frames, known), "began": 0, "known": bool(known)}
+    hands = sum(part[4] for part in record if part[0] == "hands")
+    doc = {"state": "running", "steps": steps.plan(frames, known, hands=hands), "began": 0, "known": bool(known)}
     seen = []
     for now in range(int(end) + 1):
         while said and said[0][0] <= now:
@@ -444,6 +502,20 @@ def test_a_real_conversion_always_moves_and_never_goes_back(record, known):
         assert still < 5, now
         assert now - 1 <= after["elapsed"] <= now
     assert steps.show({**doc, "state": "done", "ended": end, "took": end}, 0)["percent"] == 100
+
+
+@pytest.mark.parametrize("known", ["nothing", "without fingers", "with fingers"])
+def test_a_conversion_with_fingers_never_goes_back_either(known):
+    other = {"nothing": None, "without fingers": LONG, "with fingers": with_hands(LONG, 2.6)}[known]
+    record = with_hands(SHORT, 2.8)
+    seen, end, doc = play(record, [steps.measured(play(other)[2]["steps"], 1)] if other else ())
+    assert all(before["percent"] <= after["percent"] <= 99 for (_, before), (_, after) in zip(seen, seen[1:]))
+    hands = [shown for _, shown in seen if shown["step"] == "hands"]
+    assert len(hands) > 90 and hands[-1]["percent"] > hands[0]["percent"] + 5
+    row = next(s for s in hands[-1]["steps"] if s["key"] == "hands")
+    assert row["total"] == 35 and row["done"] >= 34
+    if other:                                                  # also from a record of a time before there were fingers
+        assert hands[0]["remaining"] == pytest.approx(35 * 2.8 + sum(r[1] for r in record[-4:]), rel=.35)
 
 
 def test_time_left_is_right_within_a_third_after_half_way():
@@ -537,6 +609,27 @@ def test_the_estimate_spans_the_recent_conversions():
     assert steps.estimate(120, [quick] * 4 + [heavy]) == steps.estimate(120, [quick])
 
 
+def test_the_time_for_the_fingers_comes_on_top_and_changes_no_other():
+    old, new = (steps.measured(play(r)[2]["steps"], 1) for r in (LONG, with_hands(LONG, 3)))
+    assert "hands" not in old["steps"] and new["steps"]["hands"]["each"] == pytest.approx(3, rel=.02)
+    assert {k: v for k, v in new["steps"].items() if k not in ("hands", "face")} == old["steps"]
+    before, after = steps.estimate(300, [old], 150), steps.estimate(300, [new], 150)
+    assert all(before[k] == after[k] for k in ("one", "person"))
+    # This PC has not drawn several people yet. How long that takes is guessed from the steps that are like it, and the face
+    # is one more of those: a second or two in ten minutes.
+    assert before.keys() == after.keys() and before["group"] == pytest.approx(after["group"], rel=.005)
+    assert after["hands"] == [pytest.approx(450 + 2 + .12 * 150, rel=.02)] * 2         # the face is in it
+    # A record without them still says how fast this PC is with a model.
+    fast = {**old, "steps": {k: {"still": v["still"], "each": v["each"] / 2} for k, v in old["steps"].items()}}
+    assert steps.estimate(300, [fast], 150)["hands"][0] == pytest.approx((before["hands"][0] + 20) / 2, abs=2)     # not the face, 20 s
+    assert before["hands"][0] == pytest.approx(150 * 2.72, rel=.2)
+    assert steps.estimate(300, [new])["hands"] == [round(v) for v in steps.rate([new])["hands"]["fixed"]]
+    # Both kinds of record stand in the same file, one beside the other.
+    for record in (with_hands(LONG, 3), LONG):
+        steps.remember(play(record)[2]["steps"], 1)
+    assert ["hands" in run["steps"] for run in steps.runs()] == [True, False]
+
+
 def test_the_page_can_work_out_the_time_for_any_range():
     """While a range is dragged the page has no clip yet, only the number of frames."""
     assert steps.rate([]) is None
@@ -548,6 +641,8 @@ def test_the_page_can_work_out_the_time_for_any_range():
         for name in ("one", "group", "person"):
             assert told[name] == [round(a + b * frames) for a, b in zip(rate[name]["fixed"], rate[name]["frame"])]
             assert 0 < told[name][0] <= told[name][1]
+        assert steps.estimate(frames, known, frames)["hands"] == [
+            round(a + b * frames) for a, b in zip(rate["hands"]["fixed"], rate["hands"]["frame"])]
     # Three people were followed at 1.58 s a frame where one takes 1.1 s, and five at 2.29 s.
     calm = {"people": 1, "steps": {key: {"still": 0, "each": 1.1 if key == "follow" else 0} for key in steps.ONE}}
     group = {"people": 3, "steps": {key: {"still": 0, "each": 1.1 if key == "people_follow" else 0}
@@ -659,7 +754,7 @@ def test_only_a_finished_conversion_is_remembered(tmp_path, movie):
         assert steps.runs() == kept                                       # the speed of this PC outlives the job
         assert api.call("uploads", movie, 201)["rate"] == steps.rate(kept)
         view = api.call("jobs/" + api.create(movie))
-        assert view["rate"] == steps.rate(kept) and view["estimate"] == steps.estimate(24, kept)
+        assert view["rate"] == steps.rate(kept) and view["estimate"] == steps.estimate(24, kept, 24)
 
 
 class TalkingGroup(FakeGroup):

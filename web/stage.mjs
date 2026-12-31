@@ -50,9 +50,10 @@ export function canSave(job, name) {
 // Several people. A single pick keeps the original request, so older servers and tests see no change.
 export const groupOf = job => (job?.group && job.group.count > 1 ? job.group : null);
 
-export function request(selection, trial = false, unfound = []) {
+export function request(selection, trial = false, unfound = [], fingers = false) {
   const {frame, points, exclude} = selection;
-  const marked = unfound.length ? {unfound} : {};     // picks converted although nobody was found there
+  // Picks converted although nobody was found there, and the fingers only when they are asked for.
+  const marked = {...(unfound.length ? {unfound} : {}), ...(fingers ? {fingers} : {})};
   if (points.length > 1) return {frame, points, ...marked};
   const single = {frame, point: points[0], exclude, ...marked};
   return trial ? {...single, trial: true} : single;
@@ -117,6 +118,32 @@ export const groupShort = (space, count) => !!space && groupNeed(space, count) >
 export function personWarnings(group, n) {
   return (group.warnings || []).filter(row => row.person === n);
 }
+
+// In how much of the clip a hand or the face was read. Only all of it is 100%, and only nothing is 0%.
+export const readPercent = share => share <= 0 ? 0 : share >= 1 ? 100 : Math.max(1, Math.min(99, Math.round(share * 100)));
+const readHands = ([left, right]) => ({left: readPercent(left), right: readPercent(right)});
+
+// What a person's row in the table says of it: the keys of the words, and their numbers.
+export const personRead = ({fingers, face}) => [...(fingers ? [["fingersShort", readHands(fingers)]] : []),
+  ...(Number.isFinite(face) ? [["faceShort", {n: readPercent(face)}]] : [])];
+
+// What stands over the files. Several people have their own shares in the table, so only the rest is said there.
+export function resultRead(people, many) {
+  const hands = people.map(person => person.fingers).filter(Boolean).map(readHands);
+  const faces = people.map(person => person.face).filter(Number.isFinite).map(readPercent), said = [];
+  if (hands.length && !many) said.push(["fingersRead", hands[0]]);
+  if (hands.some(({left, right}) => left < 100 || right < 100)) said.push(["fingersFilled"]);
+  if (faces.length && !faces.some(Boolean)) said.push(["faceNone"]);
+  else {
+    if (faces.length && !many) said.push(["faceRead", {n: faces[0]}]);
+    if (faces.some(n => n > 0 && n < 100)) said.push(["faceFilled"]);
+  }
+  return said;
+}
+
+// The files of one of several people and the words on their buttons. There is a face only where one was read.
+export const personFiles = (job, n) => [["motion", "motion"], ["inplace", "inplace"], ["contacts", "contactsShort"], ["face", "faceFile"]]
+  .map(([name, label]) => ({name, label, file: `p${n}-${name}`})).filter(({name, file}) => name !== "face" || job.files.includes(file));
 
 // The server names every file it gives: the video first, then what it is.
 export function savedName(disposition) {

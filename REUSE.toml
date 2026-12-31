@@ -11,12 +11,15 @@ version = 1
 path = [
     "NOTICE",
     "assets/mannequin/bones.txt",
-    "assets/mannequin/mannequin.blend",
-    "assets/mannequin/mannequin.fbx",
+    "assets/mannequin/bones_followers.txt",
+    "assets/mannequin/bones_hands.txt",
     "config.example.json",
+    "mappings/face.json",
     "mappings/mhr_to_mannequin26.json",
+    "models/added.json",
     "models/manifest.json",
     "targets/mannequin26.json",
+    "targets/mannequin56.json",
     "tools/public-files.json",
     "web/copy.json",
     "web/locales/en.json",
@@ -27,6 +30,19 @@ path = [
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 dogfooter and contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# The head of the mannequin is made from GNM Head v4 and its hands from MHR v1.2.2. NOTICE lists the changes.
+# https://github.com/google/GNM/tree/69a73d4e70c0daacdb2af9e71cc8e52260868781
+[[annotations]]
+path = [
+    "assets/mannequin/mannequin.blend",
+    "assets/mannequin/mannequin.fbx",
+    "assets/mannequin/mannequin_hands.blend",
+    "assets/mannequin/mannequin_hands.fbx",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2026 Google LLC", "Meta Platforms, Inc. and affiliates", "2026 dogfooter and contributors"]
+SPDX-License-Identifier = "AGPL-3.0-or-later AND Apache-2.0"
 
 # Result videos for the project page. They are not under the AGPL or GPL: each keeps the license
 # of its source video. Sources and changes are listed in CREDITS.md.
@@ -50,6 +66,10 @@ path = [
     "docs/media/breaking-pink.webp",
     "docs/media/beach-flip.mp4",
     "docs/media/beach-flip.webp",
+    "docs/media/face-song.mp4",
+    "docs/media/face-song.webp",
+    "docs/media/fingers-dance.mp4",
+    "docs/media/fingers-dance.webp",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = ["Mixkit contributors", "2026 dogfooter and contributors"]

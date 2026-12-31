@@ -34,6 +34,7 @@ SCHEMA = "kp2d/1"
 MODELS_DIR = model_root() / "mediapipe"
 POSE_MODEL = "pose_landmarker_heavy.task"
 HAND_MODEL = "hand_landmarker.task"
+FACE_MODEL = "face_landmarker.task"
 
 TRACK_JSON = "m1/track.json"
 KP2D_JSON = "m2/kp2d.json"

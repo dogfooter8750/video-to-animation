@@ -16,7 +16,8 @@ def main():
         raise RuntimeError("Run Blender in background mode")
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(HERE))
-    from render_preview import hide_sword, render_setup, surface
+    import studio
+    from render_preview import hide_sword
 
     output = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -24,13 +25,12 @@ def main():
     scene = bpy.context.scene
     rig = next(o for o in scene.objects if o.type == "ARMATURE" and "Hips" in o.data.bones)
     hide_sword(rig)
-    render_setup()
+    suns = studio.setup()
     scene.render.resolution_x, scene.render.resolution_y = 384, 512
     scene.render.fps = 30
-    scene.display.render_aa = "5"
-    scene.world.color = (.055, .10, .155)
     bpy.ops.mesh.primitive_plane_add(size=30, location=(0, 0, -.015))
-    bpy.context.object.data.materials.append(surface("Stage", (.25, .30, .36)))
+    bpy.context.object.data.materials.append(studio.surface("Stage", (.36, .43, .51)))
+    studio.spare(suns, bpy.context.object)
     camera = bpy.data.objects.new("Front", bpy.data.cameras.new("Front"))
     scene.collection.objects.link(camera)
     scene.camera = camera
@@ -38,6 +38,8 @@ def main():
     camera.data.ortho_scale = 2.30
     camera.location = (.24, -5.0, 1.32)
     camera.rotation_euler = (Vector((0, 0, .94)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+    bpy.context.view_layer.update()
+    studio.aim(suns, camera)
 
     def rotate(name, axis, angle):
         bone = rig.pose.bones[name]

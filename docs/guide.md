@@ -11,13 +11,13 @@ English · [한국어](guide.ko.md) · [日本語](guide.ja.md) · [繁體中文
 - The data folder is `%LOCALAPPDATA%\video-to-animation` on Windows and `$XDG_DATA_HOME/video-to-animation` or `~/.local/share/video-to-animation` on Linux and macOS. To use another drive, set `VTA_HOME` to a dedicated absolute path outside the source folder before setup, and use the same value every time.
 - The free space figures (14 GiB on Windows, 21 GiB on Linux, 5 GiB on macOS, 2 GiB for the screen only) are estimates that include packages and temporary caches. `VTA_JOBS_DIR` moves the job folder.
 - If an executable is not found, copy `config.example.json` to `config.json` in the data folder and enter the absolute path for each program.
-- On Ubuntu 24.04, MediaPipe needs `libgles2` (`libGLESv2.so.2`) and EGL, and Blender's Workbench render needs OpenGL. Without a display, software rendering can be much slower. Under WSL2, check both the virtual disk and the Windows drive that holds it.
+- On Ubuntu 24.04, MediaPipe needs `libgles2` (`libGLESv2.so.2`) and EGL, and Blender's EEVEE render needs OpenGL. Without a display, software rendering can be much slower. Under WSL2, check both the virtual disk and the Windows drive that holds it.
 
 ## Models and checks
 
 Request access on the [SAM 3D Body model page](https://huggingface.co/facebook/sam-3d-body-dinov3) with your own account and wait for approval. Sign in with the installed Hugging Face CLI through its interactive prompt. Keep your token out of command lines, the source folder and configuration files. If you changed `VTA_HOME`, use the `hf` under that folder.
 
-- `models` checks the size, SHA-256, source revision and files in the [manifest](../models/manifest.json), downloads only what is missing or damaged, and computes the rest pose locally from the checked MHR file.
+- `models` checks the size, SHA-256, source revision and files in the [manifest](../models/manifest.json) and the [additional list](../models/added.json), downloads only what is missing or damaged, and computes the rest pose and the face data locally from the checked MHR file. Run it once more after updating to a new version.
 - `models --check-access` confirms that your account may download the pinned checkpoint. `models --public-only` prepares SAM 2 and MediaPipe only. `models --offline` checks files without the network.
 - `doctor` checks the GPU and driver, GPU memory, RAM, disk, models, each environment with CUDA, FFmpeg, and Blender reading and rendering FBX. On a Mac it checks the chip, the macOS version and a small computation on the GPU instead of the driver, GPU memory and CUDA. `doctor --quick` skips the per-environment computation and rendering. `--json` and `--frames 90` are available. The exit code is 2 when something is missing.
 - The screen reads the PC status when it starts, so restart the app after installing something.
@@ -60,13 +60,44 @@ On a Mac both models compute in FP32 on the GPU, and the MHR body model runs on 
 
 **Results.** Each person gets an FBX with movement, an in-place FBX and a contacts JSON file. You also get `stage.fbx`, which holds everyone in one place (a `Person<number>` armature for each person; Z up, X right, Y away from the camera, in metres), a side-by-side comparison video and a single ZIP archive of everything.
 
-**Disk.** Each person's intermediate files are deleted as soon as that person is finished, so you only need the working space for one person plus about 32 MiB + 192 KiB per frame for each additional person. The screen shows the required space before you start, and the conversion does not begin if there is not enough. Conversion time scales with the number of people, so try a 3 to 5 second clip first.
+**Disk.** Each person's intermediate files are deleted as soon as that person is finished, so you only need the working space for one person plus about 48 MiB + 192 KiB per frame for each additional person. The screen shows the required space before you start, and the conversion does not begin if there is not enough. Conversion time scales with the number of people, so try a 3 to 5 second clip first.
 
 **Limits.** If someone is hidden for a long time or heavily overlapped, the tool may lose track of them or fill the gap from the poses before and after. People in similar clothes can swap numbers. Motions cannot be joined across a scene cut. Floor positions are less accurate when people leave the frame, sit or lie down, or when the camera shakes or zooms heavily. Everyone must be picked in the same frame.
 
+## Fingers
+
+**Choosing it.** Choose **Body, fingers and face** on the screen where you pick people. The FBX with movement and the in-place FBX then have 15 finger bones per hand. With several people it applies to everyone, and the stage FBX has fingers too. The bones have the same names as on Mixamo characters, for example `LeftHandIndex1`. In Unity 6, switching the rig to Humanoid mapped the fingers automatically. An FBX converted with **Body only** has no finger bones and no expressions.
+
+**How they are read.** After pose estimation, SAM 3D Body looks at both hands once more, enlarged, in every frame. Above 40 fps it reads every other frame and fills in the ones between. The wrists follow the enlarged view as well, so the twist of the forearms and the direction of the hands differ a little between a result with fingers and one without. The rest of the body moves the same.
+
+**Where they could not be read.** A hand is not read when it is hidden, blurred, or smaller than about 50 pixels on a side. A gap of up to 0.35 seconds is filled by blending the hand shapes before and after it. A longer gap gets the rough hand shape from pose estimation. The result screen shows the percentage read for each hand.
+
+**Converting again.** For a job with one person, you can add or drop just the fingers and the face and convert again. If the range and the person stay the same, the previous tracking and pose results are reused, so it finishes that much sooner. A job with several people is converted again from the start.
+
+## Face
+
+**What you get.** With **Body, fingers and face**, the mannequin's face has 52 animated expression values. They use the same names as iPhone face tracking (ARKit), such as `jawOpen` and `mouthSmileLeft`. You can also download the same values as a **Face CSV**, in the format saved by the Live Link Face app. With several people there is one CSV per person, and the stage FBX has the expressions as well.
+
+**On your own character in Unity.** The face of the character needs blend shapes with the ARKit names. Put `unity/FaceToClip.cs` from this repository in the `Assets/Editor` folder of your Unity project and open **Tools > Video to Animation > Add Face to Clip**. Set the character, the animation clip and the face CSV, and press **Make Clip** to get a new clip that includes the expression. The original clip is not changed.
+
+**How it is read.** After the fingers are read, the head is cropped out of every frame and MediaPipe finds 478 points on the face. SAM 3D Body's face model is fitted to those points to work out how far the jaw, lips, eyes and eyebrows have moved, and the result is smoothed and turned into the 52 values. Each person's neutral face is subtracted. The direction of the head is not part of the values and is carried by the head bone.
+
+**Where it could not be read.** The face is not read when it is less than 28 pixels high, turned more than 70 degrees to the side, or when a hand or an arm covers an eye, an eyebrow or the lips. A gap of up to 0.5 seconds is filled by blending the expressions before and after it. In a longer gap the face goes back to rest. When the face is turned to the side, the hidden half moves like the visible one. The result screen shows the percentage read.
+
+**Limits.** A smile with the teeth together sometimes comes out as a smile with the mouth slightly open. In a video where the face is small, the eyebrows move less and the eyes often look straight ahead. The tongue is not read.
+
+## Using the mannequin in Unity
+
+You do not need these settings if you only apply the motion to your own character. To display the mannequin itself, select the converted FBX and change its import settings as follows. This was verified in Unity 6000.4.
+
+1. In the **Materials** tab, click **Extract Textures** and choose a folder inside `Assets`. Without this, the mannequin appears completely white.
+2. Set the **Texture Type** of the six extracted textures whose names end in `-n` to **Normal map**.
+3. With a **Humanoid** rig, the ponytail and the helper bones in the elbows and sleeves do not move. In the **Animation** tab, expand **Mask**, set **Definition** to **Create From This Model**, check `Ponytail1` to `Ponytail5`, `LeftElbow`, `RightElbow`, and the four bones `LeftSleeve1` to `RightSleeve2` under **Transform**, and click **Apply**. With a **Generic** rig, they move without this.
+4. The sheen of the skin in the previews is not part of the FBX. For the same look, use the skin shader of your engine and something bright for it to reflect.
+
 ## Results and review
 
-**Stop** keeps what was checked. **Resume** reuses finished tracking and pose chunks of 20 frames for the same input; if it stopped during tracking, tracking starts again. When a person is hidden or the shot changes, look at the marked place and pick again or shorten the clip.
+**Stop** keeps what was checked. **Resume** reuses finished tracking, pose chunks of 20 frames and the fingers read so far for the same input; if it stopped during tracking, tracking starts again. When a person is hidden or the shot changes, look at the marked place and pick again or shorten the clip.
 
 Compare the input and the result side by side, then save the files. Their names start with the name of the video, as in `Morning walk_motion.fbx`. Blender reads both FBX files back and checks the frame count, frame rate and bone positions within 1 mm. That 1 mm is how much bones move through export and import, not how close the pose is to the person in the video. Check hidden arms, feet and fast turns.
 

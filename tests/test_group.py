@@ -7,6 +7,7 @@ from fractions import Fraction
 import json
 import subprocess
 
+import cv2
 import numpy as np
 import pytest
 
@@ -169,6 +170,32 @@ def test_neighbours_outside_the_person_mask_turn_grey():
     assert abs(int(out[2, 2, 0]) - crops.GREY) <= 2 and abs(int(out[80, 60, 0]) - crops.GREY) <= 2
     inner = crops.interior(mask)
     assert 40 <= inner[0] <= 60 and 30 <= inner[1] <= 70
+
+
+def test_the_click_is_on_the_trunk_even_where_an_arm_against_the_head_is_the_thickest_place():
+    mask = np.zeros((400, 200), np.uint8)
+    cv2.circle(mask, (100, 60), 40, 1, -1)                    # the head and an arm in front of it
+    cv2.rectangle(mask, (75, 90), (125, 230), 1, -1)          # the trunk
+    cv2.rectangle(mask, (80, 230), (120, 380), 1, -1)         # the legs
+    assert cv2.distanceTransform(mask, cv2.DIST_L2, 5).argmax() // 200 < 100
+    for turned, back in ((mask, lambda x, y: (x, y)), (mask[::-1], lambda x, y: (x, 399 - y)),              # upside down
+                         (mask.T, lambda x, y: (y, x)), (mask.T[:, ::-1], lambda x, y: (y, 399 - x))):     # lying down
+        x, y = back(*crops.interior(turned.astype(bool)))
+        assert 75 <= x <= 125 and 100 <= y <= 230
+
+
+def test_the_click_stays_at_the_thickest_place_of_a_person_whose_trunk_it_is():
+    mask = np.zeros((400, 200), np.uint8)
+    cv2.circle(mask, (100, 40), 25, 1, -1)
+    cv2.ellipse(mask, (100, 170), (45, 90), 0, 0, 360, 1, -1)
+    cv2.rectangle(mask, (80, 240), (120, 390), 1, -1)
+    dist = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
+    y, x = np.unravel_index(int(dist.argmax()), dist.shape)
+    assert crops.interior(mask.astype(bool)) == (x, y)
+    assert crops.interior(np.zeros((20, 20), bool)) is None
+    dot = np.zeros((20, 20), bool)
+    dot[7, 9] = True
+    assert crops.interior(dot) == (9, 7)
 
 
 @pytest.fixture(scope="module")

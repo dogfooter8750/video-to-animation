@@ -5,13 +5,13 @@
 부르는 법(창을 띄우지 않는다):
     blender.exe -b --factory-startup --python-exit-code 1 --python render_preview.py -- --input <renderin.json> --result <결과.json>
 
-입력 JSON(`renderin/1`)은 `m6/compose.py` 의 `write_render_input` 이 쓴다. 자세는 키 없이 프레임마다 직접 넣는다(`q_local` · `hips_loc` — 굽기와 같은 값).
+입력 JSON(`renderin/1`)은 `m6/compose.py` 의 `write_render_input` 이 쓴다. 자세는 키 없이 프레임마다 직접 넣는다(`q_local` · `hips_loc` — 굽기와 같은 값). 표정이 있으면(`shapes` · `face[N,52]`) 셰이프키의 값도 함께 넣는다.
 카메라 행렬 · 렌즈 · 옆 시점은 numpy 쪽에서 계산해 넘기므로 여기서는 그대로 쓴다(`motion` 패키지를 불러오지 않는다).
 
 - 시점 `reference`: 프레임마다 카메라 행렬(`cam_matrix[N,4,4]`, 카메라 → 세계 `R_wc·diag(1,−1,−1)`)·렌즈 · 시프트.
 - 시점 `ortho`: 고정 정사영 카메라(행렬 · `ortho_scale`).
 - 시점마다 선택 칸 `frames`(번호 목록)가 있으면 그 프레임만 그린다(T27 판단 재료가 키 · 사건마다 다른 창을 한 번에 그리려고 더한 칸. 없으면 `frame_list` 전부).
-- 바닥(큰 판 + 0.5 m 격자) · 중립 배경 · 워크벤치 렌더러. 렌더 결과는 `<out_dir>/<프레임 번호 5자리>.png`.
+- 바닥(큰 판 + 0.5 m 격자) · 배경 · 조명은 `studio.py`(EEVEE). 렌더 결과는 `<out_dir>/<프레임 번호 5자리>.png`.
 """
 import json
 import sys
@@ -24,6 +24,10 @@ import numpy as np
 import bpy
 import bmesh
 from mathutils import Matrix
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import studio  # noqa: E402
 
 
 def parse_args():
@@ -50,19 +54,13 @@ def write_result(path, obj):
     tmp.replace(path)
 
 
-def surface(name, rgb):
-    material = bpy.data.materials.new(name)
-    material.diffuse_color = (*rgb, 1.0)
-    return material
-
-
 def floor_grid(target, half_m):
     """큰 바닥판 + 0.5 m 격자(2 m 마다 조금 굵게)."""
     bpy.ops.mesh.primitive_plane_add(size=150)
     floor = bpy.context.object
     floor.name = "Floor"
-    floor.data.materials.append(surface("Ground", (0.17, 0.215, 0.25)))
-    material = surface("Grid", (0.27, 0.32, 0.36))
+    floor.data.materials.append(studio.surface("Ground", studio.FLOOR))
+    material = studio.surface("Grid", studio.GRID)
     verts, faces = [], []
     steps = int(round(half_m / 0.5))
     for k in range(-steps, steps + 1):
@@ -77,29 +75,6 @@ def floor_grid(target, half_m):
     mesh.materials.append(material)
     obj = bpy.data.objects.new("Grid", mesh)
     bpy.context.scene.collection.objects.link(obj)
-
-
-def render_setup():
-    scene = bpy.context.scene
-    scene.render.engine = "BLENDER_WORKBENCH"
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = "PNG"
-    scene.render.image_settings.color_mode = "RGB"
-    scene.render.image_settings.compression = 15
-    scene.render.film_transparent = False
-    scene.view_settings.view_transform = "Standard"
-    scene.display.render_aa = "8"
-    shading = scene.display.shading
-    shading.light = "STUDIO"
-    shading.color_type = "MATERIAL"
-    shading.background_type = "WORLD"
-    shading.show_shadows = True
-    shading.show_cavity = True
-    shading.cavity_type = "BOTH"
-    shading.show_specular_highlight = True
-    if scene.world is None:
-        scene.world = bpy.data.worlds.new("Neutral")
-    scene.world.color = (0.105, 0.134, 0.17)
 
 
 def make_camera(view):
@@ -134,8 +109,9 @@ def hide_sword(rig):
         bm.from_mesh(mesh.data)
         layer = bm.verts.layers.deform.active
         doomed = [v for v in bm.verts if layer is not None and group.index in v[layer] and v[layer][group.index] > 0.5]
-        bmesh.ops.delete(bm, geom=doomed, context="VERTS")
-        bm.to_mesh(mesh.data)
+        if doomed:  # 칼 메시가 없는 마네킹은 셰이프키째 그대로 둔다
+            bmesh.ops.delete(bm, geom=doomed, context="VERTS")
+            bm.to_mesh(mesh.data)
         bm.free()
 
 
@@ -161,8 +137,9 @@ def main():
         scene.frame_start, scene.frame_end = 0, spec["frames"] - 1
         if spec.get("hide_sword"):
             hide_sword(rig)
-        render_setup()
+        suns = studio.setup()
         floor_grid(spec["floor"]["target"], spec["floor"]["half_m"])
+        studio.spare(suns, scene.objects["Floor"], scene.objects["Grid"])
         cams = {v["name"]: make_camera(v) for v in spec["views"]}
         for v in spec["views"]:
             Path(v["out_dir"]).mkdir(parents=True, exist_ok=True)
@@ -174,6 +151,10 @@ def main():
         q_local = arrays["q_local"].astype(np.float64)
         hips_loc = arrays["hips_loc"].astype(np.float64)
         cam_matrix = arrays.get("cam_matrix")
+        face = arrays.get("face")
+        if face is not None:
+            keys = next(o.data.shape_keys for o in scene.objects if o.type == "MESH" and o.data.shape_keys).key_blocks
+            keys = [keys[n] for n in spec["shapes"]]
         setup_s = time.perf_counter() - t0
         t_render = time.perf_counter()
         counts = {v["name"]: 0 for v in spec["views"]}
@@ -183,6 +164,9 @@ def main():
             pbs[0].location = hips_loc[i]
             for b in driven:
                 pbs[b].rotation_quaternion = q_local[i, b]
+            if face is not None:
+                for key, value in zip(keys, face[i].tolist()):
+                    key.value = value
             bpy.context.view_layer.update()
             for v in spec["views"]:
                 if only[v["name"]] is not None and i not in only[v["name"]]:
@@ -191,6 +175,7 @@ def main():
                 if v["kind"] == "reference":
                     cam.matrix_world = Matrix(cam_matrix[i].astype(np.float64).tolist())
                 scene.camera = cam
+                studio.aim(suns, cam)
                 scene.render.resolution_x, scene.render.resolution_y = v["size"]
                 scene.render.filepath = str(Path(v["out_dir"]) / f"{i:05d}.png")
                 bpy.ops.render.render(write_still=True)

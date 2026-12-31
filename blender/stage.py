@@ -7,14 +7,16 @@ How to call it (no window opens):
 
 `stagein/1` carries `mode` ("bake", "verify" or "render"), the contract values the single person scripts use (`bones`,
 `driven`, `parent`, `rest_heads`, `fbx_args`, `fps`, `frames`) and `npz` with, for P people, `q_local[P,N,26,4]`,
-`hips_loc[P,N,3]` and `heads[P,N,26,3]` (the bone head positions the numbers should produce). Everything is computed
+`hips_loc[P,N,3]` and `heads[P,N,26,3]` (the bone head positions the numbers should produce). When someone's face was read
+there are also `shapes` (the names of the shape keys) and `face[P,N,52]`, all 0 for a person without one. Everything is computed
 beforehand with numpy; this script only keys, exports, re-imports and draws. The `motion` package is not imported.
 
-- bake: copies the mannequin once per person (own armature `Person1`, `Person2`, ... and own skinned mesh), keys every
-  armature with the same 22 rotation channels and the Hips location as the single person FBX, checks three frames
-  against the numpy positions and writes one FBX with one take.
+- bake: copies the mannequin once per person (own armature `Person1`, `Person2`, ... and own skinned meshes), keys every
+  armature with the same rotation channels, Hips location and shape key values as the single person FBX, checks three frames
+  against the numpy positions and writes one FBX with one take. Like there, frame -1 is the T-pose: the pose that the FBX
+  itself has, outside the take.
 - verify: re-imports that FBX and compares every bone head of every person in every frame, like verify_fbx.py (1 mm).
-- render: draws the stage with the original camera, one colour per person.
+- render: draws the stage with the original camera, one colour of sweater per person.
 """
 import json
 import sys
@@ -27,6 +29,10 @@ import numpy as np
 import bpy
 import bmesh
 from mathutils import Matrix
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import studio  # noqa: E402
 
 
 def parse_args():
@@ -72,51 +78,58 @@ def set_clock(scene, fps, frames):
     scene.unit_settings.scale_length = 1.0
 
 
-def tint(material, rgb, name):
-    """The person's colour on the head and torso materials of the mannequin (`name` is the original material name);
-    the left/right limb colours stay."""
-    if name == "M_center":
-        material.diffuse_color = (*rgb, 1.0)
-    elif name == "M_chest":
-        material.diffuse_color = (*[min(1.0, c * 0.55 + 0.45) for c in rgb], 1.0)
-    elif name == "M_pelvis":
-        material.diffuse_color = (*[c * 0.62 for c in rgb], 1.0)
-
-
 def make_people(rig, people):
-    """One armature + skinned mesh per person. The first person reuses the original objects."""
-    meshes = skinned(rig)
-    if len(meshes) != 1:
-        raise ValueError(f"expected one skinned mesh, found {len(meshes)}")
-    src, base = meshes[0], meshes[0].data
+    """One armature + its skinned meshes per person. The first person reuses the original objects."""
+    sources = skinned(rig)
+    if not sources:
+        raise ValueError("expected a skinned mesh, found none")
     out = []
     for p, person in enumerate(people):
-        if p == 0:
-            r, m = rig, src
-            m.data = base.copy()
-        else:
+        r, meshes = rig, sources
+        if p:
             r = rig.copy()
             r.data = rig.data.copy()
             bpy.context.scene.collection.objects.link(r)
-            m = src.copy()
-            m.data = base.copy()
-            bpy.context.scene.collection.objects.link(m)
-            m.parent = r if src.parent == rig else None
-            if src.parent == rig:
-                m.matrix_parent_inverse = src.matrix_parent_inverse.copy()
-            for mod in m.modifiers:
-                if mod.type == "ARMATURE":
-                    mod.object = r
+            meshes = [mesh.copy() for mesh in sources]
+            for m in meshes:
+                m.data = m.data.copy()
+                m.parent = r
+                bpy.context.scene.collection.objects.link(m)
+                for mod in m.modifiers:
+                    if mod.type == "ARMATURE":
+                        mod.object = r
         r.name = r.data.name = person["name"]
-        m.name = f"{person['name']}Mesh"
-        for k, material in enumerate(list(m.data.materials)):
-            fresh = material.copy()
-            if person.get("skin"):
-                tint(fresh, person["skin"], material.name)
-            fresh.name = f"{material.name}.{person['name']}"
-            m.data.materials[k] = fresh
-        out.append((r, m))
+        out.append((r, meshes))
+    for (_, meshes), person in zip(out, people):      # last, so that the copies above start from the plain names
+        for m in meshes:
+            m.name = person["name"] + m.data.name.split(".")[0]
     return out
+
+
+def dress(meshes, rgb):
+    """The person's colour on the sweater, like the numbers on the web page."""
+    for mesh in meshes:
+        for k, plain in enumerate(mesh.data.materials):
+            if plain.name.startswith("W_knit"):
+                material = mesh.data.materials[k] = plain.copy()
+                tree = material.node_tree
+                base, mix = tree.nodes["Principled BSDF"].inputs["Base Color"], tree.nodes.new("ShaderNodeMix")
+                mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+                mix.inputs["Factor"].default_value, mix.inputs["B"].default_value = 1.0, (*rgb, 1.0)
+                tree.links.new(base.links[0].from_socket, mix.inputs["A"])
+                tree.links.new(mix.outputs["Result"], base)
+
+
+def linear(action):
+    curves = 0
+    for layer in action.layers:
+        for strip in layer.strips:
+            for bag in strip.channelbags:
+                for curve in bag.fcurves:
+                    curves += 1
+                    for key in curve.keyframe_points:
+                        key.interpolation = "LINEAR"
+    return curves
 
 
 def key_rig(rig, spec, q_local, hips_loc):
@@ -130,23 +143,39 @@ def key_rig(rig, spec, q_local, hips_loc):
         pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
         pb.location = (0.0, 0.0, 0.0)
     keyed = [i for i, d in enumerate(driven) if d]
-    for f in range(n):
-        pbs[0].location = hips_loc[f]
+    for f in range(-1, n):                            # at -1 as it lies: the T-pose
+        if f >= 0:
+            pbs[0].location = hips_loc[f]
         pbs[0].keyframe_insert("location", frame=float(f), group="Hips")
         for b in keyed:
-            pbs[b].rotation_quaternion = q_local[f, b]
+            if f >= 0:
+                pbs[b].rotation_quaternion = q_local[f, b]
             pbs[b].keyframe_insert("rotation_quaternion", frame=float(f), group=pbs[b].name)
     action = rig.animation_data.action
     action.name = f"{rig.name}Take"
-    curves = 0
-    for layer in action.layers:
-        for strip in layer.strips:
-            for bag in strip.channelbags:
-                for curve in bag.fcurves:
-                    curves += 1
-                    for key in curve.keyframe_points:
-                        key.interpolation = "LINEAR"
-    return curves
+    return linear(action)
+
+
+def shape_keys(meshes):
+    return next((m.data.shape_keys for m in meshes if m.data.shape_keys), None)
+
+
+def key_face(meshes, spec, face):
+    """Keys one person's `face[N,52]` on the shape keys, except the ones that stay 0. Without a face there are no curves."""
+    keys = shape_keys(meshes)
+    if face is None or not face.any():
+        if keys:
+            keys.use_relative = False                 # the exporter then writes the shapes, but no curves for them
+        return 0
+    if face.shape != (spec["frames"], len(spec["shapes"])) or [k.name for k in keys.key_blocks[1:]] != spec["shapes"]:
+        raise ValueError(f"the face or the names of the shape keys differ: {face.shape}")
+    for name, values in zip(spec["shapes"], face.T.astype(np.float64)):
+        if values.any():
+            key = keys.key_blocks[name]
+            for f, value in enumerate([0.0, *values], -1):
+                key.value = value
+                key.keyframe_insert("value", frame=float(f))
+    return linear(keys.animation_data.action)
 
 
 def check_rest(rig, spec):
@@ -183,24 +212,24 @@ def bake(spec, arrays):
     people = make_people(rig, spec["people"])
     curves = [key_rig(r, spec, arrays["q_local"][p].astype(np.float64), arrays["hips_loc"][p].astype(np.float64))
               for p, (r, _) in enumerate(people)]
+    face_curves = [key_face(m, spec, arrays["face"][p] if "shapes" in spec else None) for p, (_, m) in enumerate(people)]
     fk_err = self_check([r for r, _ in people], spec, arrays["heads"].astype(np.float64))
     bpy.ops.object.select_all(action="DESELECT")
-    for r, m in people:
-        r.select_set(True)
-        m.select_set(True)
+    for r, meshes in people:
+        for o in (r, *meshes):
+            o.select_set(True)
     bpy.context.view_layer.objects.active = people[0][0]
     args = dict(spec["fbx_args"])
     for k in ("bake_anim_step", "bake_anim_simplify_factor"):
         if k in args:
             args[k] = float(args[k])
     Path(spec["fbx"]).parent.mkdir(parents=True, exist_ok=True)
+    bpy.context.scene.frame_set(-1)                   # the T-pose
     bpy.ops.export_scene.fbx(filepath=str(spec["fbx"]), use_selection=True, object_types={"ARMATURE", "MESH"}, **args)
-    # Blender writes the full path of the open .blend into the FBX (`ApplicationNativeFile`). Blanks take its place, so that
-    # nobody who gets the file sees the folder or the name of the user. As many bytes as before keep every offset.
-    fbx, path = Path(spec["fbx"]), bpy.data.filepath.encode("utf-8")
-    fbx.write_bytes(fbx.read_bytes().replace(path, b" " * len(path)))
+    fbx = Path(spec["fbx"])
+    studio.hide_folders(fbx)
     return {"mode": "bake", "fbx": str(fbx), "bytes": fbx.stat().st_size, "people": len(people), "frames": spec["frames"],
-            "fcurves": curves, "rest_err_m": rest_err, "fk_check_err_m": fk_err, "seconds": time.perf_counter() - t0}
+            "fcurves": curves, "face_curves": face_curves, "rest_err_m": rest_err, "fk_check_err_m": fk_err, "seconds": time.perf_counter() - t0}
 
 
 def verify(spec, arrays):
@@ -214,6 +243,7 @@ def verify(spec, arrays):
     fbx = Path(spec["fbx"])
     expect = arrays["heads"].astype(np.float64)
     count = expect.shape[0]
+    face = arrays["face"].astype(np.float64) if "shapes" in spec else None
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps = int(round(fps))
@@ -240,7 +270,7 @@ def verify(spec, arrays):
     if len(rigs) != count:
         errors.append(f"expected {count} armatures, found {len(rigs)}")
         return {**info, "ok": False, "errors": errors, "seconds": time.perf_counter() - t0}
-    worst, worst_bone, length_dev, scale_var = 0.0, "", 0.0, 0.0
+    worst, worst_bone, length_dev, scale_var, face_err = 0.0, "", 0.0, 0.0, 0.0
     parent = spec["parent"]
     child = [j for j in range(len(bones)) if parent[j] >= 0]
     for p, rig in enumerate(rigs):
@@ -250,10 +280,15 @@ def verify(spec, arrays):
         if rig.animation_data is None or rig.animation_data.action is None:
             errors.append(f"person {p + 1}: no animation")
             continue
+        keys = [k for o in skinned(rig) if o.data.shape_keys for k in o.data.shape_keys.key_blocks[1:]]
+        if face is not None and [k.name for k in keys] != spec["shapes"]:
+            errors.append(f"person {p + 1}: the names of the shape keys differ from the contract")
+            continue
         start, end = map(float, rig.animation_data.action.frame_range)
         step = (end - start) / (frames - 1) if frames > 1 else 1.0
         got = np.zeros((frames, len(bones), 3))
         scale = np.ones((frames, len(bones), 3))
+        shown = np.zeros((frames, len(keys)))
         for i in range(frames):
             frame = start + i * step
             scene.frame_set(int(np.floor(frame + 1e-9)), subframe=float(frame - np.floor(frame + 1e-9)))
@@ -261,6 +296,9 @@ def verify(spec, arrays):
                 pb = rig.pose.bones[name]
                 got[i, j] = list(rig.matrix_world @ pb.head)
                 scale[i, j] = list(pb.scale)
+            shown[i] = [k.value for k in keys]
+        if face is not None:
+            face_err = max(face_err, float(np.abs(shown - face[p]).max()))
         err = np.linalg.norm(got - expect[p], axis=2)
         if float(err.max()) > worst:
             worst = float(err.max())
@@ -270,28 +308,24 @@ def verify(spec, arrays):
         scale_var = max(scale_var, float(np.ptp(scale, axis=0).max()))
     if worst > spec["tol_m"]:
         errors.append(f"bone head round trip error {worst * 1000:.3f} mm > {spec['tol_m'] * 1000:.3f} mm ({worst_bone})")
+    if face is not None and face_err > spec["face_tol"]:
+        errors.append(f"face values differ by {face_err:.4f} > {spec['face_tol']}")
     if length_dev > 1e-3:
         errors.append(f"bone lengths change over time by {length_dev * 1000:.3f} mm")
     if scale_var > 1e-4:
         errors.append(f"scale changes over time by {scale_var:.2e}")
-    info.update(max_head_err_m=worst, max_head_err_bone=worst_bone, bone_len_dev_m=length_dev, scale_var=scale_var,
+    info.update(max_head_err_m=worst, max_head_err_bone=worst_bone, bone_len_dev_m=length_dev, scale_var=scale_var, max_face_err=face_err,
                 key_count=len(max(timelines, key=len)) if timelines else 0)
     return {**info, "ok": not errors, "errors": errors, "seconds": time.perf_counter() - t0}
 
 
-def surface(name, rgb):
-    material = bpy.data.materials.new(name)
-    material.diffuse_color = (*rgb, 1.0)
-    return material
-
-
-def floor_grid(fl, floor_rgb, line_rgb):
+def floor_grid(fl):
     """A large floor with a 1 m grid (every 5th line a little thicker), laid as thin plates."""
     bpy.ops.mesh.primitive_plane_add(size=400)
     floor = bpy.context.object
     floor.name = "Floor"
-    floor.data.materials.append(surface("Ground", floor_rgb))
-    material = surface("Grid", line_rgb)
+    floor.data.materials.append(studio.surface("Ground", studio.FLOOR))
+    material = studio.surface("Grid", studio.GRID)
     verts, faces = [], []
     x0, x1, y0, y1, step = -fl["half_x"], fl["half_x"], fl["y0"], fl["y1"], fl["step"]
     for xi in range(int(np.floor(x0 / step)), int(np.ceil(x1 / step)) + 1):
@@ -308,33 +342,6 @@ def floor_grid(fl, floor_rgb, line_rgb):
     bpy.context.scene.collection.objects.link(bpy.data.objects.new("Grid", mesh))
 
 
-def render_setup(style):
-    scene = bpy.context.scene
-    scene.render.engine = "BLENDER_WORKBENCH"
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = "PNG"
-    scene.render.image_settings.color_mode = "RGB"
-    scene.render.image_settings.compression = 15
-    scene.render.film_transparent = False
-    scene.view_settings.view_transform = "Standard"
-    scene.display.render_aa = "8"
-    shading = scene.display.shading
-    shading.light = "STUDIO"
-    if style.get("studio_light"):
-        shading.studio_light = style["studio_light"]
-    shading.color_type = "MATERIAL"
-    shading.background_type = "WORLD"
-    shading.show_shadows = True
-    shading.shadow_intensity = style.get("shadow", 0.35)
-    shading.show_cavity = False
-    shading.show_specular_highlight = False
-    shading.show_object_outline = bool(style.get("outline", True))
-    shading.object_outline_color = (0.05, 0.05, 0.07)
-    if scene.world is None:
-        scene.world = bpy.data.worlds.new("Neutral")
-    scene.world.color = tuple(style["world"])
-
-
 def hide_sword(rig):
     for mesh in skinned(rig):
         group = mesh.vertex_groups.get("Sword")
@@ -344,8 +351,9 @@ def hide_sword(rig):
         bm.from_mesh(mesh.data)
         layer = bm.verts.layers.deform.active
         doomed = [v for v in bm.verts if layer is not None and group.index in v[layer] and v[layer][group.index] > 0.5]
-        bmesh.ops.delete(bm, geom=doomed, context="VERTS")
-        bm.to_mesh(mesh.data)
+        if doomed:                                    # a mannequin without a sword keeps its mesh and the shape keys
+            bmesh.ops.delete(bm, geom=doomed, context="VERTS")
+            bm.to_mesh(mesh.data)
         bm.free()
 
 
@@ -358,10 +366,12 @@ def render(spec, arrays):
     scene.render.fps = int(round(f))
     scene.render.fps_base = scene.render.fps / f
     hide_sword(rig)
-    style = spec["style"]
-    render_setup(style)
-    floor_grid(spec["floor"], style["floor"], style["grid"])
+    suns = studio.setup()
+    floor_grid(spec["floor"])
+    studio.spare(suns, scene.objects["Floor"], scene.objects["Grid"])
     people = make_people(rig, spec["people"])
+    for (_, meshes), person in zip(people, spec["people"]):
+        dress(meshes, person["rgb"])
     cs = spec["camera"]
     cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
     scene.collection.objects.link(cam)
@@ -372,9 +382,11 @@ def render(spec, arrays):
     cam.data.shift_x, cam.data.shift_y = cs["shift_x"], cs["shift_y"]
     cam.matrix_world = Matrix(cs["matrix"])
     scene.camera = cam
+    studio.aim(suns, cam)
     scene.render.resolution_x, scene.render.resolution_y = spec["size"]
     q_local, hips_loc = arrays["q_local"].astype(np.float64), arrays["hips_loc"].astype(np.float64)
     driven = [i for i, d in enumerate(spec["driven"]) if d]
+    faces = [shape_keys(meshes).key_blocks for _, meshes in people] if "shapes" in spec else []
     pbs = []
     for r, _ in people:
         row = [r.pose.bones[name] for name in spec["bones"]]
@@ -390,6 +402,9 @@ def render(spec, arrays):
             pbs[p][0].location = hips_loc[p, i]
             for b in driven:
                 pbs[p][b].rotation_quaternion = q_local[p, i, b]
+        for p, keys in enumerate(faces):
+            for name, value in zip(spec["shapes"], arrays["face"][p, i].tolist()):
+                keys[name].value = value
         bpy.context.view_layer.update()
         scene.render.filepath = str(out_dir / f"{i:05d}.png")
         bpy.ops.render.render(write_still=True)

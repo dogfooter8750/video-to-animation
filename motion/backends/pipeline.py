@@ -11,19 +11,20 @@ import time
 import cv2
 import numpy as np
 
-from .. import models
+from .. import models, steps
 from ..core import camera, skeleton
 from ..io import read_json, write_json, read_npz, write_npz, write_bytes_atomic
 from ..m0_input import detect_cuts_info, iter_frames, read_clip
-from ..m2 import kp2d, person_prompt
+from ..m2 import face as face_reader, kp2d, person_prompt
 from ..m2.engine import export_gate
+from ..m3 import face, fingers
 from ..m3.solve import solve
-from ..m5 import export, mapping
+from ..m5 import export, face_csv, mapping
 from ..paths import PINS, model_root
 from . import FrameIssue, counting
 from .glance import Glance, marks, outline
 from .tracking import masks_at, unpack_masks
-from .worker import check_file
+from .worker import check_face, check_file
 
 
 def prompt(job, request, progress):
@@ -56,6 +57,8 @@ def prompt(job, request, progress):
     if cuts:
         raise FrameIssue("cut", cuts[0]["frame"])
     check_file("mediapipe/" + kp2d.POSE_MODEL)
+    if selection.get("fingers"):
+        check_face()
 
     def pixel(point):
         return [point[0] * (w - 1), point[1] * (h - 1)]
@@ -163,7 +166,8 @@ def draft(job):
 
 
 def preview_inputs(job):
-    return {p: models.digest(job.path(p)) for p in ("clip.json", "m3/refined.json", "m3/refined.npz")}
+    extra = [p for p in ("m3/fingers.json", "m3/fingers.npz", "m3/face.json", "m3/face.npz") if job.path(p).is_file()]
+    return {p: models.digest(job.path(p)) for p in ("clip.json", "m3/refined.json", "m3/refined.npz", *extra)}
 
 
 def publish_preview(job, request, progress, report, n, *, retry=False):
@@ -204,6 +208,27 @@ def retry_preview(job, request, progress):
     return publish_preview(job, request, progress, report, clip["frames"], retry=True)
 
 
+def read_face(job, request, progress):
+    """Read the face and solve it. Returns the share of the frames that were read."""
+    clip = read_clip(job)
+    n, size = clip["frames"], (clip["width"], clip["height"])
+    glance = Glance(request["folder"], n, "joints")
+    followed = masks_at(job.path("m1/masks.npz"), range(n))       # one after another, as the frames are
+
+    def tell(done, **seen):                           # every frame is read, and then solved
+        progress(n, n, "smooth", step="face", count=[done, 2 * n], **seen)
+
+    def seen(i, points):
+        lines = None if points is None else [points[list(line), :2] / size for line in face_reader.LINES]
+        tell(i + 1, **glance.face(i, lines, outline(next(followed)[1])))
+
+    tell(0)
+    face_reader.read(job, seen)
+    share = face.write(job, lambda done: tell(n + round(done * n)))
+    tell(2 * n)
+    return share
+
+
 def finish(job, request, progress):
     root = Path(request["folder"])
     clip = read_clip(job)
@@ -212,7 +237,18 @@ def finish(job, request, progress):
     start = time.monotonic()
     info = draft(job)
     refined = solve(job)
+    shares = seen = None
+    wanted = bool(request["selection"].get("fingers"))
+    if wanted:
+        frames = steps.hand_frames(n, clip["fps"]["num"] / clip["fps"]["den"])
+        shares = fingers.write(job, masks_at(job.path("m1/masks.npz"), frames))
+    else:
+        fingers.remove(job)
     info["solve_s"] = round(time.monotonic() - start, 3)
+    if wanted:                                        # after the fingers, which take an old face away with them
+        seen = read_face(job, request, progress)
+    else:
+        face.remove(job)
     progress(0, 0, "verify", step="export")
     start = time.monotonic()
     baked = export.bake(job, name="motion")
@@ -231,10 +267,23 @@ def finish(job, request, progress):
     write_json(root / "contacts.json", contacts)
     hashes = {"motion": models.digest(root / "motion.fbx"), "inplace": models.digest(root / "inplace.fbx"),
               "contacts": models.digest(root / "contacts.json")}
+    values = export.load_face(job.path("m3"), n)
+    if values:
+        fps = clip["fps"]
+        write_bytes_atomic(root / "face.csv", face_csv.text(values["value"], fps["num"], fps["den"]).encode())
+        hashes["face"] = models.digest(root / "face.csv")
+    else:
+        (root / "face.csv").unlink(missing_ok=True)
+    if wanted:
+        info["face_read"] = int(values["ok"].sum()) if values else 0
     report = {"run": request["run"], "ok": True, "clip": clip["clip_sha256"], "files": hashes,
               "terms": models.digest(root / "terms.txt"), "draft": models.digest(root / "draft.json"),
               "error_mm": info["error_mm"], "preview_inputs": preview_inputs(job), "preview": "missing",
               "warnings": [{"code": row["code"], "range": row["range"]} for row in refined.meta["issues"]]}
+    if shares:
+        report["fingers"] = shares
+    if seen is not None:
+        report["face"] = seen
     lost = read_json(job.path("m1/track.json"))["lost"]
     if lost:
         report["warning"] = {"kind": "occluded", "frame": lost[0]["start"]}

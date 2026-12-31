@@ -92,6 +92,22 @@ class Glance:
             self.passed.add(frame)
             shapes.add(self.film, self.kind, frame, found)
 
+    def hands(self, frame, found, outline=None):
+        """What goes along with the progress of a frame whose hands were read: the 21 points of the left and of the right
+        hand as `[x, y]` in shares of the width and height, or None. The film has no place for them."""
+        if not self.shown:
+            return {}
+        around = {} if outline is None else {"outline": self.whole(frame, outline)}
+        return {"now": {"frame": int(frame), "people": [{"hands": [self.whole(frame, p) for p in found], **around}]}}
+
+    def face(self, frame, found, outline=None):
+        """The same for a frame whose face was read: the six lines of `m2.face.LINES`, or None."""
+        if not self.shown:
+            return {}
+        around = {} if outline is None else {"outline": self.whole(frame, outline)}
+        lines = found and [self.whole(frame, line) for line in found]
+        return {"now": {"frame": int(frame), "people": [{"face": lines, **around}]}}
+
     def __call__(self, frame, found):
         """The same, and what goes along with the progress of this frame."""
         self.see(frame, found)

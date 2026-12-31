@@ -111,7 +111,7 @@ Before running `models`, ask the user to do the following **personally**. If alr
    - Linux / WSL2 / macOS (human only) — `"$VTA_HOME/env/body/bin/hf" auth login`
 3. Ask the user to confirm readiness without sharing credentials. Never request a token in chat, open credential files, capture the prompt or place secrets in commands, logs, config or the checkout.
 
-Never bypass approval or terms, use another account or get weights from mirrors. Use only the official [pinned sources](models/manifest.json) through the launcher. Keep weights, source caches, `mhr_rig.json` and other joint dumps local. Never commit or upload them. Never upload someone else's video.
+Never bypass approval or terms, use another account or get weights from mirrors. Use only the official pinned sources ([main list](models/manifest.json), [additional list](models/added.json)) through the launcher. Keep weights, source caches, `mhr_rig.json`, `mhr_face.json` and other joint or face dumps local. Never commit or upload them. Never upload someone else's video.
 
 The [Apache-2.0 joint table](mappings/mhr_skeleton.txt) ships with this checkout. It supplies only names and parent indices. The launcher computes the rest pose locally from the separately obtained SAM distribution. See [NOTICE](NOTICE) for the limited run-time permission.
 
@@ -138,9 +138,11 @@ The CLI prints Korean status text when the system's display language is Korean a
 | Command | Success | Windows | WSL2 |
 | --- | --- | ---: | ---: |
 | `setup` | Exit 0. Final launcher line `Installation and package checks are done. Run start to see whether this PC is ready.` (Korean: `설치와 패키지 검사가 끝났어요. start 명령으로 준비 상태를 볼 수 있어요.`) Combined streams can end with uv's `All installed packages are compatible` instead. | 62.2 s | 217.4 s |
-| `models` | Exit 0. Every item passes, ending with `rig  Checked` (Korean: `rig  확인 완료`). Missing files are fetched and the rest pose is calculated locally as needed. | 3.8 s | 19.1 s |
+| `models` | Exit 0. Every item passes, ending with `face  Checked` (Korean: `face  확인 완료`). Missing files are fetched and the rest pose and the face data are calculated locally as needed. | 3.8 s | 19.1 s |
 | `doctor` | Exit 0. Check **all** rows as described below. The last successful row is `Pose GPU  Checked` (Korean: `자세 GPU 연산  확인 완료`). | 51.2 s | 74.5 s |
 | `start --no-browser` | Stays running. Expect `http://127.0.0.1:<port>/   Press Ctrl+C to stop` (Korean: `Ctrl+C 로 종료`) and HTTP 200. No exit status while serving. The server handles Ctrl+C as normal shutdown (application return 0). | 5.66 s | 59.93 s |
+
+After updating an existing checkout, run `models` once more before `start`. It fetches only the files that are newly needed.
 
 The first three rows are from earlier runs. The last row shows repeat launches timed through the first local HTTP 200. Startup rechecks model files. During concurrent file checks the same step took 453.09 s on Windows and 204.65 s on WSL2. A separate Linux container with an L4 took 58.5 s for cold setup, 33.0 s to prepare pre-staged models and 76.4 s for diagnosis. A standalone Linux desktop has not been timed.
 

@@ -241,7 +241,7 @@
      0.0
     ]
    ],
-   "length": 0.15,
+   "length": 0.125,
    "driven": true,
    "mirror": "RightShoulder"
   },
@@ -249,7 +249,7 @@
    "name": "LeftArm",
    "parent": "LeftShoulder",
    "head": [
-    0.19,
+    0.165,
     0.0,
     1.41
    ],
@@ -278,7 +278,7 @@
    "name": "LeftForeArm",
    "parent": "LeftArm",
    "head": [
-    0.47,
+    0.445,
     0.0,
     1.41
    ],
@@ -307,7 +307,7 @@
    "name": "LeftHand",
    "parent": "LeftForeArm",
    "head": [
-    0.73,
+    0.705,
     0.0,
     1.41
    ],
@@ -357,7 +357,7 @@
      0.0
     ]
    ],
-   "length": 0.15,
+   "length": 0.125,
    "driven": true,
    "mirror": "LeftShoulder"
   },
@@ -365,7 +365,7 @@
    "name": "RightArm",
    "parent": "RightShoulder",
    "head": [
-    -0.19,
+    -0.165,
     0.0,
     1.41
    ],
@@ -394,7 +394,7 @@
    "name": "RightForeArm",
    "parent": "RightArm",
    "head": [
-    -0.47,
+    -0.445,
     0.0,
     1.41
    ],
@@ -423,7 +423,7 @@
    "name": "RightHand",
    "parent": "RightForeArm",
    "head": [
-    -0.73,
+    -0.705,
     0.0,
     1.41
    ],
@@ -452,7 +452,7 @@
    "name": "Sword",
    "parent": "RightHand",
    "head": [
-    -0.805,
+    -0.78,
     0.0,
     1.4
    ],
@@ -768,6 +768,341 @@
    "mirror": "LeftToe_End"
   }
  ],
+ "tail": [
+  {
+   "name": "Ponytail1",
+   "parent": "Head",
+   "head": [
+    0.0,
+    0.06628,
+    1.76787
+   ],
+   "rest_R": [
+    [
+     0.998317526011,
+     -0.057983767209,
+     -2.55708e-07
+    ],
+    [
+     0.05646083152,
+     0.972097857255,
+     -0.227679446643
+    ],
+    [
+     0.013201960606,
+     0.227296367458,
+     0.973736139607
+    ]
+   ],
+   "length": 0.034492,
+   "driven": true,
+   "mirror": "Ponytail1"
+  },
+  {
+   "name": "Ponytail2",
+   "parent": "Ponytail1",
+   "head": [
+    -0.002,
+    0.09981,
+    1.77571
+   ],
+   "rest_R": [
+    [
+     0.999981701304,
+     0.006049550193,
+     -6.7071e-08
+    ],
+    [
+     -0.00134291207,
+     0.221992189702,
+     0.975047518995
+    ],
+    [
+     0.005898613796,
+     -0.975029676807,
+     0.221996251548
+    ]
+   ],
+   "length": 0.076039,
+   "driven": true,
+   "mirror": "Ponytail2"
+  },
+  {
+   "name": "Ponytail3",
+   "parent": "Ponytail2",
+   "head": [
+    -0.00154,
+    0.11669,
+    1.70157
+   ],
+   "rest_R": [
+    [
+     0.999967943629,
+     -0.008006979039,
+     4.77703e-07
+    ],
+    [
+     8.999969e-06,
+     0.00118364038,
+     0.999999299457
+    ],
+    [
+     -0.008006973995,
+     -0.999967243105,
+     0.001183674499
+    ]
+   ],
+   "length": 0.143625,
+   "driven": true,
+   "mirror": "Ponytail3"
+  },
+  {
+   "name": "Ponytail4",
+   "parent": "Ponytail3",
+   "head": [
+    -0.00269,
+    0.11686,
+    1.55795
+   ],
+   "rest_R": [
+    [
+     0.99999820885,
+     -0.001892695333,
+     -5.04312e-07
+    ],
+    [
+     2.8007094e-05,
+     0.01453101578,
+     0.999894418824
+    ],
+    [
+     -0.001892488172,
+     -0.999892627878,
+     0.014531042762
+    ]
+   ],
+   "length": 0.163788,
+   "driven": true,
+   "mirror": "Ponytail4"
+  },
+  {
+   "name": "Ponytail5",
+   "parent": "Ponytail4",
+   "head": [
+    -0.003,
+    0.11924,
+    1.39418
+   ],
+   "rest_R": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     -0.039709570485,
+     0.999211263954
+    ],
+    [
+     0.0,
+     -0.999211263954,
+     -0.039709570485
+    ]
+   ],
+   "length": 0.182324,
+   "driven": true,
+   "mirror": "Ponytail5"
+  }
+ ],
+ "halves": [
+  {
+   "name": "LeftElbow",
+   "parent": "LeftArm",
+   "head": [
+    0.445,
+    -0.015995,
+    1.418255
+   ],
+   "rest_R": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.06,
+   "driven": true,
+   "mirror": "RightElbow",
+   "of": "LeftForeArm"
+  },
+  {
+   "name": "RightElbow",
+   "parent": "RightArm",
+   "head": [
+    -0.445,
+    -0.015995,
+    1.418255
+   ],
+   "rest_R": [
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.06,
+   "driven": true,
+   "mirror": "LeftElbow",
+   "of": "RightForeArm"
+  }
+ ],
+ "rolls": [
+  {
+   "name": "LeftSleeve1",
+   "parent": "LeftShoulder",
+   "head": [
+    0.165,
+    0.0,
+    1.41
+   ],
+   "rest_R": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.06,
+   "driven": true,
+   "mirror": "RightSleeve1",
+   "of": "LeftArm",
+   "share": 0.333333333333
+  },
+  {
+   "name": "LeftSleeve2",
+   "parent": "LeftShoulder",
+   "head": [
+    0.165,
+    0.0,
+    1.41
+   ],
+   "rest_R": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.09,
+   "driven": true,
+   "mirror": "RightSleeve2",
+   "of": "LeftArm",
+   "share": 0.666666666667
+  },
+  {
+   "name": "RightSleeve1",
+   "parent": "RightShoulder",
+   "head": [
+    -0.165,
+    0.0,
+    1.41
+   ],
+   "rest_R": [
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.06,
+   "driven": true,
+   "mirror": "LeftSleeve1",
+   "of": "RightArm",
+   "share": 0.333333333333
+  },
+  {
+   "name": "RightSleeve2",
+   "parent": "RightShoulder",
+   "head": [
+    -0.165,
+    0.0,
+    1.41
+   ],
+   "rest_R": [
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.09,
+   "driven": true,
+   "mirror": "LeftSleeve2",
+   "of": "RightArm",
+   "share": 0.666666666667
+  }
+ ],
  "sole_points": {
   "L": {
    "heel": {
@@ -874,6 +1209,8 @@
   "bake_anim_use_nla_strips": false,
   "bake_anim_use_all_actions": false,
   "bake_anim_force_startend_keying": true,
-  "mesh_smooth_type": "FACE"
+  "mesh_smooth_type": "FACE",
+  "path_mode": "COPY",
+  "embed_textures": true
  }
 }

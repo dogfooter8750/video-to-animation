@@ -276,6 +276,10 @@ class BodyModel:
     def _initialize_batch(self, batch):
         self.asked |= {value.place for value in batch.values()}
 
+    def _get_hand_box(self, pose, batch):
+        assert "mhr" in pose and "cam_int" in batch
+        return np.full((1, 4), 1.), np.full((1, 4), 2.)      # left, right
+
     def run_inference(self, image, batch, **options):
         self.asked |= {self.place, batch["cam_int"].place, Tensor(0).cuda().place}
         shapes = dict.fromkeys(("global_rot", "body_pose", "hand", "scale", "shape", "face", "pred_cam_t"), (3,)) | {
@@ -305,6 +309,7 @@ def test_a_frame_goes_to_the_device_in_use_and_on_a_mac_the_skeleton_to_the_proc
     picture, mask = np.zeros((40, 48, 3), np.uint8), np.ones((40, 48), bool)
     found = body.infer_frame(bundle, torch, picture, [1, 1, 9, 9], mask, np.eye(3), name)
     assert {key: value.shape for key, value in found.items()} == body.SHAPES
+    assert found["hand_box"].tolist() == [[1] * 4, [2] * 4] and found["hand_box"].dtype == np.float32
     assert model.asked == {name} and model.mhr_at == {skeleton}
     assert Tensor(0).cuda().place == "cuda" and "cuda" not in vars(Tensor)              # put back
 

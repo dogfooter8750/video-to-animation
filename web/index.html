@@ -185,6 +185,10 @@
               <small id="find-note" role="status"></small>
             </div>
             <div class="row" id="chips" hidden></div>
+            <div class="row" id="fingers-row" role="radiogroup" data-label="whatToTake" hidden>
+              <label><input type="radio" name="take" id="body-only"><span><b data-t="bodyOnly"></b><small id="body-time"></small></span></label>
+              <label><input type="radio" name="take" id="fingers"><span><b data-t="bodyAndFingers"></b><small id="fingers-time"></small></span></label>
+            </div>
             <div class="row actions" id="pick-row">
               <span id="picked" role="status"></span>
               <button id="undo" class="ghost small" data-t="undo"></button>
@@ -244,6 +248,7 @@
               <button class="small" id="side" aria-pressed="false" data-t="side"></button>
               <button class="small" id="keys" aria-pressed="false" data-t="keys"></button>
             </div>
+            <small id="fingers-read" role="status" hidden></small>
             <small id="save-help" role="status"></small>
             <table id="group-table" hidden><tbody></tbody></table>
             <div class="row actions" id="group-downloads" hidden>
@@ -255,6 +260,7 @@
               <button id="motion" class="primary" data-t="motion"></button>
               <button id="inplace" data-t="inplace"></button>
               <button id="contacts" data-t="files"></button>
+              <button id="face" data-t="faceFile" hidden></button>
             </div>
             <a id="mannequin" href="/mannequin.fbx" data-t="sample" download></a>
           </div>

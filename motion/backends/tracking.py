@@ -320,10 +320,15 @@ def save_camera_masks(job, masks):
         write_bytes_atomic(folder / f"{i:05d}.png", packed.tobytes())
 
 
+def followed(selection):
+    """The part of a selection that tracking depends on. With or without fingers it is the same person."""
+    return {k: v for k, v in selection.items() if k != "fingers"}
+
+
 def cached_tracking(job, selection, dtype, version=VERSION):
     stage = "m1.track"
     key = inputs_hash([job.path("clip.mp4"), job.path("m1/prompt.json")],
-                      {"selection": selection, "precision": str(dtype), "model": version, "revision": 1})
+                      {"selection": followed(selection), "precision": str(dtype), "model": version, "revision": 1})
     if job.stage_begin(stage, key):
         return None
     track, masks = job.path("m1/track.json"), job.path("m1/masks.npz")
@@ -394,7 +399,7 @@ def run(job, request, progress, torch, dtype, device):
     write_bytes_atomic(mask_path, pack_masks(masks))
     save_camera_masks(job, masks)
     report = {**analysis, "schema": "track/1", "prompt": prompt, "verify": verify,
-              "clip": clip["clip_sha256"], "selection": request["selection"],
+              "clip": clip["clip_sha256"], "selection": followed(request["selection"]),
               "engine": PINS["sources"]["sam2"]["commit"], "precision": str(dtype),
               "masks_sha256": models.digest(mask_path)}
     track_path = job.path("m1/track.json")

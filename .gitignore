@@ -28,6 +28,7 @@ sources/
 *.task
 *.npz
 mhr_rig.json
+mhr_face.json
 *.mp4
 !docs/media/*.mp4
 *.png
@@ -37,6 +38,8 @@ mhr_rig.json
 *.blend*
 !assets/mannequin/mannequin.blend
 !assets/mannequin/mannequin.fbx
+!assets/mannequin/mannequin_hands.blend
+!assets/mannequin/mannequin_hands.fbx
 *.tmp
 *.part
 *.log

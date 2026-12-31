@@ -147,14 +147,15 @@ def test_a_link_gives_the_job_its_name(tmp_path, movie, monkeypatch):
 
 def test_every_file_of_several_people_has_the_name_in_front(tmp_path, movie):
     with running(tmp_path, FakeGroup()) as api:
-        key = start(api, movie, "duo.mp4")[1]
+        # Long enough that the packed pictures inside an FBX do not spell it by chance.
+        key = start(api, movie, "two on a stage.mp4")[1]
         api.call(f"jobs/{key}/select", GROUP)
         view = api.wait(key, "done")
         assert api.call("jobs")["jobs"][0]["people"] == view["group"]["count"] == 3
         for file, saved in (("p2-motion", "person-2_motion.fbx"), ("p1-contacts", "person-1_contacts.json"),
                             ("stage", "stage.fbx"), ("all", "people.zip")):
             shown, body = headers(api, f"jobs/{key}/files/{file}")
-            assert shown == "duo_" + saved
+            assert shown == "two on a stage_" + saved
         inside = zipfile.ZipFile(io.BytesIO(body))
-        assert not any("duo" in name for name in inside.namelist())
-        assert not any(b"duo" in inside.read(name) for name in inside.namelist())
+        assert not any("two on a stage" in name for name in inside.namelist())
+        assert not any(b"two on a stage" in inside.read(name) for name in inside.namelist())

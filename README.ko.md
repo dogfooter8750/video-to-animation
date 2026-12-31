@@ -7,7 +7,7 @@
 
 영상 속 사람의 움직임을 내 PC에서 휴머노이드 FBX 애니메이션으로 만듭니다.
 
-한 사람을 고르거나 같은 장면에서 최대 9명까지 고를 수 있습니다. 사람마다 이동 포함 FBX와 제자리 FBX가 나옵니다. 여러 명을 고르면 원래 대형대로 모은 무대 FBX도 함께 나옵니다.
+한 사람을 고르거나 같은 장면에서 최대 9명까지 고를 수 있습니다. 사람마다 이동 포함 FBX와 제자리 FBX가 나옵니다. 여러 명을 고르면 원래 대형대로 모은 무대 FBX도 함께 나옵니다. **몸, 손가락, 표정**을 고르면 손가락과 얼굴 표정까지 움직이는 FBX와 표정 CSV가 나옵니다.
 
 ## 결과 영상
 
@@ -20,6 +20,14 @@
 [![다섯 명의 안무 연습과 다섯 마네킹](docs/media/bigstar-group.webp)](docs/media/bigstar-group.mp4)
 
 원본: ["달빛소나타 안무 연습 영상 - 빅스타"](https://www.youtube.com/watch?v=T4vr8mA4hoY) · Brave Entertainment · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · 소리를 빼고 구간을 잘라 마네킹 영상을 옆에 붙였습니다.
+
+### 손가락과 표정
+
+[![노래하듯 춤추는 사람과 표정까지 같은 마네킹](docs/media/face-song.webp)](docs/media/face-song.mp4)
+
+[![춤추는 사람과 손가락 모양까지 같은 마네킹](docs/media/fingers-dance.webp)](docs/media/fingers-dance.mp4)
+
+**몸, 손가락, 표정**으로 변환한 결과입니다. 손과 얼굴이 잘 보이게 영상을 잘라 확대했습니다. 원본 영상은 Mixkit에서 받았습니다.
 
 ### 그 밖의 액션
 
@@ -40,7 +48,7 @@
 - 본인 Hugging Face 계정으로 승인받은 [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3) 접근 권한. 먼저 [모델 이용 조건](THIRD_PARTY_NOTICES.md)을 읽어 주세요.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), [libx264를 포함한 FFmpeg와 ffprobe](https://ffmpeg.org/download.html), [Blender 5.1 이상](https://www.blender.org/download/). Mac에서는 [Homebrew](https://brew.sh/ko/)의 `brew install uv ffmpeg`로 앞의 두 가지를 설치할 수 있습니다. Blender는 응용 프로그램 폴더에 넣은 뒤 한 번 열었다가 닫으세요. 인터넷에서 받은 앱은 처음 열 때 macOS가 열어도 되는지 묻습니다.
 
-Windows 11 x64와 WSL2(Ubuntu 24.04)는 GTX 1660 SUPER가 달린 PC에서 시험했고, Linux 컨테이너는 NVIDIA L4가 달린 환경에서 시험했습니다. RTX 카드가 달린 Windows와 별도의 Linux 데스크톱 PC에서는 시험하지 않았습니다. 이전 빌드에서는 PyTorch의 그래픽 메모리를 4 GiB로 제한한 NVIDIA A10에서도 GPU 작업 두 단계가 끝까지 돌아갔습니다. Mac은 M3 Pro(18코어 GPU, 메모리 36 GB) MacBook Pro와 macOS 27.2.1에서 시험했습니다. 다른 칩이 달렸거나 메모리가 더 적은 Mac에서는 시험하지 않았습니다. Windows에서 Blender 5.1.1, 5.2.6, 5.3.1로 만든 FBX는 애니메이션 결과가 서로 같았습니다. Mac에서는 Blender 5.2.2를 썼습니다.
+Windows 11 x64와 WSL2(Ubuntu 24.04)는 GTX 1660 SUPER가 달린 PC에서 시험했고, Linux 컨테이너는 NVIDIA L4가 달린 환경에서 시험했습니다. RTX 카드가 달린 Windows와 별도의 Linux 데스크톱 PC에서는 시험하지 않았습니다. 이전 빌드에서는 PyTorch의 그래픽 메모리를 4 GiB로 제한한 NVIDIA A10에서도 GPU 작업 두 단계가 끝까지 돌아갔습니다. Mac은 M3 Pro(18코어 GPU, 메모리 36 GB) MacBook Pro와 macOS 27.2.1에서 시험했습니다. 다른 칩이 달렸거나 메모리가 더 적은 Mac에서는 시험하지 않았습니다. Windows에서 Blender 5.1.1, 5.2.6, 5.3.1로 만든 FBX는 애니메이션 결과가 서로 같았습니다. Mac에서는 Blender 5.2.2를 썼습니다. 손가락과 표정은 Windows에서만 시험했습니다.
 
 ## 받기
 
@@ -79,6 +87,8 @@ sh run.sh start
 
 모델을 받기 전에 화면부터 둘러보려면 `setup --ui-only`와 `start`를 차례로 실행한 뒤 **예제 열기**를 누르세요.
 
+새 버전으로 바꾼 뒤에는 `models`를 한 번 더 실행하세요. 새로 필요해진 파일만 내려받습니다.
+
 코딩 에이전트를 쓴다면 [AGENT_SETUP.md](AGENT_SETUP.md)를 읽게 하세요. 폴더 위치, 로그인, 점검 방법은 [안내서](docs/guide.ko.md)에 있습니다.
 
 ## 영상 변환하기
@@ -86,8 +96,9 @@ sh run.sh start
 1. **파일 선택**을 누르거나 사용할 권한이 있는 영상을 끌어다 놓으세요. 5분 이하, 512 MiB 이하인 MP4, MOV, WebM, MKV, OGV 파일을 넣을 수 있습니다.
 2. 타임라인 양쪽 손잡이를 끌어 변환할 구간을 정하고 **사람 고르기**를 누르세요. 한 번에 최대 20초 또는 600프레임까지 변환합니다.
 3. 따라갈 사람을 누르세요. 여러 명을 함께 변환하려면 사람을 더 누르세요. 누른 자리에서 사람을 찾지 못하면 시작하기 전에 다시 고를지 그대로 변환할지 묻습니다.
-4. 먼저 **2초 시험 변환**을 해 보거나 바로 **변환 시작**을 누르세요. 변환하는 동안 진행률(%)과 남은 시간이 표시됩니다.
-5. 원본과 결과를 비교하고 표시된 프레임을 확인한 뒤 파일을 저장하세요.
+4. 손가락과 표정도 필요하면 **몸, 손가락, 표정**을 고르세요. 걸리는 시간이 두 배쯤으로 늘어납니다.
+5. 먼저 **2초 시험 변환**을 해 보거나 바로 **변환 시작**을 누르세요. 변환하는 동안 진행률(%)과 남은 시간이 표시됩니다.
+6. 원본과 결과를 비교하고 표시된 프레임을 확인한 뒤 파일을 저장하세요.
 
 자세한 내용은 [영상 준비](docs/guide.ko.md#영상-준비)와 [여러 사람 변환](docs/guide.ko.md#여러-사람-변환)을 참고하세요.
 
@@ -96,8 +107,10 @@ sh run.sh start
 - 짧은 점프는 실제보다 낮게 나옵니다.
 - 빠르게 돌거나 장면이 전환될 때, 사람들끼리 엇갈려 지나갈 때 추적하던 사람을 놓칠 수 있습니다.
 - 가려진 팔다리와 화면 밖에 나간 발은 위치를 짐작해서 만듭니다. 구르기, 몸이 거꾸로 뒤집히는 동작, 빠른 손목 움직임은 자세가 틀어질 수 있습니다.
+- 소매나 몸에 가려진 손, 빠르게 움직여 흐려진 손, 화면에 작게 나온 손은 손가락을 읽지 못할 수 있습니다. 이런 구간에는 대강의 손 모양을 넣습니다.
+- 얼굴이 작게 나오거나, 옆이나 뒤로 돌아갔거나, 손이나 팔에 가려진 구간은 표정을 읽지 못합니다. 혀의 움직임은 읽지 않습니다.
 - 옷차림이 비슷한 사람이 여럿이면 도중에 사람 번호가 서로 뒤바뀔 수 있습니다. 화면에 표시된 구간을 확인하세요.
-- 시간이 꽤 걸립니다. GTX 1660 SUPER(6 GiB)가 달린 Windows PC에서 다른 작업도 함께 돌리는 동안, 한 사람 4~10초 구간을 변환하는 데 8~33분이 걸렸습니다. 다섯 명 7.5초 구간은 계산에만 약 60분이 걸렸습니다. M3 Pro에서도 다른 작업을 함께 돌리는 동안 한 사람 2초 구간(60fps)에 약 6분이 걸렸습니다.
+- 시간이 꽤 걸립니다. GTX 1660 SUPER(6 GiB)가 달린 Windows PC에서 다른 작업도 함께 돌리는 동안, 한 사람 4~10초 구간을 변환하는 데 8~33분이 걸렸습니다. 다섯 명 7.5초 구간은 계산에만 약 60분이 걸렸습니다. 손가락과 표정까지 뽑으면 두 배쯤 걸립니다. M3 Pro에서도 다른 작업을 함께 돌리는 동안 한 사람 2초 구간(60fps)에 약 6분이 걸렸습니다.
 
 [실측 시간](docs/measurements.ko.md)을 참고하세요.
 
@@ -120,6 +133,7 @@ sh run.sh start
   >
   > https://github.com/dogfooter8750/video-to-animation
 
-- `blender/`와 `assets/mannequin/make_mannequin.py`에는 [GNU GPL 3.0 이상](LICENSES/GPL-3.0-or-later.txt)이 적용됩니다. 따로 받는 모델과 패키지에는 [각 공급자의 조건](THIRD_PARTY_NOTICES.md)이 적용됩니다.
+- `blender/`에는 [GNU GPL 3.0 이상](LICENSES/GPL-3.0-or-later.txt)이 적용됩니다. `unity/`에는 [Apache-2.0](LICENSES/Apache-2.0.txt)이 적용됩니다. 따로 받는 모델과 패키지에는 [각 공급자의 조건](THIRD_PARTY_NOTICES.md)이 적용됩니다.
 - 이 도구로 만든 일반적인 FBX와 영상 결과물에는 위의 소스 공개 및 저작자 표기 의무가 붙지 않습니다. 다른 사람의 영상, 캐릭터, 모델을 사용할 때는 해당 자료의 권리와 이용 조건을 따로 확인하세요.
+- 변환한 FBX에는 마네킹이 들어 있습니다. 머리는 Google의 [GNM Head](https://github.com/google/gnm)(Apache-2.0)를, 손은 Meta의 [MHR](https://github.com/facebookresearch/MHR)(Apache-2.0)를 바탕으로 만들었습니다. 얼굴은 AI로 만든 것이며 실제 사람이 아닙니다. 이 마네킹을 배포할 때는 [NOTICE](NOTICE)에 적힌 Apache-2.0 고지를 함께 넣으세요. 내 캐릭터로 옮긴 동작과 표정 값에는 해당하지 않습니다.
 - 위에 실린 결과 영상에는 AGPL이 적용되지 않습니다. 자세한 내용은 [CREDITS.md](CREDITS.md)를 확인하세요.

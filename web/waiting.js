@@ -8,7 +8,7 @@ import {fitted, inside, pen, scene} from "./draw.js";
 import {Film} from "./film.js";
 import {json, jobPath} from "./intake.js";
 import {groupOf, palette, sampleFrames} from "./stage.mjs";
-import {closest, doing, filmRows, parts, picture, stepNow, tail} from "./steps.mjs";
+import {closest, counted, doing, filmRows, parts, picture, stepNow, tail} from "./steps.mjs";
 import {clockTime, lasting, timeLeft} from "./times.mjs";
 
 const $ = id => document.getElementById(id);
@@ -297,7 +297,7 @@ export class Waiting {
     say("percent-number",String(percent));
     say("time-left",left !== null ? timeLeft(t,left) : t(done ? "allDone" : stopping ? "stopping" : queued ? "queued" : "timing"));
     say("doing",done ? t("compareReady") : stopping || queued ? "" : this.sentence(step));
-    say("frame-count",!done && !stopping && step?.total ? t("amount",{done:step.done, total:step.total}) : "");
+    say("frame-count",!done && !stopping && step?.total ? t("amount",counted(step,job.frames)) : "");
 
     // The time it ends is only written again when it has moved by more than a minute.
     const at = left === null ? null : Date.now() + 1000 * left;

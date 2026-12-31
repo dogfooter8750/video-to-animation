@@ -11,6 +11,7 @@ screen shows docs/media, so this needs a clone and not the source ZIP.
 from contextlib import contextmanager
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -51,6 +52,9 @@ class ScreenBackend(FakeBackend):
         self.people, self.looks = EVERYWHERE, []      # looks: the frames the finder was asked about
         self.find_fails = self.find_slow = False
         self.full = False                             # there is too little memory
+        self.posing = threading.Event()               # with fingers it stays at the poses while this is set,
+        self.reading = threading.Event()              # and at the hands while this one is
+        self.face = .66                               # in how much of the clip the face is read then
         self.begun = 0                                # how often it was told to read its models already
 
     def ahead(self):
@@ -76,6 +80,8 @@ class ScreenBackend(FakeBackend):
             if self.full:
                 raise sessions.Problem("memory", 503)
             self.follow(folder, progress)
+            if selection.get("fingers"):
+                self.hands(folder, progress, cancel)
         super().process(stage, folder, run, selection, progress, cancel)
         if stage == "convert" and not cancel.is_set():
             # Distinct test patterns for the two comparison panels and the optional side view.
@@ -93,6 +99,12 @@ class ScreenBackend(FakeBackend):
             report["warnings"] = [{"code": "contact_doubt", "range": [5, 8]},
                                   {"code": "camera_unreliable", "range": [0, 11]}]
             report["warning"] = {"kind": "cut", "frame": 3}
+            (folder / "face.csv").unlink(missing_ok=True)
+            if selection.get("fingers"):
+                report.update(fingers=[0.97, 0.6], face=self.face)
+                if self.face:
+                    (folder / "face.csv").write_bytes(b"Timecode,BlendShapeCount\n")
+                    report["files"]["face"] = digest(folder / "face.csv")
             atomic_json(folder / "verified.json", report)
             progress(2, 2, "preview")
         elif stage == "preview" and not cancel.is_set():
@@ -112,12 +124,46 @@ class ScreenBackend(FakeBackend):
             now = {"frame": at, "people": [{"outline": body(at / frames)}]}
             progress(at + 1, frames, step="follow", now=now, film=i)
 
+    def hands(self, folder, progress, cancel):
+        """The last pose, then both hands in the middle of the clip, and then a face in its first half."""
+        frames = sessions.read(folder, "clip.json")["frames"]
+        now = {"frame": frames - 1, "people": [{"outline": body(.5), "joints": joints(.5)}]}
+        progress(frames, frames, step="pose", now=now)
+        while self.posing.is_set() and not cancel.wait(.02):
+            pass
+        now = {"frame": frames // 2, "people": [{"outline": body(.5), "hands": [hand(.2), hand(.8)]}]}
+        progress(frames, frames, step="hands", count=[frames // 2, frames], now=now)
+        while self.reading.is_set() and not cancel.wait(.02):
+            pass
+        now = {"frame": frames // 4, "people": [{"outline": body(.5), "face": face()}]}
+        progress(frames, frames, step="face", count=[frames // 4, 2 * frames], now=now)
+
 
 def body(x):
     """The outline of someone who walks through the picture, from the left at 0 to the right at 1."""
     x = .15 + .7 * x
     shape = (-.05, .2), (.05, .2), (.09, .45), (.05, .85), (-.05, .85), (-.09, .45)
     return [[round(x + dx, 4), y] for dx, y in shape]
+
+
+def hand(x):
+    """The 21 points of a hand that points up: each finger from its tip to its root, and the wrist."""
+    return [[round(x + .02 * finger, 4), round(.3 + .05 * joint, 4)]
+            for finger in range(-2, 3) for joint in range(4)] + [[x, .6]]
+
+
+def face():
+    """The six lines of a face that fills the picture, so that each has a part beside the person: the left eye and the
+    right one, their eyebrows, and the lips from outside and from inside."""
+    def ring(x, y, wide, high, n):
+        return [[round(x + wide * math.cos(math.tau * i / n), 4), round(y + high * math.sin(math.tau * i / n), 4)]
+                for i in range(n)]
+
+    def brow(x):
+        return [[round(x + .05 * i, 4), .15] for i in range(-2, 3)]
+
+    return [ring(.2, .3, .12, .06, 16), ring(.8, .3, .12, .06, 16), brow(.2), brow(.8),
+            ring(.5, .75, .35, .12, 20), ring(.5, .75, .3, .06, 20)]
 
 
 WINDOWS = {"os": "windows", "gpu": {}, "ram": 16, "work_gib": 25, "required_gib": 16,
@@ -169,13 +215,28 @@ def wait(page, selector):
     page.locator(selector).first.wait_for(state="visible")
 
 
+# How many lines of text each choice of what to take has. The time under a name counts, and beside it does not.
+CHOICES = """() => [...document.querySelectorAll('#fingers-row label')].map(label => {
+    const rows = [...label.querySelectorAll('b,small')].flatMap(el => {
+        const text = document.createRange();
+        text.selectNodeContents(el);
+        return [...text.getClientRects()];
+    }).filter(row => row.width).sort((a,b) => a.top - b.top);
+    let lines = 0, end = -Infinity;
+    for (const {top, bottom} of rows) {
+        if (top > end - 4) lines++;
+        end = Math.max(end,bottom);
+    }
+    return lines; })"""
+
+
 def layout(page, panel):
     wait(page, panel)
     problems = page.evaluate("""() => {
       const tooWide = document.documentElement.scrollWidth > innerWidth;
       const controls = [...document.querySelectorAll(
         'button:not(.hand),.mix,.control,.top,.deck,.copy,.drop :is(b,small),.cap,.url,#note,.t small,.tag,.alert,' +
-        '.sum,.d-say,.acts,.film,.why span')];
+        '.sum,.d-say,.acts,.film,.why span,#fingers-row label')];
       const errors = controls.filter(el=>el.clientWidth && (el.scrollWidth>el.clientWidth+2 ||
         el.scrollHeight>el.clientHeight+2 || el.getBoundingClientRect().right>innerWidth+1));
       const visible = document.body.innerText;
@@ -183,6 +244,9 @@ def layout(page, panel):
       return errors.map(el=>[el.id || el.className,el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight]);
     }""")
     assert not problems, (panel, page.viewport_size, page.locator("html").get_attribute("lang"), problems)
+    if panel == "#selection":
+        lines = page.evaluate(CHOICES)
+        assert all(n <= 2 for n in lines), (page.viewport_size, page.locator("html").get_attribute("lang"), lines)
     assert page.locator("#deck [aria-current=step]").count() == 1
 
 
@@ -1463,9 +1527,11 @@ class FakePeople:
         if tail.startswith("files/"):
             name = tail[6:]
             self.calls.append(("file", name))
-            data = b"PK-zip" if name == "all" else b"[]" if name.endswith("contacts") else b"Kaydara FBX Binary " + name.encode()
+            data = (b"PK-zip" if name == "all" else b"[]" if name.endswith("contacts") else
+                    (b"Timecode," if name.endswith("face") else b"Kaydara FBX Binary ") + name.encode())
             shown = {"all": "people.zip", "stage": "stage.fbx", "p1-motion": "person-1_motion.fbx",
-                     "p3-contacts": "person-3_contacts.json"}.get(name, name)
+                     "p3-contacts": "person-3_contacts.json", "p1-face": "person-1_face.csv",
+                     "p3-face": "person-3_face.csv"}.get(name, name)
             return route.fulfill(body=data, headers={"Content-Type": "application/octet-stream",
                                                      "Content-Disposition": names.header(names.saved("춤 연습", shown))})
         if tail == "preview":
@@ -1909,10 +1975,10 @@ def check_range(browser, url, movie, backend):
         assert len(sent) == 1 and abs(sent[0]["start"] - chosen[0]) < .01 and abs(sent[0]["end"] - chosen[1]) < .01
         expect(page.locator("#chosen-range")).to_have_text(re.compile(r"^1(\.\d+)? ~ 3(\.\d+)?초 · (59|60|61)프레임$"))
         frames = int(page.get_attribute("#seek", "max")) + 1
-        expect(page.locator("#estimate")).to_have_text(minutes(frames))
+        expect(page.locator("#body-time")).to_have_text(minutes(frames).removeprefix("이 PC에서 "))
         spot(page, .3, .5)
         spot(page, .7, .5)
-        expect(page.locator("#estimate")).to_have_text(minutes(frames, 2))       # two take longer than one
+        expect(page.locator("#body-time")).to_have_text(minutes(frames, 2).removeprefix("이 PC에서 "))      # two take longer
         page.click("#change-range")
         wait(page, "#range")
         page.click("#person-step")                                     # the same as its button
@@ -2689,6 +2755,262 @@ def check_ask(browser, url, movie, backend, width):
         leave(context)
 
 
+# A finished conversion with the built-in seconds of every step, so that the page has times to show.
+TIMED = {"people": 1, "steps": {key: {"still": kind.still, "each": kind.each} for key, kind in steps.KINDS.items()}}
+# How much of the picture beside the person is in the colour of a left line, a right one and one in the middle. The clip
+# under its veil is too dark for any of them, and the edge of the picture is not as pale.
+LINES = """() => { const c = document.getElementById('now-picture'), {width, height} = c, found = [0,0,0];
+    const {data} = c.getContext('2d').getImageData(0,0,width,height);
+    for (let i = 0; i < data.length; i += 4) {
+        const x = i / 4 % width / width, [r, g, b] = data.slice(i,i + 3);
+        if (x < .4 && g > 130 && b > 55 && g - b > 40) found[0]++;
+        if (x > .6 && b > 130 && r > 70 && b - r > 40) found[1]++;
+        if ((x < .38 || x > .62) && Math.min(r,g,b) > 110 && Math.max(r,g,b) - Math.min(r,g,b) < 25) found[2]++;
+    }
+    return found; }"""
+
+
+def check_fingers(browser, url, movie, backend, width):
+    """Fingers and the face are off until they are asked for. Then the time, the request, the wait and the result tell
+    of them, and there is one more file."""
+    ko = width > 700
+    context, page, errors, _ = open_page(browser, url, width, "ko-KR" if ko else "en-US")
+    box, only, estimate = (page.locator("#" + name) for name in ("fingers", "body-only", "estimate"))
+    times = [page.locator("#" + name) for name in ("body-time", "fingers-time")]
+    select, sent = re.compile(r".*/select$"), []
+    page.on("request", lambda req: sent.append(req.post_data_json) if req.url.endswith("/select") else None)
+
+    def ask(button, answer=None):
+        """What a button sends. The answer is the job as it was, so that nothing is converted."""
+        job = context.request.get(url + "api/jobs/" + page.url.split("#job=")[1]).json()
+        page.route(select, lambda route: route.fulfill(json=job))
+        with page.expect_response(select):
+            page.click(button)
+            if answer:
+                wait(page, "#ask")
+                expect(page.locator("#fingers-row")).to_be_hidden()
+                page.click(answer)
+        page.unroute(select)
+        wait(page, "#target")
+        expect(page.locator("#fingers-row")).to_be_visible()
+        expect(box).to_be_enabled()
+        return sent[-1]
+
+    def convert():
+        spot(page, .5, .5)
+        page.click("#convert")
+        wait(page, "#stop:enabled")
+
+    def running():
+        return [step["key"] for step in context.request.get(url + "api/jobs/" + page.url.split("#job=")[1])
+                .json()["progress"]["steps"]]
+
+    try:
+        with patch.object(steps, "runs", lambda: [TIMED]):
+            backend.people = LEFT
+            pick_file(page, movie)
+            for on in (False, True):
+                if on:                                                 # Tab reaches the choice, the arrows change it
+                    press(page, "#body-only", "ArrowRight")
+                    expect(box).to_be_focused()
+                    page.keyboard.press("ArrowLeft")
+                    expect(only).to_be_checked()
+                    page.keyboard.press("ArrowRight")
+                expect(box).to_be_checked(checked=on)
+                expect(only).to_be_checked(checked=not on)
+                more = {"fingers": True} if on else {}
+
+                # Both choices say how long they take, whichever is chosen.
+                spot(page, .12, .5)
+                for time, minutes in zip(times, (17, 24)):
+                    expect(time).to_have_text(f"약 {minutes}분" if ko else f"About {minutes} min")
+                expect(estimate).to_be_empty()
+                all_languages(page, "#selection")
+                body = ask("#convert")
+                assert body == {"frame": 0, "point": body["point"], "exclude": [], **more}, body
+
+                spot(page, .3, .5)
+                for time, minutes in zip(times, (39, 52)):
+                    expect(time).to_have_text(f"약 {minutes}분" if ko else f"About {minutes} min")
+                body = ask("#convert")
+                assert body == {"frame": 0, "points": body["points"], **more} and len(body["points"]) == 2, body
+                page.click("#undo")
+
+                # Anyway, where nobody was found, and the two seconds, which are asked about as well.
+                spot(page, .7, .5)
+                body = ask("#convert", "#ask-anyway")
+                assert body == {"frame": 0, "point": body["point"], "exclude": [], "unfound": [1], **more}, body
+                body = ask("#trial", "#ask-anyway")
+                assert body == {"frame": 0, "point": body["point"], "exclude": [], "unfound": [1], "trial": True,
+                                **more}, body
+                expect(box).to_be_checked(checked=on)
+
+        # Nothing was timed on this PC yet.
+        backend.people = EVERYWHERE
+        with patch.object(steps, "runs", lambda: []):
+            page.reload()
+            wait(page, "#target")
+            expect(box).not_to_be_checked()                     # the page is new, and this job was not converted
+            expect(times[0]).to_be_empty()
+            expect(times[1]).to_have_text("시간이 더 걸려요" if ko else "Takes longer")
+            expect(estimate).to_have_text("이 PC에서는 처음이라 변환하면서 시간을 재요" if ko else
+                                          "First time on this PC, so the time is measured as it runs")
+            all_languages(page, "#selection")
+        label = page.locator("#fingers-row label").nth(1)
+        assert label.bounding_box()["height"] >= 42
+        label.click()
+        expect(box).to_be_checked()
+
+        # The hands come after the poses: another sentence, their own count and their own lines in the picture.
+        backend.hold.set()
+        backend.posing.set()
+        backend.reading.set()
+        convert()
+        doing = page.locator("#doing")
+        expect(doing).to_have_text("한 프레임씩 3D 자세로 바꾸고 있어요" if ko else "Turning each frame into a 3D pose")
+        picture(page)
+        page.wait_for_function(f"() => ({LINES})().every(n => n < 20)")
+        backend.posing.clear()
+        expect(doing).to_have_text("손가락을 읽고 있어요" if ko else "Reading the fingers")
+        expect(page.locator("#now-tag")).to_have_text("손가락 읽기" if ko else "Fingers")
+        expect(page.locator("#frame-count")).to_have_text("75 / 150프레임" if ko else "75 / 150 frames")
+        page.wait_for_function(f"() => {{ const [left, right, middle] = ({LINES})(); "
+                               "return left > 100 && right > 100 && middle < 20; }")
+        all_languages(page, "#waiting")
+        assert running().index("hands") == running().index("pose") + 1
+
+        # And the same for the face, between the motion and the files. Its lips are in the colour of the middle.
+        backend.reading.clear()
+        expect(doing).to_have_text("표정을 읽고 있어요" if ko else "Reading the face")
+        expect(page.locator("#now-tag")).to_have_text("표정 읽기" if ko else "Face")
+        expect(page.locator("#frame-count")).to_have_text("18 / 150프레임" if ko else "18 / 150 frames")
+        page.wait_for_function(f"() => ({LINES})().every(n => n > 40)")
+        all_languages(page, "#waiting")
+        assert running()[running().index("smooth"):][:3] == ["smooth", "face", "export"]
+        assert backend.points[-1]["fingers"] is True
+        backend.hold.clear()
+        results(page, timeout=35000)
+
+        # Two sentences about each with the result, and the values of the face beside the contacts.
+        read, button = page.locator("#fingers-read"), page.locator("#face")
+        hands = ("손가락을 읽은 비율은 왼손 97%, 오른손 60%예요. 못 읽은 구간은 대강의 손 모양으로 채웠어요." if ko else
+                 "Fingers were read in 97% of the frames for the left hand and 60% for the right. "
+                 "The rest was filled in with a rough hand shape.")
+        filled = ("얼굴이 가려지거나 옆으로 돌아간 구간은 앞뒤를 잇거나 무표정으로 두었어요." if ko else
+                  "Where it was hidden or turned away, the expression was bridged or left at rest.")
+        expect(read).to_have_text(f"{hands} 표정을 읽은 비율은 66%예요. {filled}" if ko else
+                                  f"{hands} The face was read in 66% of the frames. {filled}")
+        expect(button).to_have_text("표정 CSV" if ko else "Face CSV")
+        expect(button).to_be_enabled()
+        expect(page.locator("#save-help")).to_have_text(PERMISSION["ko" if ko else "en"])
+        contacts, values = page.locator("#contacts").bounding_box(), button.bounding_box()
+        assert abs(contacts["y"] - values["y"]) < 2 and abs(contacts["height"] - values["height"]) < 2
+        assert values["x"] >= contacts["x"] + contacts["width"]
+        with page.expect_download() as event:
+            press(page, "#face")
+        assert event.value.suggested_filename == f"{movie.stem}_face.csv"
+        assert event.value.path().read_bytes().startswith(b"Timecode,")
+        event.value.delete()
+        all_languages(page, "#results")
+
+        # Back at the people it is still on, also in a page that was loaded again. Off, the result says nothing of it.
+        page.reload()
+        wait(page, SAVE)
+        expect(read).to_be_visible()
+        expect(button).to_be_enabled()
+        page.click("#person-step")
+        wait(page, "#target")
+        expect(box).to_be_checked()
+        press(page, "#fingers", "ArrowLeft")
+        backend.hold.set()
+        convert()
+        expect(page.locator("#frame-count")).to_have_text("74 / 150프레임" if ko else "74 / 150 frames")
+        assert "fingers" not in sent[-1] and "fingers" not in backend.points[-1] and "hands" not in running()
+        assert "face" not in running()
+        backend.hold.clear()
+        results(page, timeout=35000)
+        expect(read).to_be_hidden()
+        expect(button).to_be_hidden()
+        assert page.locator("#downloads button:enabled").count() == 3
+
+        # A face that was read all the time, one that was never seen, and fingers from before faces were read.
+        whole = f"{url}api/jobs/{page.url.split('#job=')[1]}"
+        job = context.request.get(whole).json()
+        hands = ("손가락을 읽은 비율은 왼손 100%, 오른손 100%예요." if ko else
+                 "Fingers were read in 100% of the frames for the left hand and 100% for the right.")
+        for share, words in ((1, " 표정을 읽은 비율은 100%예요." if ko else " The face was read in 100% of the frames."),
+                             (0, " 얼굴이 잘 보이지 않아 표정은 넣지 않았어요." if ko else
+                              " The face could not be seen well enough, so no expression was added."), (None, "")):
+            told = {**job, "fingers": [1, 1], "face": share, "files": [*job["files"], *(["face"] if share else [])]}
+            page.route(whole, lambda route: route.fulfill(json=told))
+            page.reload()
+            wait(page, SAVE)
+            expect(read).to_have_text(hands + words)
+            expect(button).to_be_visible(visible=bool(share))
+            expect(page.locator("#save-help")).to_have_text(PERMISSION["ko" if ko else "en"])
+            all_languages(page, "#results")
+            page.unroute(whole)
+
+        # Several people have their own shares in the table, and the sentences about the rest are there once.
+        fake = FakePeople(job["id"], url)
+        page.route(re.compile(rf".*/api/jobs/{fake.id}(/.*)?$"), fake.handle)
+        group = crowd(("done", "failed", "done"), step="done", current=None)
+        first, _, third = group["people"]
+        first.update(fingers=[1, 1], face=.66, files=[*first["files"], "p1-face"])
+        third.update(fingers=[.999, .5], face=0)
+        fake.override = crowd_view(group, state="done")
+        page.reload()
+        wait(page, "#group-table")
+        shares, faces = page.locator("#group-table small"), page.locator("#group-table button[data-file$='-face']")
+        expect(shares).to_have_text(
+            ["손가락 왼손 100%, 오른손 100%", "표정 66%", "손가락 왼손 99%, 오른손 50%", "표정 0%"] if ko else
+            ["Fingers: left 100%, right 100%", "Face 66%", "Fingers: left 99%, right 50%", "Face 0%"])
+        rest = "못 읽은 구간은 대강의 손 모양으로 채웠어요." if ko else "The rest was filled in with a rough hand shape."
+        expect(read).to_have_text(f"{rest} {filled}")
+        expect(faces).to_have_count(1)
+        all_languages(page, "#results")
+        third.update(fingers=[1, 1], face=1, files=[*third["files"], "p3-face"])
+        first.update(face=1)
+        fake.override = crowd_view(group, state="done")
+        page.reload()
+        wait(page, "#group-table")
+        expect(shares).to_have_count(4)
+        expect(read).to_be_hidden()
+        # Each row gives the face of its own person, next to their contacts.
+        expect(faces).to_have_text(["표정 CSV" if ko else "Face CSV"] * 2)
+        for row, n in ((0, 1), (2, 3)):
+            save = page.locator("#group-table tbody tr").nth(row).locator("button")
+            assert [b.get_attribute("data-file") for b in save.all()] == [
+                f"p{n}-{kind}" for kind in ("motion", "inplace", "contacts", "face")]
+            with page.expect_download() as event:
+                save.last.click()
+            assert event.value.suggested_filename == f"춤 연습_person-{n}_face.csv"
+            assert event.value.path().read_bytes() == f"Timecode,p{n}-face".encode()
+            event.value.delete()
+        all_languages(page, "#results")
+        # Without fingers nothing is said of either.
+        for person in (first, third):
+            person.update(fingers=None, face=None, files=person["files"][:3])
+        fake.override = crowd_view(group, state="done")
+        page.reload()
+        wait(page, "#group-table")
+        expect(shares).to_have_count(0)
+        expect(faces).to_have_count(0)
+        expect(read).to_be_hidden()
+
+        assert not errors, errors
+        print("Fingers and the face are asked for, waited for and told about", width, flush=True)
+    except Exception:
+        print("At failure", width, page.locator("body").inner_text()[:900], errors, flush=True)
+        raise
+    finally:
+        backend.people = EVERYWHERE
+        backend.hold.clear()
+        backend.posing.clear()
+        backend.reading.clear()
+        leave(context)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="stage-") as name, \
             patch.dict(os.environ, dict(TEMP=name, TMP=name, VTA_HOME=name, VTA_JOBS_DIR=name)):
@@ -2737,6 +3059,10 @@ def main():
                 with local_server(root / "ask", movie, backend) as url:
                     for width in (1440, 390):
                         check_ask(browser, url, movie, backend, width)
+                backend = ScreenBackend()
+                with local_server(root / "fingers", movie, backend) as url:
+                    for width in (1440, 390):
+                        check_fingers(browser, url, movie, backend, width)
                 with local_server(root / "people", movie, ScreenBackend()) as url:
                     for width in (1440, 390):
                         check_people(browser, url, movie, width)

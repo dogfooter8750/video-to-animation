@@ -115,7 +115,7 @@ def execute(request, progress, cancel, timeout):
                     if event and event != last and progress is not None:
                         details = {key: event[key] for key in ("step", "count", "reused", "now", "film") if key in event}
                         if monitor is not None:
-                            if running and event.get("step") != "recheck":     # it counts from one again
+                            if running and event.get("step") not in ("recheck", "hands"):    # they count from one again
                                 # On Windows the venv launcher may own a separate Python process.
                                 monitor.observe(event["done"], awake.now(), shared_mib(event["pid"]))
                             details["slow"] = monitor.warn
@@ -186,6 +186,8 @@ class LocalBackend:
             if cancel.is_set():
                 return
             budget = TIMEOUTS[name] * patience()
+            if name == "body" and selection.get("fingers"):
+                budget *= 2                       # the hands are read after the poses
             request = {"folder": str(folder), "stage": name, "run": run, "selection": selection}
             begin = time.monotonic()
             if progress is not None and name in OPENING:
