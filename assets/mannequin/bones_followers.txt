@@ -1,5 +1,5 @@
-# Eleven more bones in the FBX, after the ones in bones.txt or bones_hands.txt: the ponytail, two that make half the turn of an
-# elbow, and four that spread the twist of the upper arms over the sleeves.
+# Fifteen more bones in the FBX, after the ones in bones.txt or bones_hands.txt: the ponytail, two that make half the turn of an
+# elbow, four that spread the twist of the upper arms over the sleeves, and four that do the same for the forearms.
 # Nothing of them is read from the clip.
 # name | parent | head | tail | length | local X | local Y | local Z
 
@@ -14,3 +14,7 @@ LeftSleeve1 | LeftArm | (0.165000, 0.000000, 1.410000) | (0.225000, 0.000000, 1.
 LeftSleeve2 | LeftArm | (0.165000, 0.000000, 1.410000) | (0.255000, 0.000000, 1.410000) | 0.090000 | (0.000000, 0.000000, -1.000000) | (1.000000, 0.000000, 0.000000) | (0.000000, -1.000000, 0.000000)
 RightSleeve1 | RightArm | (-0.165000, 0.000000, 1.410000) | (-0.225000, 0.000000, 1.410000) | 0.060000 | (0.000000, 0.000000, 1.000000) | (-1.000000, 0.000000, 0.000000) | (0.000000, -1.000000, 0.000000)
 RightSleeve2 | RightArm | (-0.165000, 0.000000, 1.410000) | (-0.255000, 0.000000, 1.410000) | 0.090000 | (0.000000, 0.000000, 1.000000) | (-1.000000, 0.000000, 0.000000) | (0.000000, -1.000000, 0.000000)
+LeftSleeve3 | LeftForeArm | (0.445000, 0.000000, 1.410000) | (0.505000, 0.000000, 1.410000) | 0.060000 | (0.000000, 0.000000, -1.000000) | (1.000000, 0.000000, 0.000000) | (0.000000, -1.000000, 0.000000)
+LeftSleeve4 | LeftForeArm | (0.445000, 0.000000, 1.410000) | (0.535000, 0.000000, 1.410000) | 0.090000 | (0.000000, 0.000000, -1.000000) | (1.000000, 0.000000, 0.000000) | (0.000000, -1.000000, 0.000000)
+RightSleeve3 | RightForeArm | (-0.445000, 0.000000, 1.410000) | (-0.505000, 0.000000, 1.410000) | 0.060000 | (0.000000, 0.000000, 1.000000) | (-1.000000, 0.000000, 0.000000) | (0.000000, -1.000000, 0.000000)
+RightSleeve4 | RightForeArm | (-0.445000, 0.000000, 1.410000) | (-0.535000, 0.000000, 1.410000) | 0.090000 | (0.000000, 0.000000, 1.000000) | (-1.000000, 0.000000, 0.000000) | (0.000000, -1.000000, 0.000000)

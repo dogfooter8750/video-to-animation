@@ -1971,6 +1971,130 @@
    "mirror": "LeftSleeve2",
    "of": "RightArm",
    "share": 0.666666666667
+  },
+  {
+   "name": "LeftSleeve3",
+   "parent": "LeftForeArm",
+   "head": [
+    0.445,
+    0.0,
+    1.41
+   ],
+   "rest_R": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.06,
+   "driven": true,
+   "mirror": "RightSleeve3",
+   "of": "LeftForeArm",
+   "share": 0.0
+  },
+  {
+   "name": "LeftSleeve4",
+   "parent": "LeftForeArm",
+   "head": [
+    0.445,
+    0.0,
+    1.41
+   ],
+   "rest_R": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.09,
+   "driven": true,
+   "mirror": "RightSleeve4",
+   "of": "LeftForeArm",
+   "share": 0.5
+  },
+  {
+   "name": "RightSleeve3",
+   "parent": "RightForeArm",
+   "head": [
+    -0.445,
+    0.0,
+    1.41
+   ],
+   "rest_R": [
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.06,
+   "driven": true,
+   "mirror": "LeftSleeve3",
+   "of": "RightForeArm",
+   "share": 0.0
+  },
+  {
+   "name": "RightSleeve4",
+   "parent": "RightForeArm",
+   "head": [
+    -0.445,
+    0.0,
+    1.41
+   ],
+   "rest_R": [
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "length": 0.09,
+   "driven": true,
+   "mirror": "LeftSleeve4",
+   "of": "RightForeArm",
+   "share": 0.5
   }
  ],
  "sole_points": {

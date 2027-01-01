@@ -5,7 +5,7 @@
 """`assets/mannequin/bones.txt` → `targets/mannequin26.json` (대상 리그 계약, 엔진 기술 설계 6.5절).
 `assets/mannequin/bones_hands.txt` → `targets/mannequin56.json` (위의 26뼈 뒤에 손가락 뼈 30개를 붙인 계약).
 `assets/mannequin/bones_followers.txt` → 두 계약의 `tail`(묶은 머리의 뼈 다섯. `motion/m5/tail.py` 가 흔들리게 한다)과
-`halves`(팔꿈치에서 아래팔의 반만 도는 뼈 둘), `rolls`(위팔의 비틀림을 나눠 도는 소매의 뼈 넷. 둘 다 `motion/m5/export.py`). 이 열하나는 영상에서 읽지 않는다.
+`halves`(팔꿈치에서 아래팔의 반만 도는 뼈 둘), `rolls`(위팔과 아래팔의 비틀림을 나눠 도는 소매의 뼈 여덟. 둘 다 `motion/m5/export.py`). 이 열다섯은 영상에서 읽지 않는다.
 
   python tools/make_target.py            # 두 계약 파일을 다시 만든다
   python tools/make_target.py --check    # 파일이 bones.txt · bones_hands.txt 와 같은지만 확인(다르면 끝 코드 1)
@@ -49,6 +49,8 @@ FBX_ARGS = {
 HALVES = {"LeftElbow": "LeftForeArm", "RightElbow": "RightForeArm"}
 # 위팔의 굽힘은 다 따르고 비틀림은 3분의 1 · 3분의 2만 돈다. 이 뼈들이 없으면 비틀림이 어깨 이음매 한 줄에 몰려 소매가 꼬인다
 ROLLS = {f"{side}Sleeve{k}": (f"{side}Arm", round(k / 3, 12)) for side in ("Left", "Right") for k in (1, 2)}
+# 아래팔의 비틀림은 팔꿈치에서 0, 가운데서 절반, 손목에서 다 돈다. 없으면 손바닥을 뒤집을 때 그 각도가 팔꿈치의 접힌 줄 한 곳에 걸려 턱이 진다
+ROLLS |= {f"{side}Sleeve{k}": (f"{side}ForeArm", share) for side in ("Left", "Right") for k, share in ((3, 0.0), (4, 0.5))}
 
 #: 6.5절 Unity 사람 뼈 대응(오른쪽은 Left → Right 로 같은 규칙)
 HUMANOID_BASE = {

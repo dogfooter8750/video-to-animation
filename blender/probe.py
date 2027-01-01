@@ -8,7 +8,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=sys.argv[-1], use_anim=False)
 scene = bpy.context.scene
 rig, = [obj for obj in scene.objects if obj.type == "ARMATURE"]
-if len(rig.data.bones) != 37 or "Hips" not in rig.data.bones or bpy.app.version < (5, 1):
+if len(rig.data.bones) != 41 or "Hips" not in rig.data.bones or bpy.app.version < (5, 1):
     raise RuntimeError("Check Blender 5.1 or later and mannequin")
 bpy.ops.object.camera_add(location=(0, -4, 1), rotation=(1.5707963267948966, 0, 0))
 scene.camera = bpy.context.object

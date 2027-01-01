@@ -447,7 +447,7 @@ def test_a_real_blender_bakes_every_value_of_a_face(tmp_path, real_blender):  # 
     value = show(job)
     baked = export.bake(job)
     for item in baked["verify"]["items"]:
-        assert item["ok"] and item["bones"] == 67 and item["max_head_err_m"] < 1e-3 and item["max_face_err"] < .002
+        assert item["ok"] and item["bones"] == 71 and item["max_head_err_m"] < 1e-3 and item["max_face_err"] < .002
     for name in ("root", "inplace"):
         seen, = look(tmp_path, baked["files"][name]).values()
         assert seen.keys() == MESHES.keys() and seen["Face"]["shapes"][1:] == list(SHAPES)

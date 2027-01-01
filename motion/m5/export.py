@@ -44,7 +44,7 @@ TOOL_DIR = Path(__file__).resolve().parents[2]
 BLENDER_DIR = TOOL_DIR / "blender"
 
 
-BAKE_VERSION = 6  # 소매의 뼈가 위팔에 달린다. 앞 판이 구운 파일을 이어서 하는 작업이 다시 내주지 않게
+BAKE_VERSION = 7  # 아래팔의 비틀림도 소매의 뼈가 나눠 돈다. 앞 판이 구운 파일을 이어서 하는 작업이 다시 내주지 않게
 
 #: 6.3절: 방위 정규화에 쓰는 처음 구간 · 제자리 경로 평활
 HEADING_WINDOW_S = 0.2
@@ -323,18 +323,18 @@ def half_turn(q):
 
 
 def part_twist(q, share):
-    """위팔에 달린 소매 뼈의 로컬 회전 `[N,4]`. 위팔의 비틀림(뼈 축 Y 둘레)을 되돌려 `share` 만큼만 남긴다. 굽힘은 위팔을 그대로 따른다.
+    """위팔이나 아래팔에 달린 소매 뼈의 로컬 회전 `[N,4]`. 그 팔의 비틀림(뼈 축 Y 둘레)을 되돌려 `share` 만큼만 남긴다. 굽힘은 팔을 그대로 따른다.
 
-    유니티의 사람형은 이 뼈를 움직이지 않는다. 위팔에 달려 있어야 그때도 소매가 팔을 따라간다(어깨에 달면 T 자세로 남아 팔이 휜다)."""
+    유니티의 사람형은 이 뼈를 움직이지 않는다. 팔에 달려 있어야 그때도 소매가 팔을 따라간다(어깨에 달면 T 자세로 남아 팔이 휜다)."""
     twist = R.quat_normalize(q * np.array([1., 0, 1, 0]))
     return R.hemisphere(R.quat_inv(R.slerp(R.quat_identity((len(q),)), twist, 1 - share)))
 
 
 def add_followers(T, q, swing):
-    """로컬 회전 `[N,뼈,4]` 뒤에 따라 움직이는 뼈 열하나를 붙인다 → `(그 뼈까지 든 계약, [N,뼈+11,4])`.
+    """로컬 회전 `[N,뼈,4]` 뒤에 따라 움직이는 뼈 열다섯을 붙인다 → `(그 뼈까지 든 계약, [N,뼈+15,4])`.
 
-    묶은 머리의 다섯(`tail.sway` 의 결과)과, 팔꿈치에서 아래팔의 반만 도는 둘, 위팔의 비틀림을 나눠 도는 소매의 넷이다.
-    가운데 둘이 없으면 깊게 굽힌 팔꿈치가 납작해지고, 끝의 넷이 없으면 허리에 손을 얹을 때 어깨가 꼬인다.
+    묶은 머리의 다섯(`tail.sway` 의 결과)과, 팔꿈치에서 아래팔의 반만 도는 둘, 위팔과 아래팔의 비틀림을 나눠 도는 소매의 넷씩이다.
+    둘이 없으면 깊게 굽힌 팔꿈치가 납작해지고, 위팔의 넷이 없으면 허리에 손을 얹을 때 어깨가 꼬이고, 아래팔의 넷이 없으면 손바닥을 뒤집을 때 팔꿈치의 접힌 줄에 턱이 진다.
     """
     halves = [half_turn(q[:, T.i(b["of"])])[:, None] for b in T.raw["halves"]]
     rolls = [part_twist(q[:, T.i(b["of"])], b["share"])[:, None] for b in T.raw["rolls"]]
@@ -343,7 +343,7 @@ def add_followers(T, q, swing):
 
 def bake_arrays(T, rot_e, root_e, fingers=None, swing=None) -> dict:
     """키로 들어가는 값 `q_local`(`float32`로 굳힌 것) · `hips_loc` 와, 그 값에서 다시 계산한 기대 뼈 머리 위치 `heads[N,26,3]`.
-    `fingers` 가 있으면 `q_local` · `heads` 가 56뼈다. `swing`(묶은 머리)이 있으면 그 뒤에 따라 움직이는 열하나가 더 붙는다.
+    `fingers` 가 있으면 `q_local` · `heads` 가 56뼈다. `swing`(묶은 머리)이 있으면 그 뒤에 따라 움직이는 열다섯이 더 붙는다.
 
     기대값은 Blender 가 실제로 읽을 `float32` 값에서 계산해 숫자 반올림이 비교에 섞이지 않게 한다.
     """

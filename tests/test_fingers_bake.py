@@ -26,7 +26,7 @@ FINGERS = [f"{side}Hand{finger}{k}" for side in ("Left", "Right")
            for finger in ("Thumb", "Index", "Middle", "Ring", "Pinky") for k in (1, 2, 3)]
 # They come last in every file for Blender. Nothing of them is read from the clip.
 FOLLOWERS = [f"Ponytail{k}" for k in range(1, 6)] + ["LeftElbow", "RightElbow"] + \
-            [f"{side}Sleeve{k}" for side in ("Left", "Right") for k in (1, 2)]
+            [f"{side}Sleeve{k}" for pair in ((1, 2), (3, 4)) for side in ("Left", "Right") for k in pair]
 # From the wrist to the first joint (towards the tips, the thumb and the palm) and the three lengths, in metres.
 SHAPE = {"Thumb": ((.024, .025, .015), (.0325, .0338, .0255)), "Index": ((.083, .021, 0), (.0379, .0243, .0212)),
          "Middle": ((.082, 0, 0), (.0429, .0275, .0235)), "Ring": ((.075, -.019, 0), (.0390, .0266, .0222)),
@@ -34,7 +34,7 @@ SHAPE = {"Thumb": ((.024, .025, .015), (.0325, .0338, .0255)), "Index": ((.083, 
 HANDS = [BODY.i("LeftHand"), BODY.i("RightHand")]
 FORE = [BODY.i("LeftForeArm"), BODY.i("RightForeArm")]                           # they take half of the twist at the wrist
 OTHERS = [i for i in range(26) if i not in HANDS + FORE]
-TAIL, ELBOWS, SLEEVES = slice(-11, -6), slice(-6, -4), slice(-4, None)           # among all bones of a file
+TAIL, ELBOWS, SLEEVES = slice(-15, -10), slice(-10, -8), slice(-8, None)         # among all bones of a file
 
 
 # ---- the contract ----------------------------------------------------------------------------------------------------
@@ -158,7 +158,7 @@ def test_a_job_without_fingers_turns_the_body_as_it_always_did(tmp_path):
         got, want = read_npz(path), read_npz(tmp_path / "expected.npz")
         assert got.keys() == want.keys()
         for name in got.keys() & {"q_local", "heads"}:
-            assert got[name].shape[1] == 37
+            assert got[name].shape[1] == 41
             got[name] = got[name][:, :26]
         assert all(got[k].dtype == want[k].dtype and got[k].tobytes() == want[k].tobytes() for k in want)
 
@@ -242,8 +242,8 @@ def test_fingers_change_the_hands_and_the_twist_of_the_forearms_and_nothing_else
         spec = read_json(export.write_bake_input(job, variant))
         got = read_npz(job.path("m5", f"bake-{variant}.npz"))
         assert spec["bones"] == [*FULL.bones, *FOLLOWERS] == read_json(export.write_verify_input(job, variant))["bones"]
-        assert spec["blend"].endswith("/mannequin_hands.blend") and len(spec["driven"]) == len(spec["parent"]) == 67
-        assert got["q_local"].shape == (40, 67, 4) and got["heads"].shape == (40, 67, 3)
+        assert spec["blend"].endswith("/mannequin_hands.blend") and len(spec["driven"]) == len(spec["parent"]) == 71
+        assert got["q_local"].shape == (40, 71, 4) and got["heads"].shape == (40, 71, 3)
         assert np.array_equal(got["q_local"][:, OTHERS], plain["q_local"][:, OTHERS])
         assert np.array_equal(got["heads"][:, keep], plain["heads"][:, keep])
         assert np.array_equal(got["hips_loc"], plain["hips_loc"])
@@ -289,7 +289,7 @@ def test_the_sleeves_hang_from_the_upper_arm_and_undo_a_part_of_its_twist():
     q = np.tile([1., 0, 0, 0], (n, 26, 1))
     q[:, BODY.i("LeftArm")] = arm = R.quat_mul(R.quat_from_axis_angle(x, bend), R.quat_from_axis_angle(y, twist))
     whole, got = export.add_followers(BODY, q, np.tile([1., 0, 0, 0], (n, 5, 1)))
-    assert [whole.bones[whole.parent[whole.i(b)]] for b in FOLLOWERS[SLEEVES]] == ["LeftArm"] * 2 + ["RightArm"] * 2
+    assert [whole.bones[whole.parent[whole.i(b)]] for b in FOLLOWERS[SLEEVES]] == [f"{s}{b}" for b in ("Arm", "ForeArm") for s in ("Left", "Right") for _ in range(2)]
     for k in (1, 2):
         want = R.quat_mul(R.quat_from_axis_angle(x, bend), R.quat_from_axis_angle(y, twist * k / 3))
         assert same_turns(R.quat_mul(arm, got[:, whole.i(f"LeftSleeve{k}")]), want)
@@ -298,6 +298,22 @@ def test_the_sleeves_hang_from_the_upper_arm_and_undo_a_part_of_its_twist():
     for side in ("Left", "Right"):
         for k in (1, 2):
             assert np.allclose(whole.rest_head[whole.i(f"{side}Sleeve{k}")], whole.rest_head[whole.i(f"{side}Arm")])
+
+
+def test_the_twist_of_the_forearm_starts_at_nothing_in_the_elbow_and_is_half_done_midway():
+    """With all of it at the elbow, turning the palm over left a step along the fold of a bent arm."""
+    n, x, y = 25, np.array([1., 0, 0]), np.array([0., 1, 0])
+    bend, twist = np.linspace(0, 2.2, n), np.linspace(-1.4, 1.4, n)
+    q = np.tile([1., 0, 0, 0], (n, 26, 1))
+    q[:, FORE[0]] = fore = R.quat_mul(R.quat_from_axis_angle(x, bend), R.quat_from_axis_angle(y, twist))
+    whole, got = export.add_followers(BODY, q, np.tile([1., 0, 0, 0], (n, 5, 1)))
+    for k, share in ((3, 0), (4, .5)):
+        want = R.quat_mul(R.quat_from_axis_angle(x, bend), R.quat_from_axis_angle(y, twist * share))
+        assert same_turns(R.quat_mul(fore, got[:, whole.i(f"LeftSleeve{k}")]), want)
+        assert same_turns(got[:, whole.i(f"RightSleeve{k}")], np.tile([1., 0, 0, 0], (n, 1)))
+    for side in ("Left", "Right"):
+        for k in (3, 4):
+            assert np.allclose(whole.rest_head[whole.i(f"{side}Sleeve{k}")], whole.rest_head[whole.i(f"{side}ForeArm")])
 
 
 def test_the_ponytail_hangs_when_the_body_is_still_and_swings_behind_when_it_runs_off():
@@ -328,7 +344,7 @@ def test_the_preview_draws_the_fingers_with_the_same_cameras(tmp_path):
         docs.append(read_json(preview.write_render_input(job, tmp_path)))
         arrays.append(read_npz(job.path("m6", "render-in.npz")))
     plain, full = docs
-    assert full["bones"] == [*FULL.bones, *FOLLOWERS] and full["driven"] == [*FULL.driven.tolist(), *[True] * 11]
+    assert full["bones"] == [*FULL.bones, *FOLLOWERS] and full["driven"] == [*FULL.driven.tolist(), *[True] * 15]
     assert full["blend"].endswith("/mannequin_hands.blend")
     assert {k for k in plain if plain[k] != full[k]} == {"bones", "driven", "blend"}
     assert np.array_equal(arrays[0]["cam_matrix"], arrays[1]["cam_matrix"])
@@ -415,12 +431,12 @@ def test_one_person_with_fingers_gives_everyone_on_the_stage_a_hand(tmp_path, mo
     jobs = group_of_two(tmp_path)
     spec, plain = stage(tmp_path)
     assert spec["bones"] == [*BODY.bones, *FOLLOWERS] and spec["blend"].endswith("/mannequin.blend")
-    assert plain["q_local"].shape == (2, 40, 37, 4)
+    assert plain["q_local"].shape == (2, 40, 41, 4)
 
     given = bend(jobs[0])
     spec, got = stage(tmp_path)
     assert spec["bones"] == [*FULL.bones, *FOLLOWERS] and spec["blend"].endswith("/mannequin_hands.blend")
-    assert got["q_local"].shape == (2, 40, 67, 4) and got["heads"].shape == (2, 40, 67, 3)
+    assert got["q_local"].shape == (2, 40, 71, 4) and got["heads"].shape == (2, 40, 71, 3)
     assert np.array_equal(got["q_local"][:, :, OTHERS], plain["q_local"][:, :, OTHERS])
     assert np.array_equal(got["hips_loc"], plain["hips_loc"])
     assert np.array_equal(got["q_local"][:, :, TAIL], plain["q_local"][:, :, TAIL])
@@ -501,7 +517,7 @@ def test_a_real_blender_bakes_and_reads_back_bent_fingers(tmp_path, real_blender
     job = moving_job(tmp_path)
     bend(job)
     baked = export.bake(job)                                                     # reads both files back and checks them
-    assert [item["bones"] for item in baked["verify"]["items"]] == [67, 67]
+    assert [item["bones"] for item in baked["verify"]["items"]] == [71, 71]
     assert all(item["ok"] and item["max_head_err_m"] < 1e-3 for item in baked["verify"]["items"])
     # Nothing hangs on the last joints, so where the heads are says nothing about how these are turned.
     q = read_npz(job.path("m5", "bake-root.npz"))["q_local"].astype(np.float64)

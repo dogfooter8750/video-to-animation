@@ -127,7 +127,7 @@ def with_tail(T: Target) -> Target:
 
 
 def whole(T: Target) -> Target:
-    """묶은 머리의 뼈 다섯, 팔꿈치에서 반만 도는 둘(`halves`), 위팔의 비틀림을 나눠 도는 소매의 넷(`rolls`)까지 든 계약. FBX 와 미리보기에 나가는 뼈 전부다. 영상을 푸는 쪽은 이 뼈들을 모른다."""
+    """묶은 머리의 뼈 다섯, 팔꿈치에서 반만 도는 둘(`halves`), 위팔과 아래팔의 비틀림을 나눠 도는 소매의 여덟(`rolls`)까지 든 계약. FBX 와 미리보기에 나가는 뼈 전부다. 영상을 푸는 쪽은 이 뼈들을 모른다."""
     return _build({**T.raw, "bones": [*T.raw["bones"], *T.raw["tail"], *T.raw["halves"], *T.raw["rolls"]]})
 
 

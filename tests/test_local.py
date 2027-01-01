@@ -385,7 +385,7 @@ def test_the_files_of_a_real_blender_do_not_say_it_either(tmp_path, monkeypatch)
 @pytest.mark.parametrize("version,taken", [((4, 5, 3), False), ((5, 0, 1), False), ((5, 1, 0), True), ((5, 3, 1), True),
                                            ((6, 0, 0), True)])
 def test_the_diagnostic_takes_blender_5_1_and_later(monkeypatch, capsys, version, taken):
-    bones = {"Hips": None} | {str(i): None for i in range(36)}
+    bones = {"Hips": None} | {str(i): None for i in range(40)}
     bpy, rig = MagicMock(), SimpleNamespace(type="ARMATURE", data=SimpleNamespace(bones=bones))
     bpy.app.version, bpy.context.scene.objects, bpy.ops.render.render.return_value = version, [rig], {"FINISHED"}
     monkeypatch.setitem(sys.modules, "bpy", bpy)
