@@ -17,14 +17,14 @@ WALL, FLOOR, GRID = (0.030, 0.040, 0.055), (0.030, 0.037, 0.048), (0.105, 0.128,
 #: reflector. A small one is there for its reflections only: the glint in the eyes and on the lips. And one from behind
 #: draws the edge of dark hair. That one is the last, and it spares the floor (`spare`): there is one shadow on it,
 #: and it shows where the feet touch.
-SUNS = ((28, 32, 2.0, (1.0, 0.985, 0.965), True, 30, 0.7), (-32, -8, 0.36, (1.0, 0.955, 0.92), False, 90, 0.4),
-        (24, 22, 0.02, (1.0, 1.0, 1.0), False, 10, 50.0), (166, 52, 2.4, (0.80, 0.91, 1.0), True, 40, 0.25))
+SUNS = ((16, 33, 1.80, (1.0, 0.982, 0.955), True, 46, 1.30), (-24, -15, 0.88, (1.0, 0.905, 0.878), False, 90, 0.4),
+        (24, 22, 0.02, (1.0, 1.0, 1.0), False, 10, 50.0), (166, 52, 1.7, (0.86, 0.93, 1.0), True, 40, 0.25))
 #: What the skin, the eyes and the hair mirror: the soft boxes of a studio. Degrees to the right and up, half the width and
 #: half the height in degrees, strength, colour, how soft the edge is in degrees. Without them skin looks like chalk.
 BOXES = ((52, 34, 26, 24, 2.4, (1.0, 0.975, 0.94), 18), (-8, 14, 8, 34, 0.5, (1.0, 0.94, 0.88), 16),
-         (-94, 14, 9, 44, 1.3, (0.84, 0.92, 1.0), 14), (152, 40, 12, 26, 4.0, (0.80, 0.91, 1.0), 14),
-         (0, 84, 30, 12, 3.0, (1.0, 1.0, 1.0), 8))
-DOME = (0.022, 0.022, 0.026), (0.030, 0.040, 0.060)                 # the dark around them, below and above
+         (-94, 14, 9, 44, 1.1, (1.0, 0.955, 0.925), 14), (152, 40, 12, 26, 2.2, (0.95, 0.97, 1.0), 14),
+         (0, 84, 30, 12, 1.3, (1.0, 1.0, 1.0), 8))
+DOME = (0.042, 0.033, 0.032), (0.052, 0.047, 0.051)                 # the dark around them, below and above
 
 
 def around(hand=1, width=1024):
